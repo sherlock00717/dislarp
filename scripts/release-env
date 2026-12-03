@@ -19,9 +19,15 @@ case "$yapfast_release_target" in
     # Match LiveKit's Windows runtime linkage, as .cargo/config.toml does.
     yapfast_rust=(-Ctarget-feature=+crt-static "${yapfast_rust[@]}")
     # The xwin SDK headers (e.g. 10.0.22621) gate newer types such as
-    # FILE_INFO_BY_HANDLE_CLASS behind _WIN32_WINNT; clang-cl does not set it,
-    # so define it here for every translation unit compiled against the SDK.
-    yapfast_c=("-D_WIN32_WINNT=0x0A00" "${yapfast_c[@]}")
+    # FILE_INFO_BY_HANDLE_CLASS behind NTDDI_VERSION >= NTDDI_LONGHORN (in
+    # minwinbase.h), and NTDDI_VERSION is only defined by sdkddkver.h when
+    # _WIN32_WINNT is high enough. clang-cl sets neither, so define both here.
+    # WebRTC compiles its C++ wrapper with -DNTDDI_VERSION=NTDDI_WIN11_GE;
+    # the 22621 SDK does not define NTDDI_WIN11_GE (it is a 26100-era macro,
+    # value 0x0A000010), so without a polyfill NTDDI_VERSION becomes the
+    # undefined token 0 and FILE_INFO_BY_HANDLE_CLASS disappears. Define the
+    # macro ourselves (its real value) so WebRTC's define resolves correctly.
+    yapfast_c=("-D_WIN32_WINNT=0x0A00" "-DNTDDI_WIN11_GE=0x0A000010" "${yapfast_c[@]}")
     # cargo-xwin compiles C with clang-cl, which takes Clang's flags this way.
     yapfast_c=("${yapfast_c[@]/#//clang:}") ;;
   x86_64-unknown-linux-gnu) ;;
