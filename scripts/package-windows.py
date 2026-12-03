@@ -84,7 +84,7 @@ def compile_installer(package, version, flavour, output):
                     f"/O{windows_path(output)}", windows_path(ROOT / "packaging/windows/yapfast.iss")],
                    env=environment, check=True, timeout=1800)
     subprocess.run(["wineserver", "-w"], env=environment, check=True, timeout=120)
-    return output / f"Yapfast-{version}{FLAVOURS[flavour]['suffix']}-windows-x64-setup.exe"
+    return output / f"dislarp-{version}{FLAVOURS[flavour]['suffix']}-windows-x64-setup.exe"
 
 
 def main():
@@ -130,7 +130,7 @@ def main():
     ))
     version = next(package["version"] for package in metadata["packages"] if package["name"] == "yapfast")
     output.mkdir(parents=True, exist_ok=True)
-    base = f"Yapfast-{version}{flavour['suffix']}"
+    base = f"dislarp-{version}{flavour['suffix']}"
     archive_path = output / f"{base}-windows-x64.zip"
     source_path = output / f"{base}-source.zip"
     with tempfile.TemporaryDirectory(prefix="yapfast-windows-package-") as temporary:

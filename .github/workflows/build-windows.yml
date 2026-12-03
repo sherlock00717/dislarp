@@ -1,0 +1,171 @@
+# Build the Windows portable package (ZIP) from the released tag.
+#
+# This repo is not Tauri: it is Yapfast (Rust + Slint), and a Windows build
+# needs the pinned Skia archive and libwebrtc, which the Nix Windows shell
+# supplies. The supported route is the Nix cross-build below, not a plain
+# `cargo build --release`.
+#
+# Environment (provided by `nix develop path:./nix#windows`, not hardcoded here):
+#   SKIA_BINARIES_URL  = file://$(python3 nix/prepare-windows-skia.py)   (prepared, cached in .local/windows/skia-static-production)
+#   LK_CUSTOM_WEBRTC   = the webrtc-51ef663 archive the Windows Nix shell supplies
+#   YAPFAST_RELEASE    = 1   (set below; marks a stable release, not a dev build)
+# scripts/build-windows also sources scripts/release-env x86_64-pc-windows-msvc,
+# which remaps source paths so the shipped binary names no machine folder.
+#
+# The installer (packaging/windows/yapfast.iss, Inno Setup) is NOT built here:
+# Wine does not start on the GitHub runner, so Inno Setup cannot run. Build the
+# installer locally with `scripts/package-windows.py` over the produced
+# yapfast.exe, or compile packaging/windows/yapfast.iss with ISCC once a
+# Windows binary is available. --no-installer therefore makes only the ZIP.
+name: Build Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_version:
+        description: 'XWIN_SDK_VERSION to pass to cargo-xwin (see cargo xwin build --help)'
+        required: false
+        default: '10.0.22621'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      # Marks a stable release rather than a development build (src/build_info.rs).
+      YAPFAST_RELEASE: '1'
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - uses: actions/checkout@v5
+        with:
+          # Build from the released tag, not main.
+          ref: v2.0.1
+          fetch-depth: 0
+
+      - uses: cachix/install-nix-action@v31
+        with:
+          github_access_token: ${{ github.token }}
+
+      # Skia built for Windows, and the MSVC CRT/SDK it was built against.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .local/windows/skia-static-production/build.json
+            .local/windows/skia-static-production/prepared
+          key: windows-skia-${{ inputs.sdk_version || '10.0.22621' }}-${{ hashFiles('nix/flake.lock', 'nix/prepare-windows-skia.py', 'nix/prepare-skia-native.py', 'nix/skia-windows-builder/**', 'Cargo.lock') }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      # xwin's cached MSVC CRT/SDK can be stale (missing x86_64 headers for
+      # Win11SDK_10.0.26100). Clear it so xwin re-downloads a fresh SDK.
+      - name: Clear stale xwin cache
+        run: rm -rf ~/.cache/cargo-xwin
+
+      # Align the app version with the released .deb (0.3.0), as nightly.yml does.
+      - run: scripts/set-version 0.3.0
+
+      # Diagnostic (non-blocking): report which cargo-xwin the Nix shell provides
+      # and its help text (which lists SDK flags / env vars). Runs inside the Nix
+      # shell so the Nix store path (which encodes the version) is visible.
+      - name: Diagnose xwin (non-blocking)
+        continue-on-error: true
+        run: |
+          nix develop path:./nix#windows --command bash -c '
+            set +e
+            echo "=== cargo-xwin store path ==="
+            readlink -f "$(command -v cargo-xwin)"
+            echo "=== cargo xwin --version ==="
+            cargo xwin --version
+            echo "=== cargo xwin build --help ==="
+            cargo xwin build --help
+            echo "=== xwin binary ==="
+            if command -v xwin >/dev/null 2>&1; then xwin --version; else echo "xwin not on PATH"; fi
+          '
+
+      # Print the SDK version selected for this run (workflow_dispatch input or default).
+      - name: Print selected SDK version
+        run: echo "XWIN_SDK_VERSION=${{ inputs.sdk_version || '10.0.22621' }}"
+
+      # build-windows: rustup target add, prepare-windows-skia.py (SKIA_BINARIES_URL),
+      # release-env, cargo build --release, then package-windows.py.
+      # --no-installer: Wine/Inno Setup cannot run on the runner.
+      # XWIN_SDK_VERSION is read by cargo-xwin (see cargo xwin build --help).
+      - run: nix develop path:./nix#windows --command scripts/build-windows discord --no-installer
+        env:
+          XWIN_SDK_VERSION: ${{ inputs.sdk_version || '10.0.22621' }}
+
+      # On failure: dump what xwin actually downloaded/unpacked, so we can see
+      # whether Win11SDK_10.0.26100's x86_64 headers are present.
+      - name: Dump xwin cache on failure (non-blocking)
+        if: failure()
+        continue-on-error: true
+        run: |
+          set +e
+          echo "=== ~/.cache/cargo-xwin ==="
+          ls -la ~/.cache/cargo-xwin
+          echo "=== directories (depth <= 4) ==="
+          find ~/.cache/cargo-xwin -maxdepth 4 -type d | head -100
+          echo "=== include dirs ==="
+          find ~/.cache/cargo-xwin -type d -iname 'include' | head -20
+          echo "=== top-level sizes ==="
+          du -sh ~/.cache/cargo-xwin/* 2>/dev/null
+          echo "=== manifest/json files in xwin cache ==="
+          find ~/.cache/cargo-xwin -type f \( -iname '*manifest*' -o -iname '*.json' \) | head -20
+          echo "=== SDK/CRT payload ids from manifests ==="
+          for f in $(find ~/.cache/cargo-xwin -type f \( -iname '*manifest*' -o -iname '*.json' \) | head -20); do
+            echo "--- $f ($(wc -c < "$f") bytes) ---"
+            ids=$(grep -oE '"id": *"[^"]*(SDK|CRT)[^"]*"' "$f" 2>/dev/null | sort -u | head -100)
+            if [ -n "$ids" ]; then
+              echo "$ids"
+            else
+              echo "(no SDK/CRT id matches; first 40 lines:)"
+              head -40 "$f"
+            fi
+          done
+          echo "=== xwin/dl listing (first 80 lines) ==="
+          ls -laR ~/.cache/cargo-xwin/xwin/dl | head -80
+
+      # Post-build verification on the Linux runner.
+      - name: Verify build artifact
+        run: |
+          set -euo pipefail
+          zip=$(ls target/dist/discord/dislarp-*.zip | head -1)
+          echo "ZIP: $zip"
+          ls -lh "$zip"
+          tmp=$(mktemp -d)
+          unzip -q "$zip" -d "$tmp"
+          test -f "$tmp/yapfast.exe" && echo "yapfast.exe present in ZIP"
+          cd "$tmp"
+          echo "=== potential leaked build paths ==="
+          matches=$(strings yapfast.exe | grep -iE "runner|/home/|/nix/store|/build" || true)
+          if [ -n "$matches" ]; then
+            echo "$matches"
+            if echo "$matches" | grep -qE "/home/|/nix/store|/build/|/root/"; then
+              echo "FAIL: leaked build path detected in binary"
+              exit 1
+            else
+              echo "NOTE: only the bare word 'runner' matched (likely harmless, e.g. 'test runner'); not failing."
+            fi
+          else
+            echo "No leaked build paths found."
+          fi
+          echo "=== version strings in binary ==="
+          strings yapfast.exe | grep -iE "[0-9]+\.[0-9]+\.[0-9]+" | head -20 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/dist/discord/dislarp-*
+          if-no-files-found: error
+          compression-level: 0
