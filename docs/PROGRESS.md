@@ -6,7 +6,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 | Slice | Title | Status | Evidence |
 |---|---|---|---|
-| 1 | Icons and branding | In progress (1a done) | cat.svg (SHA 5428a15b...) copied; 7 palettes; generator run; neon variant chosen as default; `assets/icons/app/dislarp.ico` + `icon.svg` replaced with neon cat art. Tray + in-app `logo.svg` deferred to 1b (badge rework). |
+| 1 | Icons and branding | Done (1a + 1b) | cat.svg (SHA 5428a15b...) copied; 7 palettes; generator run; neon variant chosen as default; `assets/icons/app/dislarp.ico` + `icon.svg` replaced with neon cat art; `assets/icons/ui/logo.svg` replaced with cat silhouette (original 78-space viewBox retained so tray/taskbar badge machinery keeps working); `cargo test` tray/icon pass. |
 | 2 | Theme presets | Not started | |
 | 3 | Background image | Not started | |
 | 4 | Keybinds | Not started | |
