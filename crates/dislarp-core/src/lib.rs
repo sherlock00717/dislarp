@@ -149,10 +149,8 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> anyhow::R
         let dest = dst.join(entry.file_name());
         if ty.is_dir() {
             copy_dir_recursive(&entry.path(), &dest)?;
-        } else if ty.is_file() {
-            if !dest.exists() {
-                std::fs::copy(entry.path(), &dest)?;
-            }
+        } else if ty.is_file() && !dest.exists() {
+            std::fs::copy(entry.path(), &dest)?;
         }
     }
     Ok(())

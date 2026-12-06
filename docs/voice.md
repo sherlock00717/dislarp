@@ -133,7 +133,7 @@ In a Matrix call, Dislarp publishes the camera to LiveKit as a simulcast VP8
 track, asking for 1280×720, so each receiver can take the layer its tile needs.
 Each picture goes to WebRTC through `capture_i420`, a Dislarp patch to
 `webrtc-sys` that copies it into one of four pooled buffers rather than a new
-one each frame (`vendor/webrtc-sys/README.dislarp.md`). Turning the camera off
+one each frame (`vendor/webrtc-sys/README.yapfast.md`). Turning the camera off
 mutes the track and closes the camera, as Element does. Unpublishing would
 leave the track's sender and encoder in LiveKit's connection each time. The
 track goes when the call ends.
@@ -348,7 +348,7 @@ directions, mute, deafen, undeafen staying muted and clean leave. It also
 stalls authorization after membership publication, cancels with Leave, checks
 membership removal and then joins again. The two clients run in separate
 processes because LiveKit shares its audio engine within a process. The [pinned
-dependency patch](../vendor/matrix-rtc-livekit/README.dislarp.md) reuses the
+dependency patch](../vendor/matrix-rtc-livekit/README.yapfast.md) reuses the
 SDK's active-index handling, so native tracks first published after a key
 rotation don't carry stale key indices. The call experiment
 (`--call-experiment`) separately covers recovery, invalid keys and departure
