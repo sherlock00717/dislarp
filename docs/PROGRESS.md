@@ -6,7 +6,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 | Slice | Title | Status | Evidence |
 |---|---|---|---|
-| 1 | Icons and branding | In progress (1a + 1b + 1c) | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About. Tray badge still uses logo.svg. Settings propagation, duplicate-logo removal and preview fix still pending. |
+| 1 | Icons and branding | In progress (1a + 1b + 1c + 1d) | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About; 1d: the in-app logo now follows the chosen application icon (rail home tile, signin and About use the application icon choice's artwork, built-in choices resolve). Tray badge still uses logo.svg; duplicate-logo removal and preview fix still pending. |
 | 2 | Theme presets | Not started | |
 | 3 | Background image | Not started | |
 | 4 | Keybinds | Not started | |

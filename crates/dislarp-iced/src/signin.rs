@@ -290,12 +290,15 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         discord_form(cx)
     };
     let divider = bar(theme.line, 1, Length::Fill);
-    let mark = Pic::square(cx.look.icons.own(Icon::Logo, 44), 44.0)
-        .boxed(72)
-        .style({
-            let raised = theme.raised;
-            move |_| rounded(raised, 24)
-        });
+    let mark = match cx.application_icon() {
+        Some(handle) => Pic::square(handle, 44.0),
+        None => Pic::square(cx.look.icons.own(Icon::Logo, 44), 44.0),
+    }
+    .boxed(72)
+    .style({
+        let raised = theme.raised;
+        move |_| rounded(raised, 24)
+    });
     let preview = column![
         mark,
         text("Just looking?")

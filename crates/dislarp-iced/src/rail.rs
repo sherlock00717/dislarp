@@ -1646,7 +1646,10 @@ impl<'a> View<'a> {
         // The app's own logo keeps its full colours instead of one tint.
         let logo = icon == Icon::Logo;
         let glyph = if logo {
-            Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+            match self.cx.application_icon() {
+                Some(handle) => Pic::square(handle, 24.0),
+                None => Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0),
+            }
         } else {
             self.cx.look.glyph(icon, 24, ink)
         };
@@ -1691,7 +1694,10 @@ impl<'a> View<'a> {
         // A gel theme's home and action tiles are gel buttons too.
         if crate::theme_art::has_gel(self.cx) {
             let face = if logo {
-                Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+                match self.cx.application_icon() {
+                    Some(handle) => Pic::square(handle, 24.0),
+                    None => Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0),
+                }
             } else {
                 self.cx.look.glyph(icon, 24, ink)
             }
@@ -1720,7 +1726,10 @@ impl<'a> View<'a> {
             theme.surface_paint("raised")
         };
         let glyph = if logo {
-            Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+            match self.cx.application_icon() {
+                Some(handle) => Pic::square(handle, 24.0),
+                None => Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0),
+            }
         } else {
             self.cx.look.glyph(icon, 24, ink)
         };

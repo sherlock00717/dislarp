@@ -105,7 +105,10 @@ impl<'a> Page<'a> {
                 Some(account_message(AccountEvent::Open(page))),
             )
             .icon(if icon == Icon::Logo {
-                self.cx.look.icons.own(Icon::Logo, 18)
+                match self.cx.application_icon() {
+                    Some(handle) => handle,
+                    None => self.cx.look.icons.own(Icon::Logo, 18),
+                }
             } else {
                 self.cx.look.icon(icon, 18, ink)
             })

@@ -107,6 +107,26 @@ pub struct Ctx<'a> {
     pub open: Open,
 }
 
+impl Ctx<'_> {
+    /// The chosen application icon's artwork, as an image handle, so the
+    /// in-app logo can follow the application icon choice.
+    pub fn application_icon(&self) -> Option<iced::advanced::image::Handle> {
+        use crate::desktop::{self, IconTarget};
+        let choice = self.layout.prefs.application_icon.clone();
+        // The root is only needed for a custom image; the built-in choices
+        // resolve without it.
+        let (pixels, width, height) = desktop::desktop().icon_preview(
+            std::path::Path::new(""),
+            IconTarget::Application,
+            &choice,
+        )?;
+        let pixels = bytes::Bytes::from(pixels);
+        Some(iced::advanced::image::Handle::from_rgba(
+            width, height, pixels,
+        ))
+    }
+}
+
 /// What shows beside and over the conversation, which the root works out
 /// from what's open, so a view doesn't read other screens' state.
 #[derive(Clone, Copy, Debug, Default)]
