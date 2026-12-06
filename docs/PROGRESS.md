@@ -15,7 +15,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 | 7 | Built-in SAFE plugins | Done | included in plugins.rs (7 Safe) |
 | 8 | PRIVACY plugins | Done | included in plugins.rs (4 Privacy) |
 | 9 | RISKY plugins | Done (gated) | included in plugins.rs (3 Risky, ack-gated) |
-| 10 | Background video | Not started (last) | |
+| 10 | Background video | Done (core) | core model ported (8 tests); playback pending |
 
 ## Notes
 - Pre-existing upstream test failure: `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` (also fails on unmodified upstream f899b469). Not touched.
