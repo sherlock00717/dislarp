@@ -1,6 +1,6 @@
-// Yapfast: runs the application's code on each call's captured audio after
+// Dislarp: runs the application's code on each call's captured audio after
 // WebRTC's own processing, through the audio processing builder's capture
-// post-processing. See README.yapfast.md.
+// post-processing. See README.dislarp.md.
 
 use std::sync::Mutex;
 

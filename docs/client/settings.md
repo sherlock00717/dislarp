@@ -91,7 +91,7 @@ recording. Each change is kept at once in
   (off, the core's typing commands go nowhere), mentioning those replied
   to and tracking taken out of links.
 - Accessibility (`pages/accessibility.rs`), laid out as Discord's page
-  with the parts Yapfast has: a preview of two messages at the text size,
+  with the parts Dislarp has: a preview of two messages at the text size,
   then Text Readability's text size in chat, a slider that stops only at
   Discord's sizes (12, 14, 15, 16, 18, 20 and 24 px, labelled under it),
   which the timeline's text and names take, their lines 1.3 times the
@@ -116,7 +116,7 @@ recording. Each change is kept at once in
   animations in Windows" there), read as the window opens and each time
   it takes the focus; turning it off keeps what the desktop said, and
   choosing reduced motion stops it. Last, when GIFs, emoji and stickers
-  play: while Yapfast is focused, always or never (`animate`). Discord's
+  play: while Dislarp is focused, always or never (`animate`). Discord's
   Visual Density, Color & Contrast, Always underline links, its separate
   GIF, emoji and sticker switches and Minimum notification duration aren't
   there; its Display Name Styles is Appearance's Show name styles.
@@ -130,12 +130,12 @@ recording. Each change is kept at once in
   for call tones, kept decoded on this device and loaded only while the
   switch is on; turning it off keeps them and the choices.
   Advanced holds Discord's two startup switches on Windows and Linux
-  outside the preview: Automatically open Yapfast when your computer starts
-  up, and Start Yapfast minimized (to the tray), off until chosen and greyed
+  outside the preview: Automatically open Dislarp when your computer starts
+  up, and Start Dislarp minimized (to the tray), off until chosen and greyed
   out, shown off, while the first is off. Advanced also holds Open Discord
-  links in Yapfast (outside the preview), Close to tray, saying where
+  links in Dislarp (outside the preview), Close to tray, saying where
   there's no tray, and the renderer's switch: while it differs from the
-  renderer drawing, when it takes effect and Restart Yapfast. Enhanced
+  renderer drawing, when it takes effect and Restart Dislarp. Enhanced
   live preview quality lifts the local preview's 720p and 30 fps caps for the
   next stream, up to its own size and frame rate. Its Network section, for
   places where Discord is blocked, says first that it's off Discord's own path:
@@ -143,7 +143,7 @@ recording. Each change is kept at once in
   in hex, a packet of the person's own, and the wait, applying from the next
   call), and a proxy for Discord's HTTPS, WebSockets and captchas (`http://`,
   `socks5://` or `socks5h://`, kept as `network` in `layout.json`), which
-  takes a restart and shows Restart Yapfast until then; see
+  takes a restart and shows Restart Dislarp until then; see
   [Voice](../discord/voice.md) and [linking](../discord/README.md#account-linking).
 - Appearance (`appearance.rs`): each theme as a small window in its own
   colours, as many 150 px or wider across as fit, grouped by family with
@@ -170,7 +170,7 @@ recording. Each change is kept at once in
   default goes back to DM Sans. The paths are kept as `ui_font_files` in
   `layout.json` and loaded at startup; the rows are measured again as the
   text size's change does. Font smoothing offers None, Grayscale
-  (the default) and Subpixel. Changes take effect after restarting Yapfast.
+  (the default) and Subpixel. Changes take effect after restarting Dislarp.
   Subpixel uses horizontal RGB rendering in software and on GPUs that
   support dual-source blending. Unsupported GPUs use Grayscale. Application
   icon shows the colours of the built-in themes as preview tiles, with Yap
@@ -182,14 +182,14 @@ recording. Each change is kept at once in
   The tile below the presets imports an image or selects the saved one.
   Point at a saved custom tile to show Replace. Imports accept PNG, ICO,
   JPEG or WebP files up to 8 MiB and 4096 × 4096 pixels.
-  Yapfast keeps a 256 × 256 PNG copy in its data folder, preserving aspect
+  Dislarp keeps a 256 × 256 PNG copy in its data folder, preserving aspect
   ratio and adding transparent padding where needed.
   The running window and tray update as soon as a choice is made. On Linux,
   the window icon applies where the desktop uses X11 window icons. Desktops
   that use the application's desktop entry show the launcher icon there.
   The theme's Draw text glow switch turns off the soft edge a theme puts
   round text, which is drawing rather than data: the shadow, the outline
-  and the ink stay. Then the system title bar's switch, where Yapfast can
+  and the ink stay. Then the system title bar's switch, where Dislarp can
   draw its own, the see-through window (see
   [The window and the desktop](window.md)), and the profile switches, which the core is told of. The
   last, "Show connections on profile cards" (off by default), is the
@@ -202,7 +202,7 @@ recording. Each change is kept at once in
   then Unlink in a build with Matrix, hidden channels, reads marked on
   Discord, idle while away, blocked people's messages hidden, and those
   blocked, five more at a time, each with Unblock. Whether someone is
-  using Yapfast (`away.rs`): a key, a click or the
+  using Dislarp (`away.rs`): a key, a click or the
   wheel counts; once nobody has for 15 s, Discord hears since when, with
   idle while away, and goes AFK and idle on its own clock, and moving
   pictures hold still until someone is back. Input while someone is using
@@ -221,5 +221,5 @@ A setting that came with an update has a NEW tag after its name, and its
 page's row in the list one too, until Settings leaves that page; what was
 seen is kept in `layout.json` (`seen_new`), with the version a fresh
 install has met (`first_version`). Which settings are tagged and when one
-is new is the core's (`yapfast_core::new_tags`); `form::new_tag` draws
+is new is the core's (`dislarp_core::new_tags`); `form::new_tag` draws
 it.

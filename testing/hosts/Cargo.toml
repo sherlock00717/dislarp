@@ -1,18 +1,18 @@
 [package]
-name = "yapfast-test-hosts"
+name = "dislarp-test-hosts"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
-description = "Stand-ins scripts/ui-session runs beside Yapfast: a tray and a recorder of the test display"
+description = "Stand-ins scripts/ui-session runs beside Dislarp: a tray and a recorder of the test display"
 
-# A package of their own, not examples of yapfast: an example builds with
-# yapfast's dev-dependencies, which turn on yapfast-core/test-fixtures, so
-# ui-session's build of the window would compile yapfast-core, the window
+# A package of their own, not examples of dislarp: an example builds with
+# dislarp's dev-dependencies, which turn on dislarp-core/test-fixtures, so
+# ui-session's build of the window would compile dislarp-core, the window
 # and the binary a second time, beside the ones cargo build makes. Their
-# dependencies use no features yapfast doesn't, so building them beside
-# yapfast changes none of its units.
+# dependencies use no features dislarp doesn't, so building them beside
+# dislarp changes none of its units.
 [[bin]]
 name = "tray_host"
 path = "../tray_host.rs"

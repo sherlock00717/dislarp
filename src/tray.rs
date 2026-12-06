@@ -1,13 +1,13 @@
-//! Yapfast's icon in the system tray, which keeps Yapfast running with its window
-//! closed: a StatusNotifierItem on Linux, on the session bus Yapfast is given,
+//! Dislarp's icon in the system tray, which keeps Dislarp running with its window
+//! closed: a StatusNotifierItem on Linux, on the session bus Dislarp is given,
 //! and a notification-area icon on Windows. Clicking it opens the window; its
-//! menu opens Yapfast, leaves a call, checks for updates, restarts and quits.
+//! menu opens Dislarp, leaves a call, checks for updates, restarts and quits.
 
 use std::cell::Cell;
 
 use crate::icon::Artwork;
 
-/// The xdg-activation token of the tray click or Open Yapfast that is
+/// The xdg-activation token of the tray click or Open Dislarp that is
 /// opening the window, which lets a Wayland window come to the front.
 #[cfg(target_os = "linux")]
 static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -60,7 +60,7 @@ pub struct Tray {
 }
 
 impl Tray {
-    /// Puts Yapfast's icon in the tray. `chosen` is handed what the person
+    /// Puts Dislarp's icon in the tray. `chosen` is handed what the person
     /// picked. `None` where there's no tray to use. On Windows it starts on
     /// the window's thread, whose message loop runs the icon's window.
     pub fn start(chosen: Chosen, artwork: &Artwork) -> Option<Self> {
@@ -89,7 +89,7 @@ impl Tray {
     }
 }
 
-/// Yapfast's logo with the Windows taskbar count cut into its corner.
+/// Dislarp's logo with the Windows taskbar count cut into its corner.
 #[cfg(windows)]
 pub(crate) fn taskbar_badge(size: u32, count: u8) -> Option<crate::icon::Rgba> {
     let svg = include_str!("../assets/icons/ui/logo.svg").replacen(
@@ -169,7 +169,7 @@ mod linux {
             let (updates, shown) = mpsc::channel();
             // Registering waits on the bus, and so does each update.
             let started = std::thread::Builder::new()
-                .name("yapfast-tray".into())
+                .name("dislarp-tray".into())
                 .spawn(move || run(item, shown));
             if let Err(error) = started {
                 tracing::warn!(%error, "could not start the tray icon");
@@ -217,12 +217,12 @@ mod linux {
         let chosen = item.chosen.clone();
         // Until registering says otherwise; it reports a missing watcher.
         online.store(true, Ordering::Relaxed);
-        // A tray that starts after Yapfast, or comes back, still gets the icon.
+        // A tray that starts after Dislarp, or comes back, still gets the icon.
         let handle = match item.assume_sni_available(true).spawn() {
             Ok(handle) => handle,
             Err(error) => {
                 online.store(false, Ordering::Relaxed);
-                tracing::info!(%error, "no tray icon; closing the window quits Yapfast");
+                tracing::info!(%error, "no tray icon; closing the window quits Dislarp");
                 return;
             }
         };
@@ -262,11 +262,11 @@ mod linux {
 
     impl ksni::Tray for Item {
         fn id(&self) -> String {
-            "yapfast".into()
+            "dislarp".into()
         }
 
         fn title(&self) -> String {
-            "Yapfast".into()
+            "Dislarp".into()
         }
 
         fn category(&self) -> ksni::Category {
@@ -279,7 +279,7 @@ mod linux {
 
         fn tool_tip(&self) -> ksni::ToolTip {
             ksni::ToolTip {
-                title: "Yapfast".into(),
+                title: "Dislarp".into(),
                 description: if self.shown.unread {
                     "Unread messages".into()
                 } else {
@@ -302,13 +302,13 @@ mod linux {
                 }
                 .into()
             };
-            let mut menu = vec![item("Open Yapfast", Choice::Open)];
+            let mut menu = vec![item("Open Dislarp", Choice::Open)];
             if self.shown.call {
                 menu.push(item("Disconnect", Choice::Disconnect));
             }
             menu.push(MenuItem::Separator);
             menu.push(item("Check for updates", Choice::CheckForUpdates));
-            menu.push(item("Restart Yapfast", Choice::Restart));
+            menu.push(item("Restart Dislarp", Choice::Restart));
             menu.push(MenuItem::Separator);
             menu.push(item("Quit", Choice::Quit));
             menu
@@ -403,7 +403,7 @@ mod windows {
                 let class = WNDCLASSW {
                     lpfnWndProc: Some(procedure),
                     hInstance: instance,
-                    lpszClassName: w!("YapfastTray"),
+                    lpszClassName: w!("DislarpTray"),
                     ..std::mem::zeroed()
                 };
                 RegisterClassW(&class);
@@ -411,8 +411,8 @@ mod windows {
                 // which wouldn't hear that Explorer restarted.
                 let window = CreateWindowExW(
                     0,
-                    w!("YapfastTray"),
-                    w!("Open Yapfast"),
+                    w!("DislarpTray"),
+                    w!("Open Dislarp"),
                     WS_OVERLAPPED,
                     0,
                     0,
@@ -437,12 +437,12 @@ mod windows {
                     hIcon: icons[0].0,
                     ..std::mem::zeroed()
                 };
-                for (place, unit) in data.szTip.iter_mut().zip("Yapfast".encode_utf16()) {
+                for (place, unit) in data.szTip.iter_mut().zip("Dislarp".encode_utf16()) {
                     *place = unit;
                 }
                 let added = notify(NIM_ADD, &data);
                 if !added {
-                    tracing::info!("no notification area; closing the window quits Yapfast");
+                    tracing::info!("no notification area; closing the window quits Dislarp");
                 }
                 ICON.set(Some(Icon {
                     data,
@@ -572,13 +572,13 @@ mod windows {
                     ..std::mem::zeroed()
                 },
             );
-            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Yapfast"));
+            AppendMenuW(menu, MF_STRING, OPEN, w!("Open Dislarp"));
             if call {
                 AppendMenuW(menu, MF_STRING, DISCONNECT, w!("Disconnect"));
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, CHECK_FOR_UPDATES, w!("Check for updates"));
-            AppendMenuW(menu, MF_STRING, RESTART, w!("Restart Yapfast"));
+            AppendMenuW(menu, MF_STRING, RESTART, w!("Restart Dislarp"));
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"));
             SetMenuDefaultItem(menu, OPEN as u32, 0);

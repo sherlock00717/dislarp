@@ -1,4 +1,4 @@
-# Yapfast libDF on tract 0.23
+# Dislarp libDF on tract 0.23
 
 This is libDF, DeepFilterNet's Rust implementation, from
 https://github.com/Rikorose/DeepFilterNet at `d375b2d`, the repository's last
@@ -13,7 +13,7 @@ repository's `models/`; the other models' features won't build.
 
 libDF asks for tract `^0.21.4`. It runs on tract 0.23, which takes a third
 less time per 10 ms block than 0.21.4, loads faster and allocates less;
-the commit that brought it in has the numbers. Changes, marked `Yapfast:` in
+the commit that brought it in has the numbers. Changes, marked `Dislarp:` in
 the source where they aren't plain renames:
 
 - `Cargo.toml`: tract 0.23, ndarray 0.17 (tract's), no `readme`, which
@@ -26,7 +26,7 @@ the source where they aren't plain renames:
 - `src/lib.rs`: allows ndarray 0.17's deprecation of `into_shape` and newer
   Rust's elided-lifetime lint, which a path dependency's build shows.
 
-Several hops per network call, marked `Yapfast:` too:
+Several hops per network call, marked `Dislarp:` too:
 
 - `RuntimeParams::frames` (`with_frames`) builds the networks to take that
   many hops at once; each init function takes it as the pulse. It's 1 by

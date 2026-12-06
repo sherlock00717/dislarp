@@ -10789,7 +10789,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
 
 [[package]]
-name = "yapfast"
+name = "dislarp"
 version = "0.5.0"
 dependencies = [
  "anyhow",
@@ -10815,13 +10815,13 @@ dependencies = [
  "winit",
  "wl-clipboard-rs",
  "x11rb",
- "yapfast-core",
- "yapfast-iced",
+ "dislarp-core",
+ "dislarp-iced",
  "zbus",
 ]
 
 [[package]]
-name = "yapfast-core"
+name = "dislarp-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -10877,11 +10877,11 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "x264-src",
- "yapfast-discord",
+ "dislarp-discord",
 ]
 
 [[package]]
-name = "yapfast-discord"
+name = "dislarp-discord"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
@@ -10919,7 +10919,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "yapfast-iced"
+name = "dislarp-iced"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -10945,12 +10945,12 @@ dependencies = [
  "webbrowser",
  "winit",
  "xkeysym",
- "yapfast-core",
- "yapfast-iced-kit",
+ "dislarp-core",
+ "dislarp-iced-kit",
 ]
 
 [[package]]
-name = "yapfast-iced-kit"
+name = "dislarp-iced-kit"
 version = "0.1.0"
 dependencies = [
  "flate2",
@@ -10969,7 +10969,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "yapfast-test-hosts"
+name = "dislarp-test-hosts"
 version = "0.1.0"
 dependencies = [
  "libc",

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Dislarp
+GenericName=Chat
+Comment=Chat and voice for Matrix and Discord
+Exec=dislarp --open-link %u
+Icon=io.github.dislarp.Dislarp
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+MimeType=x-scheme-handler/dislarp;
+Keywords=Matrix;Discord;Voice;
+StartupWMClass=io.github.dislarp.Dislarp

@@ -110,7 +110,7 @@ def inno_setup():
 
 
 def compile_installer(package, version, flavour, output, iscc=None):
-    """Compiles packaging/windows/yapfast.iss over the ZIP's files."""
+    """Compiles packaging/windows/dislarp.iss over the ZIP's files."""
     if iscc is None:
         environment = wine_environment(inno_setup())
         command = ["wine", "C:\\InnoSetup\\ISCC.exe"]
@@ -145,7 +145,7 @@ def compile_installer(package, version, flavour, output, iscc=None):
             "/Q",
             *definitions,
             f"/O{windows_path(output)}",
-            windows_path(ROOT / "packaging/windows/yapfast.iss"),
+            windows_path(ROOT / "packaging/windows/dislarp.iss"),
         ],
         env=environment,
         check=True,
@@ -153,22 +153,22 @@ def compile_installer(package, version, flavour, output, iscc=None):
     )
     if iscc is None:
         subprocess.run(["wineserver", "-w"], env=environment, check=True, timeout=120)
-    return output / f"Yapfast-{version}{FLAVOURS[flavour]['suffix']}-windows-x64-setup.exe"
+    return output / f"Dislarp-{version}{FLAVOURS[flavour]['suffix']}-windows-x64-setup.exe"
 
 
 def package_installer_from_zip(archive_path, output, flavour):
     """Build the per-user installer on a native Windows runner."""
-    with tempfile.TemporaryDirectory(prefix="yapfast-inno-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dislarp-inno-") as temporary:
         temporary = Path(temporary)
         with zipfile.ZipFile(archive_path) as archive:
             archive.extractall(temporary)
         payload = temporary / archive_path.stem
         build = json.loads((payload / "BUILD.json").read_text(encoding="utf-8"))
         version = build["version"]
-        expected = f"Yapfast-{version}{FLAVOURS[flavour]['suffix']}-windows-x64.zip"
+        expected = f"Dislarp-{version}{FLAVOURS[flavour]['suffix']}-windows-x64.zip"
         if build["target"] != WINDOWS_TARGETS["x64"] or archive_path.name != expected:
             raise SystemExit("Expected the x64 portable ZIP for this version and flavour")
-        executable = payload / "yapfast.exe"
+        executable = payload / "dislarp.exe"
         check_windows_executable(executable, "x64")
         if digest(executable) != build["executable_sha256"]:
             raise SystemExit("Windows executable does not match BUILD.json")
@@ -199,7 +199,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     binary = parser.add_mutually_exclusive_group()
     binary.add_argument(
-        "--exe", type=Path, help="default: target/<MSVC target>/release/yapfast.exe"
+        "--exe", type=Path, help="default: target/<MSVC target>/release/dislarp.exe"
     )
     binary.add_argument(
         "--installer-from-zip",
@@ -229,7 +229,7 @@ def main():
     target = WINDOWS_TARGETS[arch]
     flavour = FLAVOURS[args.flavour]
     output = args.output or ROOT / "target/dist" / args.flavour
-    executable = (args.exe or ROOT / "target" / target / "release/yapfast.exe").resolve()
+    executable = (args.exe or ROOT / "target" / target / "release/dislarp.exe").resolve()
     newest_input = max(
         path.stat().st_mtime
         for path in [
@@ -239,7 +239,7 @@ def main():
             *list((ROOT / "src").rglob("*.rs")),
             *list((ROOT / "crates").rglob("*")),
             *list((ROOT / "assets").rglob("*")),
-            ROOT / "packaging/windows/yapfast.rc",
+            ROOT / "packaging/windows/dislarp.rc",
         ]
         # Screenshots and third-party notices ship separately.
         if not path.is_relative_to(ROOT / "assets/images")
@@ -280,19 +280,19 @@ def main():
         )
     )
     version = next(
-        package["version"] for package in metadata["packages"] if package["name"] == "yapfast"
+        package["version"] for package in metadata["packages"] if package["name"] == "dislarp"
     )
     output.mkdir(parents=True, exist_ok=True)
-    base = f"Yapfast-{version}{flavour['suffix']}"
+    base = f"Dislarp-{version}{flavour['suffix']}"
     archive_path = output / f"{base}-windows-{arch}.zip"
     source_path = output / f"{base}-source.zip"
-    with tempfile.TemporaryDirectory(prefix="yapfast-windows-package-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="dislarp-windows-package-") as temporary:
         temporary = Path(temporary)
         rtc = source_snapshot(metadata, base, temporary, source_path)
 
         package = temporary / archive_path.stem
         package.mkdir()
-        shutil.copy2(executable, package / "yapfast.exe")
+        shutil.copy2(executable, package / "dislarp.exe")
         shutil.copy2(ROOT / "LICENSE", package / "LICENSE.txt")
         # The source snapshot goes beside the packages, on the release page,
         # rather than into every install; SOURCE.txt says where.
@@ -300,7 +300,7 @@ def main():
             f"https://github.com/yapfast/yapfast/releases/tag/v{version}{flavour['suffix']}"
         )
         (package / "SOURCE.txt").write_text(
-            f"The source code of this build of Yapfast {version}"
+            f"The source code of this build of Dislarp {version}"
             + (
                 ", with the exact source of\nthe libraries it includes under the AGPL,"
                 if rtc
@@ -315,9 +315,9 @@ def main():
         )
         if args.flavour == "discord":
             first_steps = (
-                "3. Link your Discord account: Yapfast shows a QR code, which Discord on\n"
+                "3. Link your Discord account: Dislarp shows a QR code, which Discord on\n"
                 "   your phone scans (Settings, Scan QR Code). Discord doesn't allow apps\n"
-                "   like Yapfast on personal accounts; linking puts your account at some\n"
+                "   like Dislarp on personal accounts; linking puts your account at some\n"
                 "   risk of being suspended.\n"
                 "4. Open a channel, or a voice channel to talk.\n\n"
                 "No account or saved session is included.\n"
@@ -333,35 +333,35 @@ def main():
             secrets = "password or recovery key"
         edition = f" ({flavour['edition']})" if flavour["edition"] else ""
         renderer_note = (
-            "Yapfast draws on the processor unless Settings > Advanced > Render with\n"
-            "the GPU is on. If the GPU cannot start, Yapfast restarts on the processor\n"
-            "and turns the setting off. run-yapfast.cmd --renderer software or\n"
+            "Dislarp draws on the processor unless Settings > Advanced > Render with\n"
+            "the GPU is on. If the GPU cannot start, Dislarp restarts on the processor\n"
+            "and turns the setting off. run-dislarp.cmd --renderer software or\n"
             "--renderer gpu picks one for one start.\n\n"
         )
         (package / "README.txt").write_text(
-            f"Yapfast{edition} for Windows 10/11 ({arch})\n\n"
+            f"Dislarp{edition} for Windows 10/11 ({arch})\n\n"
             "1. Extract the entire ZIP to a folder.\n"
-            "2. Double-click yapfast.exe.\n"
+            "2. Double-click dislarp.exe.\n"
             + first_steps
             + "No Rust, Visual Studio, or separate app installation is required.\n"
-            "Yapfast writes diagnostics to yapfast.log in its data folder,\n"
-            "%LOCALAPPDATA%\\Yapfast\\Yapfast\\data, or to the console run-yapfast.cmd opens.\n"
+            "Dislarp writes diagnostics to dislarp.log in its data folder,\n"
+            "%LOCALAPPDATA%\\Dislarp\\Dislarp\\data, or to the console run-dislarp.cmd opens.\n"
             "Windows stores session secrets in Credential Manager and app data\n"
             "under your Windows user profile. Keep the first verified session.\n\n"
             "Voice: select a voice channel and Join voice; the gear chooses devices.\n"
             "Use headphones for the first two-machine audio test.\n"
             "If anything fails, record the error text, Windows version, GPU and\n"
             f"audio device model. Never send your {secrets} in logs.\n\n"
-            "If Yapfast closes immediately, run run-yapfast.cmd to keep its error visible.\n\n"
+            "If Dislarp closes immediately, run run-dislarp.cmd to keep its error visible.\n\n"
             + renderer_note
-            + "Yapfast is free software under the GNU General Public License, version 3\n"
+            + "Dislarp is free software under the GNU General Public License, version 3\n"
             "or later, in LICENSE.txt. Dependency notices and original licenses are\n"
             "included; SOURCE.txt says where this build's source code is published.\n",
             encoding="utf-8",
         )
-        (package / "run-yapfast.cmd").write_text(
-            '@echo off\ncd /d "%~dp0"\nyapfast.exe %*\n'
-            "if errorlevel 1 (\n  echo Yapfast exited with an error.\n  pause\n)\n",
+        (package / "run-dislarp.cmd").write_text(
+            '@echo off\ncd /d "%~dp0"\ndislarp.exe %*\n'
+            "if errorlevel 1 (\n  echo Dislarp exited with an error.\n  pause\n)\n",
             encoding="utf-8",
             newline="\r\n",
         )

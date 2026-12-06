@@ -15,7 +15,7 @@ The call's views and what they do are in `call/`.
   edge (Hide Members) hides the strip under it, so its cameras stop
   decoding and the large tile fills the stage's height; the pill then sits
   just over the controls (Show Members) to bring it back. Each voice
-  channel keeps its choice while Yapfast runs, through leaving and joining
+  channel keeps its choice while Dislarp runs, through leaving and joining
   again, as Discord's client keeps it. The stage takes the height left
   between the line over it and the controls, laid out where it is drawn
   (`responsive`), so a banner over the call (the preview's line, a notice)
@@ -64,7 +64,7 @@ The call's views and what they do are in `call/`.
   large that pops out isn't large any more. Under the pointer it has a
   stream's zoom controls (its own zoom, the wheel and a drag as on the
   stage), Stay On Top (Remove From Top while it is), and Return to
-  Yapfast, which closes it; a right click opens the person's voice menu
+  Dislarp, which closes it; a right click opens the person's voice menu
   in that window. A stream popped out that isn't watched is watched,
   beside any others, and one stopped elsewhere offers Watch Stream in the
   window. Someone sharing without a camera keeps their own tile, with
@@ -130,7 +130,7 @@ The call's views and what they do are in `call/`.
   that shows the call, noise suppression's toggle, which turns back on the
   kind last used, leave; who else is in the call, up to eight rows then
   "and N more", each a click from their card and a right click from their
-  voice menu (Yapfast's own list, not Discord's; see `docs/discord/voice.md`);
+  voice menu (Dislarp's own list, not Discord's; see `docs/discord/voice.md`);
   while sharing its state with a stop; the soundboard, camera and Go Live
   buttons; an error with Dismiss.
 - The connection's details (`call/details.rs`): once the call measures

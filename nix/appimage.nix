@@ -8,9 +8,9 @@
 # libraries every desktop has, and loads the GPU, display, audio and screen
 # capture ones at runtime. The glibc it was built against sets the oldest
 # distribution it runs on.
-{ pkgs, yapfast }:
+{ pkgs, dislarp }:
 let
-  id = "io.github.yapfast.Yapfast";
+  id = "io.github.dislarp.Dislarp";
   native = import ./native.nix { inherit pkgs; };
   arch = pkgs.stdenv.hostPlatform.parsed.cpu.name;
   interpreter = {
@@ -38,7 +38,7 @@ let
     }.${arch};
   };
   # Where AppImageUpdate and the AppImage managers look for a newer release.
-  updateInformation = "gh-releases-zsync|yapfast|yapfast|latest|Yapfast-*-${arch}.AppImage.zsync";
+  updateInformation = "gh-releases-zsync|dislarp|dislarp|latest|Dislarp-*-${arch}.AppImage.zsync";
   # What scripts/package-linux.py adds to the release's BUILD.json.
   build = builtins.toJSON {
     glibc_floor = glibcFloor;
@@ -49,9 +49,9 @@ let
     update_information = updateInformation;
   };
 in
-pkgs.runCommand "yapfast-appdir-${yapfast.version}" {
+pkgs.runCommand "dislarp-appdir-${dislarp.version}" {
   nativeBuildInputs = with pkgs; [ patchelf binutils librsvg ];
-  inherit (yapfast) version;
+  inherit (dislarp) version;
   inherit updateInformation build;
 } ''
   appdir="$out/AppDir"
@@ -59,32 +59,32 @@ pkgs.runCommand "yapfast-appdir-${yapfast.version}" {
   printf '%s\n' "$build" > "$out/build.json"
   mkdir -p "$appdir/usr/bin"
   # wrapProgram's wrapper sets Nix's library path; the binary itself is beside it.
-  cp ${yapfast}/bin/.yapfast-wrapped "$appdir/usr/bin/yapfast"
-  chmod u+w "$appdir/usr/bin/yapfast"
-  patchelf --set-interpreter ${interpreter} --remove-rpath "$appdir/usr/bin/yapfast"
+  cp ${dislarp}/bin/.dislarp-wrapped "$appdir/usr/bin/dislarp"
+  chmod u+w "$appdir/usr/bin/dislarp"
+  patchelf --set-interpreter ${interpreter} --remove-rpath "$appdir/usr/bin/dislarp"
 
-  needed=$(readelf -d "$appdir/usr/bin/yapfast" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+  needed=$(readelf -d "$appdir/usr/bin/dislarp" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
   for library in $needed; do
     case " ${toString hostLibraries} " in
       *" $library "*) ;;
-      *) echo "yapfast links $library, which not every distribution has; bundle it or load it at runtime" >&2; exit 1 ;;
+      *) echo "dislarp links $library, which not every distribution has; bundle it or load it at runtime" >&2; exit 1 ;;
     esac
   done
   newest() {
-    readelf -V "$appdir/usr/bin/yapfast" | grep -o "Name: $1_[0-9.]*" | sed "s/Name: $1_//" | sort -uV | tail -1
+    readelf -V "$appdir/usr/bin/dislarp" | grep -o "Name: $1_[0-9.]*" | sed "s/Name: $1_//" | sort -uV | tail -1
   }
   for pair in GLIBC:${glibcFloor} GLIBCXX:${libstdcxxFloor}; do
     name=''${pair%%:*} floor=''${pair#*:} asked=$(newest "''${pair%%:*}")
     if [ "$(printf '%s\n' "$asked" "$floor" | sort -V | tail -1)" != "$floor" ]; then
-      echo "yapfast asks for $name $asked, newer than the $floor the AppImage promises" >&2
+      echo "dislarp asks for $name $asked, newer than the $floor the AppImage promises" >&2
       exit 1
     fi
   done
 
-  share=${yapfast}/share
+  share=${dislarp}/share
   cp -r "$share" "$appdir/usr/share"
   chmod -R u+w "$appdir/usr/share"
-  ln -s usr/bin/yapfast "$appdir/AppRun"
+  ln -s usr/bin/dislarp "$appdir/AppRun"
   ln -s usr/share/applications/${id}.desktop "$appdir/${id}.desktop"
   ln -s usr/share/icons/hicolor/scalable/apps/${id}.svg "$appdir/${id}.svg"
   # File managers show .DirIcon as the AppImage's thumbnail, and want a PNG.

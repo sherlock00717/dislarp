@@ -1,4 +1,4 @@
-# Yapfast's Discord-only build, as the releases ship it, for the flake at the
+# Dislarp's Discord-only build, as the releases ship it, for the flake at the
 # repository's root. `pkgs` carries rust-overlay, for the pinned toolchain.
 # `commit` and `date` name what it's built from, which its build script can't
 # ask Git for in the sandbox, and `release` makes it call itself a stable
@@ -11,7 +11,7 @@ let
   toolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
   rustPlatform = pkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; };
   llvmPackages = pkgs.llvmPackages_23;
-  id = "io.github.yapfast.Yapfast";
+  id = "io.github.dislarp.Dislarp";
   # glibc 2.43 and 2.44 changed the default versions of these libm symbols.
   # Tail-call their compatibility versions to keep the AppImage's ABI floor.
   isAarch64 = pkgs.stdenv.hostPlatform.isAarch64;
@@ -32,7 +32,7 @@ let
   '');
 in
 rustPlatform.buildRustPackage {
-  pname = "yapfast";
+  pname = "dislarp";
   inherit ((lib.importTOML ../Cargo.toml).package) version;
   # Only what the build reads, so a change to the docs or tests rebuilds nothing.
   src = lib.fileset.toSource {
@@ -98,7 +98,7 @@ rustPlatform.buildRustPackage {
     # NixOS keeps the GPU driver's in /run/opengl-driver. fc-match finds the
     # system's font for a script or character the UI font lacks; the
     # system's own comes first, and NixOS may have none on its PATH.
-    wrapProgram "$out/bin/yapfast" \
+    wrapProgram "$out/bin/dislarp" \
       --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath native.runtimeLibraries} \
       --suffix LD_LIBRARY_PATH : /run/opengl-driver/lib \
       --suffix PATH : ${lib.makeBinPath [ pkgs.fontconfig ]}
@@ -107,7 +107,7 @@ rustPlatform.buildRustPackage {
     description = "Native Discord client that stays light on memory";
     homepage = "https://github.com/yapfast/yapfast";
     license = lib.licenses.gpl3Plus;
-    mainProgram = "yapfast";
+    mainProgram = "dislarp";
     platforms = [ "x86_64-linux" "aarch64-linux" ];
   };
 }

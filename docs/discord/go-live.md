@@ -8,7 +8,7 @@ watches someone, op 22 pauses and op 19 ends either. Discord answers with
 STREAM_CREATE, naming the RTC server, then STREAM_SERVER_UPDATE with an
 endpoint and token. The stream gets a voice connection of its own to that
 server, reusing the call's voice session id; a stream waits for that id too,
-if this account's voice state arrives after both answers. `yapfast_discord::stream` names
+if this account's voice state arrives after both answers. `dislarp_discord::stream` names
 streams by key (`guild:{server}:{channel}:{user}`) and
 `Discord::{go_live, watch, end_stream, pause_stream}` run the signalling. Voice
 states carry `self_stream`, which shows as a LIVE badge beside the person.
@@ -28,7 +28,7 @@ multiple streams leaves what's large as it is; a click on a tile shows its
 stream large. Each watched stream stays in its own tile of the grid, the
 size of the others, with its own Stop watching; stopping the one shown
 large shows the grid again. Discord's client has no control that watches
-every stream at once, so Yapfast has none. A stream watched in place of
+every stream at once, so Dislarp has none. A stream watched in place of
 another starts large, however watching began, and stays watched in its tile
 after a click beside it. While the call is off screen, the large tile's
 stream or camera, or else the stream watched last, or this account's own,
@@ -43,46 +43,46 @@ well, and when the stream shows again it asks for a keyframe (`REST_AFTER`
 in `stream_worker`) and decodes from it. Discord's client receives a
 watched stream's video while its window shows, wherever its tile is, and
 stops all video after the window has been hidden for 30 seconds
-(`WindowVisibilityVideoManager`); Yapfast saves the decoding sooner, at
+(`WindowVisibilityVideoManager`); Dislarp saves the decoding sooner, at
 the cost of a keyframe when a stream comes back into sight.
 
 STREAM_CREATE and STREAM_UPDATE name a stream's
-viewers in `viewer_ids`; Yapfast keeps them for the stream it shares and those
+viewers in `viewer_ids`; Dislarp keeps them for the stream it shares and those
 it watches, and shows them over the stream (`ViewerStack`) and as a count in
 the voice panel; a click on it returns to the call. This account's
 own stream has a tile of its own, which opens large as others' do, without
 watching it through Discord: it shows the worker's preview.
 
-Capture runs in a worker process, `yapfast --stream-worker`, so its buffers take
+Capture runs in a worker process, `dislarp --stream-worker`, so its buffers take
 memory only while sharing; the process exits when sharing stops. Playing a
 video file runs there too (`Job::Play`, `video_player`), which also keeps
 FFmpeg's reading of files people sent out of the window's process. Its
 frames carry their time, which the seek bar shows.
 `stream_worker` starts it with one job as a JSON line and reads its reports
-back. On Linux it starts `/proc/self/exe`, the running Yapfast, since Yapfast's path
+back. On Linux it starts `/proc/self/exe`, the running Dislarp, since Dislarp's path
 names a deleted file once a rebuild or update replaces it. Frames reach the UI through `frames`, a triple buffer in a memory-mapped
 file in the runtime directory. The file is unlinked once the worker opens it.
 Windows won't delete a mapped file, so there it's a temporary file that
 Windows deletes once both processes close it.
-The worker's standard error goes to Yapfast's log file. If its output ends
+The worker's standard error goes to Dislarp's log file. If its output ends
 without an `ended` report, as when it crashes, the popup says "Screen sharing
-stopped unexpectedly." and Yapfast logs a warning, "the stream worker ended
+stopped unexpectedly." and Dislarp logs a warning, "the stream worker ended
 without saying why", with how it exited (`exit="signal=11 (SIGSEGV)"` on Unix,
 the exit code on Windows), the job (`share`, `watch`, `play` or `glance`), the
 encoder's `engine` and `codec` from the last stats a share reported, and the
 picture `size` (or "up to" the job's bounds before one was reported).
 `a_worker_that_dies_says_how` runs a worker script that kills itself, through
-`YAPFAST_STREAM_WORKER`, which names the program to start instead of Yapfast.
+`YAPFAST_STREAM_WORKER`, which names the program to start instead of Dislarp.
 In a Wayland session, libwebrtc's capturer asks the screen sharing portal what
 to share. The portal answers over D-Bus through GLib, so the worker runs GLib's main
-context while it waits for the dialog and for frames. Yapfast tells Discord it's
+context while it waits for the dialog and for frames. Dislarp tells Discord it's
 live only once frames flow, so a cancelled dialog shares nothing. Windows has
 no such dialog, and libwebrtc uses the portal only on Wayland, so elsewhere,
 as on Windows and in an X11 session such as XFCE's, the share menu lists the
 screens and windows libwebrtc's capturers find (`stream_worker::shareable`),
 and the worker captures the one picked by its id; see the
 [Windows guide](../windows-beta.md#go-live-on-windows). On X11 the capturers
-read the X server, and Yapfast's own windows are listed too.
+read the X server, and Dislarp's own windows are listed too.
 `stream_worker::portal_picks` makes the choice as libwebrtc does:
 `XDG_SESSION_TYPE` starting with `wayland` and `WAYLAND_DISPLAY` set. The
 ignored `glances_at_the_listed_screens` and `shares_a_listed_screen_and_window`
@@ -107,24 +107,24 @@ copies each picture into one buffer it keeps for the next before the encoder
 takes it. Switching between a camera and a screen works as between two
 screens. `YAPFAST_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
 
-Once Discord has started the stream, Yapfast unpauses it with op 22, as
+Once Discord has started the stream, Dislarp unpauses it with op 22, as
 Discord-video-stream does, and the worker gets its server and sends the video
-there (`yapfast_discord::stream_connection`). The connection is a call's
+there (`dislarp_discord::stream_connection`). The connection is a call's
 (`voice_connection.rs`), on voice gateway version 8 as Discord's clients use:
 heartbeats acknowledge the last sequence number, and binary DAVE messages start
 with one. It identifies with the stream's RTC server and `video: true`,
 discovers its address, then uses `aead_aes256_gcm_rtpsize` transport
-encryption. Yapfast offers H264, and AV1 then H265 before it where the GPU
+encryption. Dislarp offers H264, and AV1 then H265 before it where the GPU
 encodes them ([Encoding on the GPU](#encoding-on-the-gpu)), and announces its
 size with op 12, again whenever someone connects. H264 frames come from x264 (`vendor/x264-src`,
 built from source) through `native/h264.c`, with a keyframe at least every 3 s
 and whenever RTCP asks for one, at most one a half second: every viewer who
 lost the same packet asks at once, and a keyframe is many times a frame, so a
 run of them at a rate that just dropped would be lost in its turn; [Choosing the H264
-encoder](#choosing-the-h264-encoder) says how it's set up and why. Yapfast also
+encoder](#choosing-the-h264-encoder) says how it's set up and why. Dislarp also
 has VP8 (`native/vp8.c`, still built and tested); every Go Live sender known to
 work sends H264. Each encoded frame owns the buffer it was encoded into
-(`yapfast_discord::pool`): the encoder takes one of three and the frame gives
+(`dislarp_discord::pool`): the encoder takes one of three and the frame gives
 it back when it's dropped, so its bytes reach DAVE without another copy. The
 encoder says how big the unit it produced is before it is copied, and the
 buffer grows to hold it, so a picture is never encoded a second time and its
@@ -154,7 +154,7 @@ frame's packets wait in a queue with when each is due, and go out from a
 branch of their own, so the stream's sound, NACKs and receiver reports are
 handled while a frame goes out, and a report is timed when it comes; the
 next frame is taken once the queue is empty.
-Yapfast keeps the last 2048 video packets, none older than two seconds, and
+Dislarp keeps the last 2048 video packets, none older than two seconds, and
 when a viewer reports some lost with a generic NACK (RTCP 205), resends up to
 128 of them as Discord's client does: on the RTX SSRC with RTX's payload type
 and numbering, the original sequence number before the payload (RFC 4588), and
@@ -177,7 +177,7 @@ picked is disabled, as scaling never enlarges, and a remembered one that is
 shares at Source for that stream. Its "Higher quality" checkbox, which
 Discord's client doesn't have, has the encoder work harder on each frame: x264
 with "Encode streams with the GPU" off, and with it on the GPU's encoder, or
-x264 where the GPU has none. Yapfast remembers the choice, the checkbox apart
+x264 where the GPU has none. Dislarp remembers the choice, the checkbox apart
 for each, beside the chosen audio devices (`devices.json`), and starts at
 1080p30 with both off.
 The menu lists every screen, window and camera, and is never taller than
@@ -186,7 +186,7 @@ short or zoomed, they scroll above the settings and Go Live, which stay in
 view. Each setting is one row naming what's chosen, whose choices open beside
 it: Audio, then Resolution and Frame rate in the order of the settings menu of
 Discord's Go Live dialog (`id:"resolution"`, `id:"frame-rate"`).
-Larger screens, and those of another shape, are scaled down to fit. Yapfast
+Larger screens, and those of another shape, are scaled down to fit. Dislarp
 caps them at the bitrates Discord's client uses: at most 3.5 Mbit/s up to 720p
 and 9 Mbit/s above, the cap op 12 announces, with the frame rate as its
 `max_framerate`. Discord's client allows accounts without Nitro 720p30, but
@@ -205,13 +205,13 @@ Discord's "Your stream is still running!" and "We’ve paused this preview to
 save your resources." Discord's thumbnails go on being made.
 
 Under the cap, the bitrate follows what the sender's uplink carries
-(`yapfast_discord::congestion`). Sending more than it carries fills its
+(`dislarp_discord::congestion`). Sending more than it carries fills its
 router's queue, and everything else the sender does online waits in it: a
 game's ping climbs to hundreds of milliseconds and stays there while the
 stream lasts. Discord's client runs libwebrtc's delay-based control on
 transport-wide feedback (RTCP 205/15, about the sequence numbers of
 extension 5), which Discord's stream server sends a sender on its UDP
-connection too, about 9 a second. Yapfast doesn't read that feedback yet; it
+connection too, about 9 a second. Dislarp doesn't read that feedback yet; it
 measures the round trip from the receiver reports the server sends about the
 video, about two a second, which echo the last sender report (`lsr`) with
 the delay since (`dlsr`), as RFC 3550 describes, and reads the share of
@@ -255,10 +255,10 @@ changes its bitrate only when it differs from the target by more than a
 tenth, so a rise reaches it every second step and a fall at once.
 
 Discord shows a still of each stream, in the call and to people outside it.
-Like Discord's client, Yapfast makes one once the stream connects and the
+Like Discord's client, Dislarp makes one once the stream connects and the
 picture isn't black any more (a screen is black until what's shared draws),
 then every 5 minutes: the picture scaled down to fit 512 by 288, a JPEG at
-quality 92. The worker reports it as a data URI, and Yapfast uploads it with
+quality 92. The worker reports it as a data URI, and Dislarp uploads it with
 `POST /streams/{stream key}/preview`. A failed upload is tried again a minute
 later, up to three times; a newer still replaces an upload not done yet, and
 stopping the share cancels it.
@@ -273,7 +273,7 @@ an audio error and keeps the video running without falling back to all applicati
 Choosing No audio stops and releases capture; choosing another source opens a
 fresh capture on the same stream connection.
 
-Yapfast remembers the choice with the stream's quality (`devices.json`, its
+Dislarp remembers the choice with the stream's quality (`devices.json`, its
 `audio`), as Discord's client keeps its Share Audio switch with the resolution
 and frame rate (`soundshareEnabled` in its `ApplicationStreamingSettingsStore`).
 A window's id ends with its window, so an application is remembered by its
@@ -287,14 +287,14 @@ window of its program open, shows as Unavailable application. A live stream's
 audio changes only when it's chosen.
 
 By default a shared screen carries the sound every other application plays, as Discord's
-client and Vesktop share it; Yapfast's own sound stays out, so viewers never hear
+client and Vesktop share it; Dislarp's own sound stays out, so viewers never hear
 the call echoed back (`stream_audio`, with `audio_io::others` hearing the
-applications). On Windows that means Yapfast's own process tree: another
+applications). On Windows that means Dislarp's own process tree: another
 Discord client's call is shared, since only its own processes can be left out
 there. On Linux, PulseAudio or PipeWire's
 PulseAudio server monitors each application's playback stream on its own
 (`pa_stream_set_monitor_stream`, as pavucontrol's level meters do), and
-streams from Yapfast's processes are skipped by process id. So are other Discord
+streams from Dislarp's processes are skipped by process id. So are other Discord
 clients' (Discord, Vesktop, Equibop, WebCord, Legcord, ArmCord, by application
 name or program): with one of them in the call too, its sound echoed the call
 back to the people in it. A sample a driver hands over that isn't a number
@@ -305,11 +305,11 @@ encodes Opus at 64 kbit/s, what Discord's client gives a stream's sound. Frames 
 as plain Opus RTP on the stream's audio SSRC, DAVE-encrypted, with sender
 reports, and op 5 marks them as shared sound (speaking flag 2). Nothing is
 sent while no application plays. On Windows, WASAPI's process loopback hears
-everything but Yapfast's own process tree as one stream, from Windows 10's 2004
+everything but Dislarp's own process tree as one stream, from Windows 10's 2004
 update on; it can't leave other Discord clients out. Other systems share
 video only for now, and so does the test pattern. Two ignored tests check the capture against the
 machine's sound server with a quiet tone: another process's is heard, and
-Yapfast's own is not.
+Dislarp's own is not.
 
 On Windows, the opt-in `captures_and_encodes_selected_application_audio_on_windows`
 test plays two quiet tones in separate processes and checks all-app capture,
@@ -317,7 +317,7 @@ isolation of each selected application, reopening capture, and an Opus round
 trip. Run it with working speakers in a desktop session:
 
 ```sh
-cargo test -p yapfast-core --features discord captures_and_encodes_selected_application_audio_on_windows -- --ignored --nocapture --test-threads=1
+cargo test -p dislarp-core --features discord captures_and_encodes_selected_application_audio_on_windows -- --ignored --nocapture --test-threads=1
 ```
 
 This checks the local Windows capture and codec path, not delivery through Discord.
@@ -332,12 +332,12 @@ server drops every packet, and viewers time out with error 2012.
 DAVE follows songbird's handshake (`dave.rs`) and encrypts each frame once the
 group is ready. A stream's MLS group isn't the voice channel's: its id is the
 RTC server id minus one, which Discord-video-stream found too. If the server's
-proposals or commits name another group, Yapfast moves to it. The vendored
+proposals or commits name another group, Dislarp moves to it. The vendored
 davey's `set_channel_id` keeps the key package already sent, so the streamer's
-welcome still opens. Yapfast accepts the people op 11 names into the group, and
+welcome still opens. Dislarp accepts the people op 11 names into the group, and
 also those named in video attributes (op 12) or in the stream key.
 
-With `YAPFAST_LOG=debug`, Yapfast logs every 5 s while sharing what it sent and the
+With `YAPFAST_LOG=debug`, Dislarp logs every 5 s while sharing what it sent and the
 RTCP that came back (`stream sent`): receiver reports with the highest
 sequence number Discord's server got and its echo of our sender reports
 (`lsr`), its bitrate estimate (REMB), and keyframe requests, with the last
@@ -410,11 +410,11 @@ and after 100 ms missing in a row silence plays until sound comes again. It
 holds at most 200 ms of sound, so a stall or a sender running fast never turns
 into lasting delay: what waited through a stall is dropped, and with frames to
 spare for a second, one quiet frame goes unheard. A packet longer than 20 ms
-plays over as many turns as it takes. Being deafened silences it, which Yapfast tells the worker
-with a `hear` control. Yapfast's workers play as "Yapfast", which sharing
+plays over as many turns as it takes. Being deafened silences it, which Dislarp tells the worker
+with a `hear` control. Dislarp's workers play as "Dislarp", which sharing
 leaves out, so a stream you watch never reaches one you share. Watching a
 stream from Discord's own client works: H264 with DAVE. Discord's client shows
-Yapfast's stream at 1080p with its sound, without the call's.
+Dislarp's stream at 1080p with its sound, without the call's.
 
 The fake server (`testing/fake_discord.ts`) checks what a stream sends, without
 DAVE, and streams its recordings to viewers; its header lists the controls
@@ -490,14 +490,14 @@ than the one after it at the same bitrate. When the stream starts, the
 worker opens each to see that it opens, and keeps the first: an encoder
 FFmpeg has isn't enough, the GPU and its driver must encode the codec. There
 is no AV1 encoder on the processor, so with "Encode streams with the GPU"
-off, the stream offers H264 alone. Discord picks the codec Yapfast offers
+off, the stream offers H264 alone. Discord picks the codec Dislarp offers
 first that every viewer's client decodes (op 4's `video_codec`), and when
 someone who can't decode it starts watching, switches the stream with op
-14; Yapfast then opens the other encoder and starts it with a keyframe,
+14; Dislarp then opens the other encoder and starts it with a keyframe,
 dropping frames still in the old codec. When AV1 or H265 fails mid-stream,
-or doesn't open again for a new size or after a switch, Yapfast withdraws
+or doesn't open again for a new size or after a switch, Dislarp withdraws
 it with its own op 14 `codecs`, marking it not to encode, and goes on in the
-next codec offered, H264 last. Another Yapfast watching keeps the stream in
+next codec offered, H264 last. Another Dislarp watching keeps the stream in
 AV1 or H265. Which of Discord's own clients decode H265 and AV1 isn't
 checked yet.
 
@@ -509,7 +509,7 @@ before those have no AV1 encoder, so the stream offers H265 and H264. On an
 RX 7900 XTX with AMD's driver 32.0.31041.1004 on Windows, `native/hwenc.c`,
 built on its own with FFmpeg's Windows build, encoded with `av1_amf`,
 `h264_amf` and `hevc_amf`, forced keyframes and a bitrate change included,
-and dav1d decoded the AV1; a whole Yapfast hasn't run there yet, nor AV1 on
+and dav1d decoded the AV1; a whole Dislarp hasn't run there yet, nor AV1 on
 Linux, NVIDIA's or Intel's. The packetizer was checked against libaom's AV1
 of the test recording, which dav1d decodes to the same pictures after the
 packets are put back together, and against DAVE, which decrypts it.
@@ -521,6 +521,6 @@ RTP can't carry, so viewers may see the extra rows at the bottom; sizes
 such as 1280x720 fit the blocks. See AMD's [alignment
 documentation](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/wiki/AV1-Encoder#av1-specific-api)
 and [the issue about it](https://github.com/GPUOpen-LibrariesAndSDKs/AMF/issues/423).
-The Stream tab gives the size Yapfast encodes, before the rounding.
+The Stream tab gives the size Dislarp encodes, before the rounding.
 
 Wine has no AMF runtime, so there AMF fails to open and x264 encodes.

@@ -1,7 +1,7 @@
 # Packaging and releases
 
 How the Linux and Windows releases are made and published. Building and
-checking Yapfast for development is in [building](building.md).
+checking Dislarp for development is in [building](building.md).
 
 ## Linux AppImage
 
@@ -10,16 +10,16 @@ the architecture of the machine it runs on: Nix builds natively, and
 `scripts/package-linux.py` names the file after `uname -m` and runs it to
 check it. So the x86_64 AppImage needs an x86_64 Linux machine with Nix, and
 the aarch64 one an aarch64 Linux machine with Nix. Each build produces
-`Yapfast-VERSION-ARCH.AppImage`, its `.zsync` file, the source snapshot and
+`Dislarp-VERSION-ARCH.AppImage`, its `.zsync` file, the source snapshot and
 `SHA256SUMS.txt`. AppImageUpdate and managers such as Gear Lever use the
 runtime's architecture-specific update information,
-`gh-releases-zsync|yapfast|yapfast|latest|Yapfast-*-ARCH.AppImage.zsync`.
+`gh-releases-zsync|dislarp|dislarp|latest|Dislarp-*-ARCH.AppImage.zsync`.
 The first build compiles every dependency in the Nix sandbox; packing takes
 about 10 seconds after that.
 
 Nix builds the binary, `nix/package.nix`'s Discord-only release build, and
 `nix/appimage.nix` puts it in an AppDir with the desktop file, the icons and
-the AppStream metainfo, `packaging/linux/io.github.yapfast.Yapfast.metainfo.xml`.
+the AppStream metainfo, `packaging/linux/io.github.dislarp.Dislarp.metainfo.xml`.
 It sets the binary's interpreter to `/lib64/ld-linux-x86-64.so.2` on x86_64 or
 `/lib/ld-linux-aarch64.so.1` on aarch64, and removes Nix's RUNPATH so the binary
 runs on the host's loader, glibc and libstdc++, as
@@ -43,7 +43,7 @@ glibc.
 `scripts/package-linux.py`, which runs in the development shell, with
 squashfs-tools and zsync added from the shell's nixpkgs, adds the
 licenses and notices, `THIRD-PARTY.json`, `SOURCE.txt` and `BUILD.json` to
-`usr/share/doc/yapfast`, as the Windows package has them, through the helpers
+`usr/share/doc/dislarp`, as the Windows package has them, through the helpers
 in `scripts/release_package.py` that both packaging scripts use. Then it
 packs the AppDir with mksquashfs
 (zstd level 19, 1 MiB blocks, fixed owners and times, so the same AppDir packs
@@ -66,9 +66,9 @@ nix develop path:./nix#windows --command scripts/build-windows
 nix develop path:./nix#windows-arm64 --command scripts/build-windows
 ```
 
-`target/dist/discord` then holds `Yapfast-VERSION-windows-x64.zip`, the
-per-user installer `Yapfast-VERSION-windows-x64-setup.exe`, and
-`Yapfast-VERSION-windows-arm64.zip`. There's no ARM64 installer: Inno Setup
+`target/dist/discord` then holds `Dislarp-VERSION-windows-x64.zip`, the
+per-user installer `Dislarp-VERSION-windows-x64-setup.exe`, and
+`Dislarp-VERSION-windows-arm64.zip`. There's no ARM64 installer: Inno Setup
 runs under Wine only in the x64 shell, and the ARM64 ZIP is portable only. For
 the Matrix preview, pass `full`, and the files land in `target/dist/full`. The
 [Windows guide](windows-beta.md) has the rest.
@@ -91,12 +91,12 @@ Nothing builds this PKGBUILD automatically: build it in a clean
 
 The releases carry a package of their own binary instead. `scripts/package-arch`,
 run after `scripts/build-appimage`, packs the AppImage's binary, desktop file,
-icon, metainfo and notices into `yapfast-VERSION-1-x86_64.pkg.tar.zst` beside
+icon, metainfo and notices into `dislarp-VERSION-1-x86_64.pkg.tar.zst` beside
 it, through `packaging/arch/release.PKGBUILD`, and adds it to
 `SHA256SUMS.txt`. It's the AppImage's binary, which runs on the host's loader
 and libraries, so the two packages can't differ. The script runs makepkg in an
 `archlinux:base-devel` container with Docker, then installs the package there
-and runs `yapfast --smoke-test`, in about 20 seconds. A nightly's version
+and runs `dislarp --smoke-test`, in about 20 seconds. A nightly's version
 becomes `0.2.0nightly.20261020.5`, which pacman sorts after 0.1.0 and before
 0.2.0, as SemVer sorts the nightly; with a dot before `nightly`, pacman would
 sort it after 0.2.0. `sudo pacman -U` installs the file or its link; there's no
@@ -124,7 +124,7 @@ ARM64 PC before the first stable release that carries them.
 
 Put every build's packages in one clean directory, without the builds' own
 `SHA256SUMS.txt` files. Each build zips the same source snapshot, so `cmp` the
-`Yapfast-VERSION-source.zip` files and keep one.
+`Dislarp-VERSION-source.zip` files and keep one.
 In that directory run `sha256sum -- * > SHA256SUMS.txt`, then sign it
 ([Signing releases](#signing-releases)).
 
@@ -134,7 +134,7 @@ Releases are built locally, but a nightly of `main` builds on GitHub: Actions,
 Nightly, Run workflow. `.github/workflows/nightly.yml` names it after the next
 minor version, the day (UTC) and the workflow's run number, such as
 `v0.2.0-nightly.20261020.5`, and titles it as the stable releases are, with the
-commit: `Yapfast 0.2.0-nightly.20261020.5 (396abe2)`. The run number puts two
+commit: `Dislarp 0.2.0-nightly.20261020.5 (396abe2)`. The run number puts two
 nightlies of one day in order, as a commit hash wouldn't, and gives a second
 run on one commit a tag of its own. `scripts/set-version` writes that version
 into `Cargo.toml` and `Cargo.lock` before building, so the app reports it and
@@ -148,7 +148,7 @@ shells, with cargo-xwin's MSVC files and the compiled Rust dependencies
 installer from the x64 ZIP with `scripts/package-windows.py
 --installer-from-zip`, installs it and starts the installed copy with
 `--smoke-test`; an ARM64 Windows runner starts the ARM64 ZIP's
-`yapfast.exe` the same way. The last job checks that every build zipped the
+`dislarp.exe` the same way. The last job checks that every build zipped the
 same source snapshot (each zips it with the commit's time on every file, so
 they make the same file), and publishes the AppImages and their `.zsync`
 files, the Arch package, both Windows ZIPs, the installer, the source snapshot,
@@ -165,12 +165,12 @@ next nightly.
 ## Which build is running
 
 Settings shows which build it's in, in two lines under its sections, and
-`yapfast --version` prints it, so a report says at once whether it comes from
+`dislarp --version` prints it, so a report says at once whether it comes from
 a stable release, a nightly or a build from source, and whether that has a fix
 or a feature. A click on the lines copies them as one line for a bug report:
 
 ```
-Yapfast v0.4.0-nightly.20261107.12 · Nightly · 59391f96 · 2026-11-07
+Dislarp v0.4.0-nightly.20261107.12 · Nightly · 59391f96 · 2026-11-07
 ```
 
 The channel is Stable, Nightly, Pre-release (a release whose version has some
@@ -208,10 +208,10 @@ newer one comes. It also links to the website, the GitHub project and the
 Discord server, each button with its mark.
 
 The look is off until a person turns on Check for updates, so a fresh install
-makes no request to GitHub. On, Yapfast looks when it starts and every six
+makes no request to GitHub. On, Dislarp looks when it starts and every six
 hours while it runs, with one request for the list of releases
 (`api.github.com/repos/yapfast/yapfast/releases`) that carries only
-`Yapfast/VERSION` as its user agent and no account or identifier. A look nobody
+`Dislarp/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
 (`announced_update` in `layout.json`), unless notifications are off or the
 release was skipped; clicking it opens About. Check now looks once, whatever
@@ -224,12 +224,12 @@ release that follows it.
 `src/update.rs` compares versions as SemVer does and decides from the list
 what to offer, in functions the tests call without a network;
 `src/desktop.rs` keeps the last list for the session (its `Updates`), and
-`crates/yapfast-iced/src/updates.rs` asks for a look on its timer and shows
+`crates/dislarp-iced/src/updates.rs` asks for a look on its timer and shows
 what was found, which About draws (`settings/updates.rs`). The saved choices
 are `check_for_updates`,
 `update_nightlies` and `skipped_update` in `layout.json`.
 
-It also works out how Yapfast was installed, from the program's path and the
+It also works out how Dislarp was installed, from the program's path and the
 `APPIMAGE` and `FLATPAK_ID` variables: Scoop, Chocolatey, WinGet, the Microsoft
 Store, Nix, Snap, Homebrew, Flatpak and a distribution's `/usr` are managed, and
 About then says to update through that package manager.
@@ -253,24 +253,24 @@ About's "Install updates automatically" switch stays greyed out and off.
 `src/update/install.rs` does the work, for two installs:
 
 - **A Linux AppImage** that the person can write to. The release's AppImage
-  streams to `.yapfast-update.part` beside the old one, hashed as it arrives.
+  streams to `.dislarp-update.part` beside the old one, hashed as it arrives.
   Unless its SHA-256 matches the release's signed `SHA256SUMS.txt` it is
   deleted. It
   then runs once with `--smoke-test` (a minute at most), so a build that
   can't start on this computer never replaces one that can. It is renamed
-  over the old file, which is atomic on one filesystem, and Yapfast
+  over the old file, which is atomic on one filesystem, and Dislarp
   restarts into that path. The running program keeps the old file open
   until then.
 - **Windows' installer**, when `unins000.exe` is beside the program (the
   installer wrote it) and the folder can be written to. The release's
-  `Yapfast-VERSION-windows-x64-setup.exe` is downloaded to
-  `%TEMP%\yapfast-update` and checked the same way. Yapfast quits, and a
+  `Dislarp-VERSION-windows-x64-setup.exe` is downloaded to
+  `%TEMP%\dislarp-update` and checked the same way. Dislarp quits, and a
   hidden `cmd` runs the installer with `/SILENT /SUPPRESSMSGBOXES /NORESTART
-  /CLOSEAPPLICATIONS`, waits for it, starts Yapfast again and deletes the
+  /CLOSEAPPLICATIONS`, waits for it, starts Dislarp again and deletes the
   installer; the installer's log stays beside it. A silent run of the
   installer starts nothing itself, so that `cmd` does. A path that holds a `%`
   or `"` is refused, as `cmd` would read it as more than a name. If `cmd`
-  can't start, the old Yapfast starts again.
+  can't start, the old Dislarp starts again.
 
 Everything else is left alone, with the reason on the page: a package manager's
 or Flatpak's copy (it updates it), a portable ZIP or a build of one's own
@@ -278,13 +278,13 @@ or Flatpak's copy (it updates it), a portable ZIP or a build of one's own
 (a stable release built without the aarch64 AppImage, say), a release
 without `SHA256SUMS.txt` or its signature, and a folder that can't be written
 to. Any failure (no network, a signature or sum that doesn't match, a failed
-start-up check) is shown on the page with the old Yapfast still running and
+start-up check) is shown on the page with the old Dislarp still running and
 the downloaded file removed. Cancel stops a download that is still going.
 Before anything is downloaded, `src/update/signature.rs` checks the sums'
 signature, so a release someone changed on GitHub isn't installed; the sums
 then catch a broken or cut-off download.
 
-The window ends with `yapfast_iced::Exit::Update`, and `main::finish_update`
+The window ends with `dislarp_iced::Exit::Update`, and `main::finish_update`
 finishes it once the window, the tray icon and the session are gone. Test it
 with `cargo test --profile fast update`: the tests serve files from a
 local HTTP server, and on Unix start a script as the AppImage.
@@ -293,7 +293,7 @@ local HTTP server, and on Unix start a script as the AppImage.
 
 A setting added by an update shows a NEW tag until the person has been on its
 page, and so does its section's entry in the list
-(`crates/yapfast-core/src/new_tags.rs`). Each tagged setting is listed there,
+(`crates/dislarp-core/src/new_tags.rs`). Each tagged setting is listed there,
 in `NEW`, with the release it first shipped in.
 A setting is new when that release is newer than the version the person's
 `layout.json` counts as having met (`first_version`) and they haven't left its
@@ -317,7 +317,7 @@ keys, `packaging/keys/*.pub`, and checks with the `minisign-verify` crate. Two
 kinds of key sign, and the app takes each only for its own releases:
 
 - **Stable**, `stable.pub`, for every version that isn't a nightly. Its secret
-  key is in `~/.minisign/yapfast-stable.key` on the maintainer's machine,
+  key is in `~/.minisign/dislarp-stable.key` on the maintainer's machine,
   behind a password, and never on GitHub. `stable-backup.pub` is a second key,
   kept offline apart from the first, for when that one is lost or has to be
   retired: without it, installs would have to be updated by hand.
@@ -326,7 +326,7 @@ kinds of key sign, and the app takes each only for its own releases:
   environment, which only runs from `main` may use. Whoever gets it can sign
   nightlies, which reach only the people who turned nightlies on.
 
-The trusted comment, which the signature covers, is `yapfast TAG
+The trusted comment, which the signature covers, is `dislarp TAG
 SHA256SUMS.txt`, and the app requires the tag of the release it is
 installing, so one release's signed sums can't stand in for another's.
 
@@ -339,7 +339,7 @@ draft release, the release is signed the same way: download its
 `SHA256SUMS.txt`, sign it, upload the signature and publish.
 
 A new key is made with `minisign -G -p packaging/keys/NAME.pub -s
-~/.minisign/yapfast-NAME.key`. A build trusts the keys it was built with, so
+~/.minisign/dislarp-NAME.key`. A build trusts the keys it was built with, so
 a key added now signs releases only once the builds that carry it are what
 people run; a key retired from the list stops releases it signed from
 installing in builds made after.
@@ -350,16 +350,16 @@ changes what it serves.
 
 ## The app icon
 
-`assets/icons/app/icon.svg` is Yapfast's icon: the logo in marigold, its dots in
+`assets/icons/app/icon.svg` is Dislarp's icon: the logo in marigold, its dots in
 on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
 keeps drawing `assets/icons/ui/logo.svg`.
 
-On Linux the window's app ID is `io.github.yapfast.Yapfast` (`src/icon.rs`).
+On Linux the window's app ID is `io.github.dislarp.Dislarp` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
-name, `packaging/linux/io.github.yapfast.Yapfast.desktop`;
+name, `packaging/linux/io.github.dislarp.Dislarp.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for
-this user, running `target/release/yapfast` unless told otherwise. The
-AppImage installs nothing, so Yapfast run from one writes the entry and the
+this user, running `target/release/dislarp` unless told otherwise. The
+AppImage installs nothing, so Dislarp run from one writes the entry and the
 icon to `~/.local/share` itself before it opens its window
 (`src/desktop_entry.rs`), with Exec and TryExec naming the AppImage. It
 rewrites them when the AppImage has moved, and leaves them alone when a package
@@ -368,9 +368,9 @@ made one that runs the same file. On X11 the window also carries the icon
 itself. Notifications name the entry, so the notification server shows the
 same name and icon.
 
-On Windows, `build.rs` compiles `packaging/windows/yapfast.rc` with `llvm-rc`,
+On Windows, `build.rs` compiles `packaging/windows/dislarp.rc` with `llvm-rc`,
 or the Windows SDK's `rc.exe` where there is none,
-and links the icon into `yapfast.exe`, for Explorer and shortcuts; the window
+and links the icon into `dislarp.exe`, for Explorer and shortcuts; the window
 loads it from there for its title bar and the taskbar, each at the size
 Windows draws it. After changing `assets/icons/app/icon.svg`, run
-`scripts/make-windows-icon` to regenerate `assets/icons/app/yapfast.ico`.
+`scripts/make-windows-icon` to regenerate `assets/icons/app/dislarp.ico`.

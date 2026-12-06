@@ -1,4 +1,4 @@
-# Yapfast's cryoglyph
+# Dislarp's cryoglyph
 
 This is cryoglyph 0.1.0 from crates.io under its original Apache-2.0,
 MIT or Zlib license. The root `Cargo.toml` selects this copy through

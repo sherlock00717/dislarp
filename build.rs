@@ -5,7 +5,7 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=packaging/windows");
-    println!("cargo:rerun-if-changed=assets/icons/app/yapfast.ico");
+    println!("cargo:rerun-if-changed=assets/icons/app/dislarp.ico");
     build_info();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         windows_resources();
@@ -82,8 +82,8 @@ fn git(arguments: &[&str]) -> Option<String> {
 
 fn windows_resources() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let resources = out.join("yapfast.res");
-    let script = out.join("yapfast.rc");
+    let resources = out.join("dislarp.res");
+    let script = out.join("dislarp.rc");
     let version = concat!(
         env!("CARGO_PKG_VERSION_MAJOR"),
         ",",
@@ -93,7 +93,7 @@ fn windows_resources() {
         ",0"
     );
     // Expand the package version here so the resource compiler needs no preprocessor.
-    let source = include_str!("packaging/windows/yapfast.rc")
+    let source = include_str!("packaging/windows/dislarp.rc")
         .replace("@VERSION_NUMBERS@", version)
         .replace("@VERSION_STRING@", env!("CARGO_PKG_VERSION"));
     fs::write(&script, source).expect("could not write the Windows resource script");
@@ -121,7 +121,7 @@ fn windows_resources() {
     };
     assert!(
         status.success(),
-        "resource compiler could not compile yapfast.rc"
+        "resource compiler could not compile dislarp.rc"
     );
     // The MSVC linker takes compiled resources as an input.
     println!("cargo:rustc-link-arg-bins={}", resources.display());

@@ -1,5 +1,5 @@
 {
-  description = "Yapfast native desktop development environment";
+  description = "Dislarp native desktop development environment";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -53,7 +53,7 @@
           nasm
         ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isAarch64 [ llvmPackages.lld ];
         buildInputs = libraries;
-        # The libraries Yapfast opens at run time, such as the Vulkan loader,
+        # The libraries Dislarp opens at run time, such as the Vulkan loader,
         # which no runpath names.
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibraries ++ [ pkgs.stdenv.cc.cc.lib ]);
         CC = "clang";
@@ -65,11 +65,11 @@
         shellHook = ''
           export LD_LIBRARY_PATH="/run/opengl-driver/lib:$LD_LIBRARY_PATH"
           # Only people see the greeting; commands run through the shell don't.
-          [ -t 1 ] && echo "Yapfast dev shell. Run scripts/check --fast or cargo run --profile fast."
+          [ -t 1 ] && echo "Dislarp dev shell. Run scripts/check --fast or cargo run --profile fast."
         '';
       } // pkgs.lib.optionalAttrs (system == "x86_64-linux") {
         # The Nix ld wrapper adds the libraries' runpath for builds run outside the shell.
-        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = pkgs.writeShellScript "yapfast-linker" ''
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = pkgs.writeShellScript "dislarp-linker" ''
           exec ${llvmPackages.clang}/bin/clang --ld-path=${pkgs.mold}/bin/ld.mold "$@"
         '';
       });
