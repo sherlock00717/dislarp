@@ -18,6 +18,7 @@
 
 mod appearance;
 mod desktop_icons;
+mod plugins;
 mod font;
 pub mod keybinds;
 mod pages;
@@ -34,6 +35,7 @@ pub mod voice;
 
 use crate::widgets::scroll_view;
 use dislarp_core::application::{Action, AppState};
+use dislarp_core::plugins::{PluginRegistry, register_builtins};
 use dislarp_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
@@ -106,6 +108,7 @@ pub enum Section {
     Themes,
     Games,
     Keybinds,
+    Plugins,
     About,
 }
 
@@ -133,6 +136,7 @@ impl Section {
             Section::Themes => "Themes",
             Section::Games => "Game Activity",
             Section::Keybinds => "Keybinds",
+            Section::Plugins => "Plugins",
             Section::About => "About",
         }
     }
@@ -151,6 +155,7 @@ impl Section {
             Section::Themes => Icon::Brush,
             Section::Games => Icon::Play,
             Section::Keybinds => Icon::Keyboard,
+            Section::Plugins => Icon::Folder,
             Section::About => Icon::Help,
         }
     }
@@ -178,6 +183,7 @@ const GROUPS: [(&str, &[Section]); 3] = [
             Section::Games,
             Section::Themes,
             Section::Keybinds,
+            Section::Plugins,
             Section::Advanced,
             Section::About,
         ],
@@ -231,6 +237,8 @@ pub struct Settings {
     pub font_note: Option<String>,
     /// Game Activity's draft of a game.
     pub game: pages::GameDraft,
+    /// Plugins registry (built-ins + imported packs).
+    pub plugins: Option<PluginRegistry>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -286,6 +294,7 @@ pub enum Event {
     /// recorded.
     Heard(keybinds::Heard),
     Keybind(keybinds::Event),
+    Plugins(plugins::Event),
     /// Advanced's Restart Dislarp, after the GPU setting changed.
     Restart,
     /// Tab, Shift+Tab, Enter or Space on Settings → Themes.
@@ -302,6 +311,11 @@ impl Settings {
         cx.request(Request::Focus(Focus::Nobody));
         let mut settings = Self {
             blocked_shown: pages::BLOCKED_STEP,
+            plugins: {
+                let mut r = PluginRegistry::new(Some(cx.client.root().join("plugins.json")));
+                register_builtins(&mut r);
+                Some(r)
+            },
             ..Self::default()
         };
         // Installed shows its themes as cards until the list is chosen.
@@ -419,6 +433,7 @@ impl Settings {
             Event::Record(target, on) => self.record(target, on),
             Event::Heard(heard) => self.heard(heard, cx),
             Event::Keybind(event) => self.keybind_event(event, cx),
+            Event::Plugins(event) => self.plugins_event(event, cx),
         }
         Task::none()
     }
@@ -575,6 +590,7 @@ impl<'a> Page<'a> {
             Section::Themes => self.themes_page(),
             Section::Games => self.games_page(),
             Section::Keybinds => self.keybinds_page(),
+            Section::Plugins => self.plugins_page(),
             Section::About => self.about_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);
