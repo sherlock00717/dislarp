@@ -19,7 +19,7 @@ about 10 seconds after that.
 
 Nix builds the binary, `nix/package.nix`'s Discord-only release build, and
 `nix/appimage.nix` puts it in an AppDir with the desktop file, the icons and
-the AppStream metainfo, `packaging/linux/io.github.dislarp.Dislarp.metainfo.xml`.
+the AppStream metainfo, `packaging/linux/io.github.sherlock00717.dislarp.metainfo.xml`.
 It sets the binary's interpreter to `/lib64/ld-linux-x86-64.so.2` on x86_64 or
 `/lib/ld-linux-aarch64.so.1` on aarch64, and removes Nix's RUNPATH so the binary
 runs on the host's loader, glibc and libstdc++, as
@@ -354,9 +354,9 @@ changes what it serves.
 on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
 keeps drawing `assets/icons/app/icon.svg`.
 
-On Linux the window's app ID is `io.github.dislarp.Dislarp` (`src/icon.rs`).
+On Linux the window's app ID is `io.github.sherlock00717.dislarp` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
-name, `packaging/linux/io.github.dislarp.Dislarp.desktop`;
+name, `packaging/linux/io.github.sherlock00717.dislarp.desktop`;
 `scripts/install-desktop-entry [EXECUTABLE]` installs it and the icon for
 this user, running `target/release/dislarp` unless told otherwise. The
 AppImage installs nothing, so Dislarp run from one writes the entry and the

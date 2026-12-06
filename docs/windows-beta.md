@@ -201,7 +201,7 @@ Desktop notifications are WinRT toasts, shown from a thread of their own
 (`src/notify.rs`). Windows shows a toast only from an app ID it knows. Setting
 one on the process would also have to go on the Start menu shortcut, or the
 taskbar would group the window apart from it, and a portable copy has no
-shortcut. So each start registers `io.github.dislarp.Dislarp` under
+shortcut. So each start registers `io.github.sherlock00717.dislarp` under
 `HKCU\Software\Classes\AppUserModelId` instead, with Dislarp's name and the
 256-pixel picture from its icon, written to `notifications\icon.png` in the
 data folder; uninstalling removes the key. Each toast's author picture goes in

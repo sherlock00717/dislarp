@@ -103,7 +103,7 @@ computer (`src/autostart.rs`), and "Start Dislarp minimized", greyed out while
 the first is off, adds `--background`. The entry is the setting, not
 `layout.json`: on Windows a value named
 `Dislarp` in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, on Linux
-`io.github.dislarp.Dislarp.desktop` in `$XDG_CONFIG_HOME/autostart`. Each
+`io.github.sherlock00717.dislarp.desktop` in `$XDG_CONFIG_HOME/autostart`. Each
 window reads it, so turning Dislarp off in Task Manager's Startup apps (an odd
 first byte in `Explorer\StartupApproved\Run`), or a desktop setting
 `Hidden=true` or deleting the file, shows as off. Turning it on here clears

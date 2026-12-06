@@ -6,7 +6,7 @@ pkgname=dislarp
 # The release to build, by its tag; scripts/set-version keeps it at Cargo.toml's version.
 pkgver=0.5.0
 pkgrel=1
-_id=io.github.dislarp.Dislarp
+_id=io.github.sherlock00717.dislarp
 # The prebuilt native parts nix/native.nix pins.
 _webrtc=webrtc-51ef663
 pkgdesc='Native Discord client that stays light on memory'

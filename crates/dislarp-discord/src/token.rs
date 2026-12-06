@@ -28,7 +28,7 @@ use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const SERVICE: &str = "io.github.dislarp.Dislarp";
+const SERVICE: &str = "io.github.sherlock00717.dislarp";
 /// The linked accounts' ids, and which one is active.
 const INDEX: &str = "discord-accounts";
 /// The start of each account's credential, which its id ends.

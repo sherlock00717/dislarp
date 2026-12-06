@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- What software centers and AppImage catalogs show for Dislarp. -->
 <component type="desktop-application">
-  <id>io.github.dislarp.Dislarp</id>
+  <id>io.github.sherlock00717.dislarp</id>
   <name>Dislarp</name>
   <summary>A Discord client without the web browser</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer id="io.github.dislarp">
+  <developer id="io.github.sherlock00717">
     <name>wiredtenshi</name>
   </developer>
   <description>
@@ -19,7 +19,7 @@
       all there, laid out the way Discord lays them out.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.dislarp.Dislarp.desktop</launchable>
+  <launchable type="desktop-id">io.github.sherlock00717.dislarp.desktop</launchable>
   <url type="homepage">https://dislarp.com</url>
   <url type="bugtracker">https://github.com/yapfast/yapfast/issues</url>
   <url type="vcs-browser">https://github.com/yapfast/yapfast</url>

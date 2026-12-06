@@ -1870,6 +1870,199 @@ dependencies = [
 ]
 
 [[package]]
+name = "dislarp"
+version = "0.5.0"
+dependencies = [
+ "anyhow",
+ "arboard",
+ "dislarp-core",
+ "dislarp-iced",
+ "futures-util",
+ "image",
+ "ksni",
+ "minisign-verify",
+ "raw-window-handle",
+ "reqwest 0.13.5",
+ "resvg",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tracing",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "windows 0.62.2",
+ "windows-sys 0.61.2",
+ "winit",
+ "wl-clipboard-rs",
+ "x11rb",
+ "zbus",
+]
+
+[[package]]
+name = "dislarp-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "cc",
+ "chrono",
+ "cxx",
+ "deep_filter",
+ "directories",
+ "dislarp-discord",
+ "emojis",
+ "ffmpeg-src",
+ "flate2",
+ "futures-util",
+ "gif",
+ "image",
+ "keyring",
+ "libc",
+ "libpulse-binding",
+ "libpulse-simple-binding",
+ "livekit",
+ "livekit-api",
+ "livekit-protocol",
+ "matrix-rtc-core",
+ "matrix-rtc-livekit",
+ "matrix-rtc-media",
+ "matrix-sdk",
+ "matrix-sdk-crypto",
+ "matrix-sdk-ui",
+ "memmap2",
+ "mime",
+ "ndarray",
+ "nnnoiseless",
+ "png",
+ "pulldown-cmark",
+ "rand 0.9.5",
+ "realfft",
+ "resvg",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thorvg-sys",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "ttf-parser",
+ "url",
+ "uuid",
+ "webrtc-sys",
+ "webrtc-sys-build",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "x264-src",
+]
+
+[[package]]
+name = "dislarp-discord"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "anyhow",
+ "base64 0.22.1",
+ "chacha20poly1305 0.10.1",
+ "chrono",
+ "cookie_store",
+ "davey",
+ "flate2",
+ "futures-util",
+ "iana-time-zone",
+ "keyring",
+ "libc",
+ "openmls",
+ "openmls_basic_credential",
+ "openmls_rust_crypto",
+ "rand 0.9.5",
+ "reqwest 0.13.5",
+ "rsa",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "serenity-voice-model",
+ "sha2 0.10.9",
+ "sysinfo",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "webrtc-sys",
+]
+
+[[package]]
+name = "dislarp-iced"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "chrono",
+ "dislarp-core",
+ "dislarp-iced-kit",
+ "emojis",
+ "iced",
+ "iced_runtime",
+ "iced_test",
+ "iced_tiny_skia",
+ "image",
+ "png",
+ "pulldown-cmark",
+ "qrcode",
+ "reqwest 0.13.5",
+ "rfd",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "webbrowser",
+ "winit",
+ "xkeysym",
+]
+
+[[package]]
+name = "dislarp-iced-kit"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "iced",
+ "iced_test",
+ "iced_tiny_skia",
+ "iced_wgpu",
+ "resvg",
+ "sys-locale",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "ttf-parser",
+ "unicode-script",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "dislarp-test-hosts"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memmap2",
+ "tempfile",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-scanner",
+ "zbus",
+]
+
+[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10787,199 +10980,6 @@ name = "xxhash-rust"
 version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40de123dbb523ebcc00d61ec01840ad192578afc378d859f3429caa38308fad5"
-
-[[package]]
-name = "dislarp"
-version = "0.5.0"
-dependencies = [
- "anyhow",
- "arboard",
- "futures-util",
- "image",
- "ksni",
- "minisign-verify",
- "raw-window-handle",
- "reqwest 0.13.5",
- "resvg",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "tracing",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "windows 0.62.2",
- "windows-sys 0.61.2",
- "winit",
- "wl-clipboard-rs",
- "x11rb",
- "dislarp-core",
- "dislarp-iced",
- "zbus",
-]
-
-[[package]]
-name = "dislarp-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "cc",
- "chrono",
- "cxx",
- "deep_filter",
- "directories",
- "emojis",
- "ffmpeg-src",
- "flate2",
- "futures-util",
- "gif",
- "image",
- "keyring",
- "libc",
- "libpulse-binding",
- "libpulse-simple-binding",
- "livekit",
- "livekit-api",
- "livekit-protocol",
- "matrix-rtc-core",
- "matrix-rtc-livekit",
- "matrix-rtc-media",
- "matrix-sdk",
- "matrix-sdk-crypto",
- "matrix-sdk-ui",
- "memmap2",
- "mime",
- "ndarray",
- "nnnoiseless",
- "png",
- "pulldown-cmark",
- "rand 0.9.5",
- "realfft",
- "resvg",
- "rustls",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "thorvg-sys",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "ttf-parser",
- "url",
- "uuid",
- "webrtc-sys",
- "webrtc-sys-build",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "x264-src",
- "dislarp-discord",
-]
-
-[[package]]
-name = "dislarp-discord"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "anyhow",
- "base64 0.22.1",
- "chacha20poly1305 0.10.1",
- "chrono",
- "cookie_store",
- "davey",
- "flate2",
- "futures-util",
- "iana-time-zone",
- "keyring",
- "libc",
- "openmls",
- "openmls_basic_credential",
- "openmls_rust_crypto",
- "rand 0.9.5",
- "reqwest 0.13.5",
- "rsa",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "serenity-voice-model",
- "sha2 0.10.9",
- "sysinfo",
- "tempfile",
- "tokio",
- "tokio-tungstenite 0.26.2",
- "tracing",
- "tracing-subscriber",
- "url",
- "webrtc-sys",
-]
-
-[[package]]
-name = "dislarp-iced"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "chrono",
- "emojis",
- "iced",
- "iced_runtime",
- "iced_test",
- "iced_tiny_skia",
- "image",
- "png",
- "pulldown-cmark",
- "qrcode",
- "reqwest 0.13.5",
- "rfd",
- "rustls",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "webbrowser",
- "winit",
- "xkeysym",
- "dislarp-core",
- "dislarp-iced-kit",
-]
-
-[[package]]
-name = "dislarp-iced-kit"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "iced",
- "iced_test",
- "iced_tiny_skia",
- "iced_wgpu",
- "resvg",
- "sys-locale",
- "tempfile",
- "tokio",
- "tracing",
- "ttf-parser",
- "unicode-script",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "dislarp-test-hosts"
-version = "0.1.0"
-dependencies = [
- "libc",
- "memmap2",
- "tempfile",
- "wayland-backend",
- "wayland-client",
- "wayland-scanner",
- "zbus",
-]
 
 [[package]]
 name = "yazi"

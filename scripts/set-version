@@ -21,7 +21,7 @@ sed -i "/^name = \"dislarp\"$/{n;s/^version = .*/version = \"$version\"/}" Cargo
 # A pkgver can't hold a prerelease's "-", and nightlies don't build from a tag.
 if [[ $version != *-* ]]; then
   sed -i -e "s/^pkgver=.*/pkgver=$version/" -e "s/^pkgrel=.*/pkgrel=1/" packaging/arch/PKGBUILD
-  metainfo=packaging/linux/io.github.dislarp.Dislarp.metainfo.xml
+  metainfo=packaging/linux/io.github.sherlock00717.dislarp.metainfo.xml
   if ! grep -q "<release version=\"$version\"" "$metainfo"; then
     sed -i "s|^  <releases>$|&\n    <release version=\"$version\" date=\"$(date +%F)\"/>|" "$metainfo"
   fi

@@ -10,7 +10,7 @@
 # distribution it runs on.
 { pkgs, dislarp }:
 let
-  id = "io.github.dislarp.Dislarp";
+  id = "io.github.sherlock00717.dislarp";
   native = import ./native.nix { inherit pkgs; };
   arch = pkgs.stdenv.hostPlatform.parsed.cpu.name;
   interpreter = {

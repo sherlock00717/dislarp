@@ -85,7 +85,7 @@ Root: HKCU; Subkey: "Software\Dislarp"; Flags: uninsdeletekeyifempty dontcreatek
 Root: HKCU; Subkey: "Software\Dislarp\DiscordProtocol"; Flags: uninsdeletekey dontcreatekey
 ; Each start registers Dislarp's name and icon for its notifications
 ; (src/notify.rs); uninstalling forgets them.
-Root: HKCU; Subkey: "Software\Classes\AppUserModelId\io.github.dislarp.Dislarp"; Flags: uninsdeletekey dontcreatekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\io.github.sherlock00717.dislarp"; Flags: uninsdeletekey dontcreatekey
 ; Uninstalling stops starting at sign-in, however it was turned on.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Dislarp"; Flags: uninsdeletevalue dontcreatekey
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueType: none; ValueName: "Dislarp"; Flags: uninsdeletevalue dontcreatekey

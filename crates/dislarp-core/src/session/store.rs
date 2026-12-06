@@ -10,7 +10,7 @@ use matrix_sdk::authentication::matrix::MatrixSession;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const SERVICE: &str = "io.github.dislarp.Dislarp";
+const SERVICE: &str = "io.github.sherlock00717.dislarp";
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

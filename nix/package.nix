@@ -11,7 +11,7 @@ let
   toolchain = pkgs.rust-bin.fromRustupToolchainFile ../rust-toolchain.toml;
   rustPlatform = pkgs.makeRustPlatform { cargo = toolchain; rustc = toolchain; };
   llvmPackages = pkgs.llvmPackages_23;
-  id = "io.github.dislarp.Dislarp";
+  id = "io.github.sherlock00717.dislarp";
   # glibc 2.43 and 2.44 changed the default versions of these libm symbols.
   # Tail-call their compatibility versions to keep the AppImage's ABI floor.
   isAarch64 = pkgs.stdenv.hostPlatform.isAarch64;

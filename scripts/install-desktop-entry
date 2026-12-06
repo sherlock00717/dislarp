@@ -4,7 +4,7 @@
 # from the entry. Runs the given executable, by default target/release/dislarp.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-id=io.github.dislarp.Dislarp
+id=io.github.sherlock00717.dislarp
 executable=$(realpath "${1:-target/release/dislarp}")
 [ -x "$executable" ] || { echo "no executable at $executable; build Dislarp first" >&2; exit 1; }
 data=${XDG_DATA_HOME:-$HOME/.local/share}
