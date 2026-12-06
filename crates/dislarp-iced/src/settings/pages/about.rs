@@ -18,9 +18,9 @@ use crate::{
 /// About's links.
 pub(super) const WEBSITE: &str = "https://dislarp.com";
 
-pub(super) const GITHUB: &str = "https://github.com/yapfast/yapfast";
+pub(super) const GITHUB: &str = "https://github.com/sherlock00717/dislarp";
 
-pub(super) const DISCORD: &str = "https://dislarp.com/discord-invite";
+pub(super) const DISCORD: &str = "https://discord.gg/9sBGzAZxe";
 
 impl<'a> Page<'a> {
     pub(in crate::settings) fn about_page(self) -> Element<'a, Message> {
