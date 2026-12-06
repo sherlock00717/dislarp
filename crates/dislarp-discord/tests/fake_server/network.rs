@@ -3,11 +3,11 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use dislarp_discord::net::{self, Prime, Proxy};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
 };
-use dislarp_discord::net::{self, Prime, Proxy};
 
 use super::*;
 

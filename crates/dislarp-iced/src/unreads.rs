@@ -9,11 +9,11 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use dislarp_core::chat::{ChatMessage, ChatRoom, NotifyLevel, UnreadPage};
 use iced::{
     Alignment, Element, Length, Padding,
     widget::{Space, button, column, container, row, text},
 };
-use dislarp_core::chat::{ChatMessage, ChatRoom, NotifyLevel, UnreadPage};
 
 use crate::{
     app::{App, Message},

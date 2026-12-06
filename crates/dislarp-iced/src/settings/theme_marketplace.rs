@@ -11,10 +11,6 @@ use std::{
     sync::Arc,
 };
 
-use iced::{
-    Alignment, Element, Length, Task,
-    widget::{Space, button, column, container, image, row, text},
-};
 use dislarp_core::{
     runtime::BackgroundRuntime,
     themes::{
@@ -24,6 +20,10 @@ use dislarp_core::{
     },
 };
 use dislarp_iced_kit::theme_page as kit;
+use iced::{
+    Alignment, Element, Length, Task,
+    widget::{Space, button, column, container, image, row, text},
+};
 
 use crate::{
     controls::{self, Kind},

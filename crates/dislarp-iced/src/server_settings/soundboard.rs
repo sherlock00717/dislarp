@@ -2,13 +2,13 @@
 //! their emoji and uploader, opens the Upload / Edit Sound dialog, and asks
 //! before deleting one.
 
-use iced::{
-    Alignment, Element, Length, Padding, Size,
-    widget::{Space, button, column, container, row, slider, text},
-};
 use dislarp_core::{
     application::{ServerSettings, SoundInput, SoundboardPage},
     chat::ServerSound,
+};
+use iced::{
+    Alignment, Element, Length, Padding, Size,
+    widget::{Space, button, column, container, row, slider, text},
 };
 
 use super::{Event as Settings, View, message, moderation::face};

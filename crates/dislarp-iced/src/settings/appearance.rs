@@ -6,14 +6,14 @@
 
 use std::path::{Path, PathBuf};
 
-use iced::{
-    Alignment, Border, Color, Element, Length, Task,
-    widget::{Id, Space, button, column, container, operation, row, stack, text},
-};
 use dislarp_core::{
     application::Action,
     theme::{self as palette, Custom},
     themes::Performance,
+};
+use iced::{
+    Alignment, Border, Color, Element, Length, Task,
+    widget::{Id, Space, button, column, container, operation, row, stack, text},
 };
 
 use super::{Drop, Event as SettingsEvent, Page, Section, Settings, theme_marketplace};

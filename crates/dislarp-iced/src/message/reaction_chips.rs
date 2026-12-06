@@ -1,10 +1,10 @@
 //! A message's reaction chips, and the tooltip naming who reacted.
 
+use dislarp_core::chat::{ChatMessage, Reacts};
 use iced::{
     Alignment, Color, Element, Length,
     widget::{Row, container, mouse_area, row, text},
 };
-use dislarp_core::chat::{ChatMessage, Reacts};
 
 use crate::{
     app::Message,

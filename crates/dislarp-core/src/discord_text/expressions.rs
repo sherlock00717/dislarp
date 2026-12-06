@@ -6,11 +6,11 @@
 use std::path::Path;
 
 use base64::Engine;
-use image::{ImageFormat, imageops::FilterType};
 use dislarp_discord::{
     api,
     server_settings::{BannedUser, GuildEmoji, GuildSoundboardSound, GuildSticker},
 };
+use image::{ImageFormat, imageops::FilterType};
 
 use super::{
     commands::NOT_DISCORD,

@@ -12,16 +12,16 @@
 use crate::widgets::scroll_view;
 use std::sync::Arc;
 
-use iced::{
-    Alignment, Border, Color, Element, Length, Padding, Task,
-    widget::{column, container, operation, row, text, text_input},
-};
 use dislarp_core::{
     application::{Action, AppState, SEARCH_PAGE, SEARCH_PAGES, Search},
     chat::SearchSort,
     discord,
-    search_words::Words,
     dislarp_discord::search,
+    search_words::Words,
+};
+use iced::{
+    Alignment, Border, Color, Element, Length, Padding, Task,
+    widget::{column, container, operation, row, text, text_input},
 };
 
 use crate::{

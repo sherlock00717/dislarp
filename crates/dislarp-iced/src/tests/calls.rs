@@ -8,13 +8,13 @@
 //! it, the call's own order under its channel, and a tile popped out into a
 //! window of its own.
 
-use iced::{Point, Rectangle, Size};
 use dislarp_core::{
     application::{Action, Navigation},
     noise::Suppressor,
     stream_worker::{Shareable, Source},
     voice,
 };
+use iced::{Point, Rectangle, Size};
 
 use super::{interact, last, preview, shows};
 use crate::{
@@ -1569,8 +1569,8 @@ fn hiding_members_collapses_the_strip_stops_hidden_cameras_and_toggles_back() {
 /// the call's voice channel lists them by user id; anyone else's is bold.
 #[test]
 fn a_call_tiles_name_takes_its_persons_style_font() {
-    use std::sync::Arc;
     use dislarp_core::chat::{NameStyle, VoicePerson};
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     super::change(&mut app, |state| {
         state.voice.room = Some("party-voice".into());
@@ -1627,8 +1627,8 @@ fn everyone_in_a_call_of_nine_shows_by_name_over_the_controls() {
 #[test]
 fn the_own_stream_preview_follows_its_tile_and_the_corner() {
     use crate::call::stage::{self, OWN_SCREEN};
-    use std::sync::Arc;
     use dislarp_core::frames::Frames;
+    use std::sync::Arc;
 
     let (mut app, _folder, _) = in_call();
     super::change(&mut app, |state| {
@@ -1678,8 +1678,8 @@ fn the_own_stream_preview_follows_its_tile_and_the_corner() {
 #[test]
 fn several_streams_watched_share_the_stage_and_only_those_in_sight_decode() {
     use crate::call::stage::{Focus, Pip, stream_key};
-    use std::sync::Arc;
     use dislarp_core::frames::Frames;
+    use std::sync::Arc;
 
     let (mut app, _folder, _) = in_call();
     let bob_frames = Arc::new(Frames::create(16, 16).unwrap());

@@ -3,11 +3,11 @@
 //! away.
 
 use crate::widgets::scroll_view;
+use dislarp_core::{chat::ChatRoom, discord};
 use iced::{
     Alignment, Color, Element, Length, Padding,
     widget::{Space, button, column, container, mouse_area, row, text},
 };
-use dislarp_core::{chat::ChatRoom, discord};
 
 use crate::{
     app::Message,

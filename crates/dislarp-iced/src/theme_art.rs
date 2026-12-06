@@ -5,16 +5,16 @@
 
 use std::time::{Duration, Instant};
 
-use iced::advanced::{
-    Clipboard, Layout, Shell, Widget, layout, mouse, renderer, text,
-    widget::{self, Operation, Tree},
-};
-use iced::{Background, Color, Element, Length, Point, Rectangle, Size, Theme, Vector};
 use dislarp_core::themes::Performance;
 use dislarp_core::themes::layout::{Border as ThemeBorder, BorderPlace, Gel, Stroke};
 use dislarp_core::themes::package::art::{
     ArtSurface, Depth, Emitter, Fit, Overlay, OverlayKind, Preset, Trigger,
 };
+use iced::advanced::{
+    Clipboard, Layout, Shell, Widget, layout, mouse, renderer, text,
+    widget::{self, Operation, Tree},
+};
+use iced::{Background, Color, Element, Length, Point, Rectangle, Size, Theme, Vector};
 
 use crate::{
     app::Message,

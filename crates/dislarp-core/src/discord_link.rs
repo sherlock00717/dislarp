@@ -4,12 +4,12 @@
 //! the accounts already linked, and becomes the active one; see
 //! `dislarp_discord::remote_auth` and `dislarp_discord::token`.
 
-use tokio::sync::mpsc::{self, UnboundedReceiver};
 use dislarp_discord::{
     api::{Api, Refused},
     remote_auth::{self, Step, Stopped},
     token,
 };
+use tokio::sync::mpsc::{self, UnboundedReceiver};
 
 use crate::runtime::{BackgroundRuntime, BackgroundTask};
 

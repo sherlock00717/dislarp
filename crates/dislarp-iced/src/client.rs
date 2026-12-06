@@ -8,7 +8,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use tokio::sync::mpsc::UnboundedReceiver;
 use dislarp_core::{
     application::{Action, AppState, Application, Effect},
     backend::Backend,
@@ -16,6 +15,7 @@ use dislarp_core::{
     discord_link::Progress,
     runtime::{BackgroundRuntime, BackgroundTask},
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 
 /// Rows reported beyond each end of those in view, so the core decodes
 /// their previews before they show.

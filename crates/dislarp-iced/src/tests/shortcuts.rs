@@ -44,11 +44,11 @@ fn built_in_shortcuts_do_nothing_before_signin() {
 
 #[test]
 fn configured_keybinds_take_priority_over_built_ins() {
+    use dislarp_core::keybinds::{Action, Shortcut as Keys, Watched};
     use iced::keyboard::{
         Key, Location, Modifiers,
         key::{Code, Named, Physical},
     };
-    use dislarp_core::keybinds::{Action, Shortcut as Keys, Watched};
     let (mut app, _folder) = preview();
     let record = |key, code, location| {
         settings::keybinds::recorded(&key, Physical::Code(code), location).expect("recorded key")

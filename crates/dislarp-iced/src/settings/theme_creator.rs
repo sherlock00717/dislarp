@@ -11,16 +11,16 @@ use std::{
     },
 };
 
-use iced::{
-    Alignment, Color, Element, Length, Task,
-    advanced::image::Handle,
-    widget::{Space, button, column, container, image, row, stack, text},
-};
 use dislarp_core::{
     theme::{self as palette, Colour, Custom},
     themes::creator::{self as core, Background, Density, Messages, Spec},
 };
 use dislarp_iced_kit::theme_page as kit;
+use iced::{
+    Alignment, Color, Element, Length, Task,
+    advanced::image::Handle,
+    widget::{Space, button, column, container, image, row, stack, text},
+};
 
 use super::{Event as SettingsEvent, Page, Section, Settings, appearance};
 use crate::{

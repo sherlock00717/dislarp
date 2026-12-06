@@ -32,8 +32,8 @@ use std::{
     },
 };
 
-use sha2::{Digest, Sha256};
 use dislarp_core::runtime::BackgroundRuntime;
+use sha2::{Digest, Sha256};
 
 use super::{Asset, Release, Source, signature};
 

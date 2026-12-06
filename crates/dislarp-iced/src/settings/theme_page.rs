@@ -6,12 +6,12 @@
 //! `theme_creator`. It reads as the other settings pages: a 24 px title,
 //! 12 px headings, groups 16 px apart. See docs/themes.md.
 
+use dislarp_core::themes::{Mode, options};
+use dislarp_iced_kit::theme_page as kit;
 use iced::{
     Alignment, Border, Color, Element, Length,
     widget::{Space, column, container, image, row, stack, text},
 };
-use dislarp_core::themes::{Mode, options};
-use dislarp_iced_kit::theme_page as kit;
 
 use super::{
     Page,

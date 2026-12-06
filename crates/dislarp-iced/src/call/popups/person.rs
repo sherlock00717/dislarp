@@ -1,12 +1,12 @@
 //! Someone's voice menu over their row, and their volumes
 //! (`VolumeMenu`).
 
+use dislarp_core::{
+    application::MenuChoice, chat::MemberChange, voice::Command, volume::MAX_PERCENT,
+};
 use iced::{
     Element, Point, Task,
     widget::{column, operation, text},
-};
-use dislarp_core::{
-    application::MenuChoice, chat::MemberChange, voice::Command, volume::MAX_PERCENT,
 };
 
 use crate::call::Event;

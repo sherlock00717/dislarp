@@ -12,15 +12,15 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use iced::{
-    Alignment, Color, Element, Length, Padding, Size, Task,
-    widget::{Space, column, container, mouse_area, row, stack, text, tooltip},
-};
 use dislarp_core::{
     application::{Action, AppState, Navigation},
     chat::{ChatRoom, ChatServer, MarkKind, VoicePerson},
     discord,
     themes::lists::{LabelPlace, PillMode, RailShape, RailTiles},
+};
+use iced::{
+    Alignment, Color, Element, Length, Padding, Size, Task,
+    widget::{Space, column, container, mouse_area, row, stack, text, tooltip},
 };
 
 use crate::{

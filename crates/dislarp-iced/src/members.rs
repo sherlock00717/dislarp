@@ -4,16 +4,16 @@
 //! someone's card, a right click their menu (`person_menu.rs`).
 
 use crate::widgets::scroll_view;
+use dislarp_core::{
+    application::{Action, AppState},
+    chat::{ActivityKind, ChatMember, Presence},
+    themes::content::Nameplates,
+};
 use iced::{
     Alignment, Color, Element, Length, Padding, Point, Rectangle, Size, Task, Vector,
     widget::{
         Space, column, container, mouse_area, row, scrollable::Viewport, stack, text, tooltip,
     },
-};
-use dislarp_core::{
-    application::{Action, AppState},
-    chat::{ActivityKind, ChatMember, Presence},
-    themes::content::Nameplates,
 };
 
 use crate::{
@@ -3145,8 +3145,8 @@ fn group_name(heading: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use iced::Color;
     use dislarp_core::themes::content::Nameplates;
+    use iced::Color;
 
     use super::{
         dot_at, finished_ago, keeps_decoration, policy_palette, running_for, show_nameplate,

@@ -9,13 +9,13 @@
 
 use std::sync::Arc;
 
-use iced::{
-    Alignment, Element, Length, Padding, Point, Task,
-    widget::{Space, button, column, container, mouse_area, opaque, operation, row, stack, text},
-};
 use dislarp_core::{
     application::{Action, AppState, ClearAfter},
     chat::{Activities, DiscordAccount, Presence},
+};
+use iced::{
+    Alignment, Element, Length, Padding, Point, Task,
+    widget::{Space, button, column, container, mouse_area, opaque, operation, row, stack, text},
 };
 
 use crate::{

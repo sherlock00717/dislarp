@@ -5,12 +5,12 @@
 //! keys are recorded is the core's (`dislarp_core::keybinds`); the root
 //! watches them (`crate::keybinds`).
 
+use dislarp_core::keybinds::{Action, Binding, Key, Recorder, Shortcut};
 use iced::{
     Alignment, Border, Element, Length, Padding,
     keyboard::{self, Key as Pressed, Location, key},
     widget::{Space, button, column, container, row, text},
 };
-use dislarp_core::keybinds::{Action, Binding, Key, Recorder, Shortcut};
 
 use super::{Drop, Event as SettingsEvent, Page, Settings};
 use crate::{

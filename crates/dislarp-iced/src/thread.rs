@@ -12,6 +12,7 @@
 use crate::widgets::scroll_view;
 use std::{sync::Arc, time::Instant};
 
+use dislarp_core::application::{Action, ThreadFrom};
 use iced::{
     Alignment, Element, Length, Padding, Task,
     widget::{
@@ -19,7 +20,6 @@ use iced::{
         stack, text,
     },
 };
-use dislarp_core::application::{Action, ThreadFrom};
 
 use crate::{
     app::{App, Message, Messages, key},

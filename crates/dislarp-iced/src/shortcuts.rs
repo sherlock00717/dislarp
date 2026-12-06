@@ -3,12 +3,12 @@
 
 use std::sync::LazyLock;
 
+use dislarp_core::application::Navigation;
 use iced::{
     Task,
     keyboard::{Key, Modifiers, key},
 };
 use serde::Deserialize;
-use dislarp_core::application::Navigation;
 
 use crate::{
     app::{App, Message},

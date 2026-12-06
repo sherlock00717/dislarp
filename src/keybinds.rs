@@ -395,6 +395,7 @@ mod linux {
     };
 
     use anyhow::{Context, Result, anyhow, bail};
+    use dislarp_core::runtime::{BackgroundRuntime, BackgroundTask};
     use futures_util::StreamExt;
     use x11rb::{
         connection::Connection as _,
@@ -405,7 +406,6 @@ mod linux {
         },
         rust_connection::RustConnection,
     };
-    use dislarp_core::runtime::{BackgroundRuntime, BackgroundTask};
     use zbus::{
         Connection, MessageStream,
         zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value},

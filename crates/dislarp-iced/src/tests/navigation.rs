@@ -1395,8 +1395,8 @@ fn group_dm_icons_wire_custom_placeholder_and_pair_across_sidebar_header_and_rai
 #[test]
 fn group_dm_icons_render_placeholder_and_overlapping_pair_with_cutout() {
     use crate::pictures::{Face, GroupFace};
-    use iced::{Color, Point, Settings, Size, widget::container};
     use dislarp_core::chat::{GroupAvatar, Picture, Pixels, Presence};
+    use iced::{Color, Point, Settings, Size, widget::container};
     let (mut app, _folder) = preview();
     let solid = |value: u8| {
         Arc::new(Picture {
@@ -1528,8 +1528,8 @@ fn a_servers_tooltip_says_its_invites_are_paused_to_one_who_may_manage_it() {
 
 #[test]
 fn a_closed_folder_shows_up_to_four_server_icons_in_a_two_by_two_grid() {
-    use iced_test::{Simulator, selector::Candidate};
     use dislarp_core::chat::{ChatServer, Picture, Pixels, ServerFolder};
+    use iced_test::{Simulator, selector::Candidate};
 
     let (mut app, _folder) = preview();
     let in_folder = ServerFolder {

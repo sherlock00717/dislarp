@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use iced::{
-    Alignment, Element, Task,
-    widget::{self, column, row, text},
-};
 use dislarp_core::{
     ring::{Ringer, Tone},
     sounds::{Sound, SoundSet},
     themes::media::{SOUND_EXTENSIONS, SoundSlot},
+};
+use iced::{
+    Alignment, Element, Task,
+    widget::{self, column, row, text},
 };
 
 use super::{Pref, pref, try_sound};

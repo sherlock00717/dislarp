@@ -3,13 +3,13 @@
 
 use std::sync::{Arc, Mutex};
 
+use dislarp_core::application::Navigation;
 use iced::{
     Point,
     keyboard::{Key, key},
     window,
 };
 use iced_test::simulator::click;
-use dislarp_core::application::Navigation;
 
 use super::{change, interact, preview, shows, unread};
 use crate::{
@@ -680,11 +680,11 @@ fn the_mentions_filter_asks_discord_as_its_client_does() {
 
 #[test]
 fn the_mentions_filter_hides_what_it_leaves_out() {
-    use window_bar::MentionFilter;
     use dislarp_core::{
         chat::ChatMessage,
         mention::{Mentioned, Target},
     };
+    use window_bar::MentionFilter;
     let naming = |targets: &[Target], replies: bool| ChatMessage {
         mentions_me: true,
         replies_to_me: replies,

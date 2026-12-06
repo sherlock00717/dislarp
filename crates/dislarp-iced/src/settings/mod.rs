@@ -33,12 +33,12 @@ pub use pages::{block_game, message_size, open_detected_games_menu, system_motio
 pub mod voice;
 
 use crate::widgets::scroll_view;
+use dislarp_core::application::{Action, AppState};
+use dislarp_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
     widget::{Space, button, column, container, row, text},
 };
-use dislarp_core::application::{Action, AppState};
-use dislarp_core::new_tags::{self, Page as NewPage};
 
 use crate::{
     app::Message,

@@ -10,14 +10,14 @@
 //! isn't added: "Unable to add filter".
 
 use chrono::{Datelike, NaiveDate, TimeZone};
-use iced::{
-    Alignment, Element, Length, Padding, Task,
-    widget::{Space, button, column, container, operation, row, stack, text},
-};
 use dislarp_core::{
     application::AppState,
     discord,
     dislarp_discord::search::{self, Filter},
+};
+use iced::{
+    Alignment, Element, Length, Padding, Task,
+    widget::{Space, button, column, container, operation, row, stack, text},
 };
 
 use crate::{

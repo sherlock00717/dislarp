@@ -1,11 +1,11 @@
 //! A message's hover bar: quick reactions, Edit or Reply, Forward and More,
 //! and where their menus open.
 
+use dislarp_core::chat::{self};
 use iced::{
     Alignment, Element, Point,
     widget::{container, mouse_area, row},
 };
-use dislarp_core::chat::{self};
 
 use crate::{app::Message, controls, menus::MenuAct, pictures::Icon};
 

@@ -2,11 +2,11 @@
 //! people open their own card over it, a mutual server's from a profile,
 //! which goes there, and an emoji's or a sticker's, which name their server.
 
-use iced::{Point, keyboard, keyboard::key};
 use dislarp_core::{
     application::{Action, Navigation},
     chat::ProfileServer,
 };
+use iced::{Point, keyboard, keyboard::key};
 
 use super::{interact, last, preview, shows};
 use crate::{app::Message, info_cards::Event};
@@ -211,8 +211,8 @@ fn an_activitys_menu_shows_all_activity_or_its_privacy() {
 /// activities change.
 #[test]
 fn an_open_card_follows_the_persons_activity_as_it_changes() {
-    use std::sync::Arc;
     use dislarp_core::chat::{Activity, ActivityKind};
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let user = app
         .client
@@ -303,8 +303,8 @@ fn factorio_with_buttons() -> dislarp_core::chat::Activity {
 /// opening one, as Discord's client opens them untrusted.
 #[test]
 fn an_activitys_buttons_show_on_the_card_and_ask_before_opening_their_link() {
-    use std::sync::Arc;
     use dislarp_core::chat::{Command, DiscordCommand};
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let user = app
         .client
@@ -381,8 +381,8 @@ fn an_activitys_buttons_show_on_the_card_and_ask_before_opening_their_link() {
 /// account's menu, as Discord's doesn't.
 #[test]
 fn the_accounts_own_activity_shows_no_buttons() {
-    use std::sync::Arc;
     use dislarp_core::chat::Profile;
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     super::change(&mut app, |state| {
         state.discord_user = Some("42".into());
@@ -404,8 +404,8 @@ fn the_accounts_own_activity_shows_no_buttons() {
 
 #[test]
 fn a_profile_without_a_banner_takes_its_avatars_colour() {
-    use std::sync::Arc;
     use dislarp_core::chat::{Picture, Pixels};
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let user = app
         .client
@@ -703,8 +703,8 @@ fn an_authors_card_is_theirs_by_their_discord_id() {
 /// Discord's: "In voice", the channel and its server, and Join.
 #[test]
 fn the_activity_tab_shows_the_call_theyre_in_with_join() {
-    use std::sync::Arc;
     use dislarp_core::chat::VoicePerson;
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let user = app
         .client
@@ -743,11 +743,11 @@ fn the_activity_tab_shows_the_call_theyre_in_with_join() {
 /// A full profile with many mutual friends can be searched by name.
 #[test]
 fn a_long_list_of_mutual_friends_is_searched_by_name() {
-    use std::sync::Arc;
     use dislarp_core::{
         application::ProfileView,
         chat::{Profile, ProfileFriend},
     };
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let friends: Vec<ProfileFriend> = [
         "Ann", "Bob", "Cat", "Dan", "Eve", "Fay", "Gus", "Hal", "Ivy", "Jo",
@@ -788,8 +788,8 @@ fn a_long_list_of_mutual_friends_is_searched_by_name() {
 /// Discord's popout does.
 #[test]
 fn a_card_shows_the_call_theyre_in() {
-    use std::sync::Arc;
     use dislarp_core::chat::VoicePerson;
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let user = app
         .client
@@ -851,11 +851,11 @@ fn a_mutual_tab_asks_only_for_the_rows_shown() {
 /// leaves, and the first rows of a tab chosen after another scrolled.
 #[test]
 fn a_mutual_tab_asks_for_what_the_search_and_tab_leave() {
-    use std::sync::Arc;
     use dislarp_core::{
         application::ProfileView,
         chat::{Profile, ProfileFriend, ProfileServer},
     };
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     let friends: Vec<ProfileFriend> = (0..200)
         .map(|at| ProfileFriend {
@@ -929,11 +929,11 @@ fn a_mutual_tab_asks_for_what_the_search_and_tab_leave() {
 /// as Discord's row does.
 #[test]
 fn a_recent_game_shows_its_streak() {
-    use std::sync::Arc;
     use dislarp_core::{
         application::ProfileView,
         chat::{Profile, RecentActivity},
     };
+    use std::sync::Arc;
     let (mut app, _folder) = preview();
     super::change(&mut app, |state| {
         state.profile = Some(Arc::new(ProfileView {
@@ -966,11 +966,11 @@ fn a_recent_game_shows_its_streak() {
 /// sentence case.
 #[test]
 fn a_board_games_tags_show_as_pills() {
-    use std::sync::Arc;
     use dislarp_core::{
         application::ProfileView,
         chat::{Profile, ProfileGame, ProfileWidget},
     };
+    use std::sync::Arc;
     assert_eq!(
         crate::profile::full::game_tag("looking_for_tips"),
         "Looking for tips"

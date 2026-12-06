@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use dislarp_core::chat::Picture as CorePicture;
 use iced::{
     Element, Length, Point, Rectangle, Size, Theme, Vector,
     advanced::{
@@ -19,7 +20,6 @@ use iced::{
     },
     window,
 };
-use dislarp_core::chat::Picture as CorePicture;
 
 use crate::{
     paint,

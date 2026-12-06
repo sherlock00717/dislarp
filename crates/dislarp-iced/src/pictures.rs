@@ -19,13 +19,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use dislarp_core::chat::{Picture, Presence};
+use dislarp_core::themes::content::{self, Media};
 use iced::{
     Color, Element, Point, Rectangle, Size,
     advanced::{graphics::text::font_system, image::Handle},
     widget::{container, stack, text},
 };
-use dislarp_core::chat::{Picture, Presence};
-use dislarp_core::themes::content::{self, Media};
 
 use crate::{
     animated::{Animated, Players},

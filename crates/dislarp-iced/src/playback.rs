@@ -9,13 +9,13 @@
 //! video without pictures, in its card under the video's controls. The
 //! core plays them all and says where they are; nothing here keeps time.
 
-use iced::{
-    Alignment, Background, Color, Element, Length, Padding, Size, Task, gradient,
-    widget::{Space, button, container, mouse_area, row, stack, text},
-};
 use dislarp_core::{
     application::Action,
     chat::{Attachment, ChatMessage, VideoCommand, VoiceMessage},
+};
+use iced::{
+    Alignment, Background, Color, Element, Length, Padding, Size, Task, gradient,
+    widget::{Space, button, container, mouse_area, row, stack, text},
 };
 
 use crate::{

@@ -4,8 +4,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use iced::{Point, Size, Task, keyboard, widget::operation};
 use dislarp_core::application::Action;
+use iced::{Point, Size, Task, keyboard, widget::operation};
 
 use crate::{
     after,

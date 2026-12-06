@@ -3,8 +3,8 @@
 
 use std::{sync::Arc, time::Duration};
 
-use iced::Task;
 use dislarp_core::chat::ChatMessage;
+use iced::Task;
 
 use crate::app::{App, Message};
 

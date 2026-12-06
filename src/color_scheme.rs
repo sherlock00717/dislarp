@@ -7,13 +7,13 @@
 
 use std::{future::Future, pin::Pin, task::Poll, time::Duration};
 
+use dislarp_core::themes::Mode;
+use dislarp_iced::ColorSchemes;
 use futures_util::{
     Stream, StreamExt,
     future::{self, Either},
     stream,
 };
-use dislarp_core::themes::Mode;
-use dislarp_iced::ColorSchemes;
 use zbus::{
     Connection, MatchRule, MessageStream,
     message::{Message, Type},

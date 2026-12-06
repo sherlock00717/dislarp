@@ -6,11 +6,11 @@
 
 use std::{sync::Arc, time::Duration};
 
+use dislarp_core::application::Action;
 use iced::{
     Alignment, Element, Length, Padding, Point, Subscription, Task,
     widget::{column, container, row},
 };
-use dislarp_core::application::Action;
 
 use crate::{
     app::{App, Message},

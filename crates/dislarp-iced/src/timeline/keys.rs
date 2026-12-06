@@ -8,12 +8,12 @@
 //! shows the same keys at its rows' ends and takes them while it's open. While it steps the window's focus is on nobody, so the
 //! keys come here.
 
+use dislarp_core::{application::Action, chat::Delivery};
 use iced::{
     Task,
     keyboard::{self, Key, key::Named},
     widget::operation,
 };
-use dislarp_core::{application::Action, chat::Delivery};
 
 use crate::{
     app::{App, Message, NOBODY},

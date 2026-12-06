@@ -19,7 +19,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced::{Color, Size};
 use dislarp_core::themes::package::art::{self, ArtSurface, Source};
 use dislarp_core::{
     ring,
@@ -30,6 +29,7 @@ use dislarp_core::{
         layout as theme_layout, media, options, package,
     },
 };
+use iced::{Color, Size};
 
 use crate::{
     layout::{self, Layout},

@@ -7,11 +7,11 @@
 //! Escape or the hint's cancel closes it. It takes `@` and `:name`
 //! suggestions and the emoji picker.
 
+use dislarp_core::application::Action;
 use iced::{
     Alignment, Element, Length, Padding, Task,
     widget::{Id, button, column, container, operation, row, scrollable::AbsoluteOffset, text},
 };
-use dislarp_core::application::Action;
 
 use crate::{
     app::{App, Message, NOBODY},

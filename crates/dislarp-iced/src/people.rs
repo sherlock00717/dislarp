@@ -7,12 +7,12 @@
 
 use std::{borrow::Cow, collections::HashMap};
 
+use dislarp_core::themes::content::{NameColours, Names};
+use dislarp_core::{application::AppState, chat::ChatRoom};
 use iced::{
     Alignment, Color, Element, Font, Length,
     widget::{Space, button, column, container, row, text, tooltip},
 };
-use dislarp_core::themes::content::{NameColours, Names};
-use dislarp_core::{application::AppState, chat::ChatRoom};
 
 use crate::{
     app::Message,

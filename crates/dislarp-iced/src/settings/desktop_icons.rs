@@ -2,12 +2,12 @@
 
 use std::{path::Path, sync::Arc};
 
+use dislarp_core::theme::BUILT_IN;
 use iced::{
     Alignment, Border, Color, Element, Length, Rectangle, Size, Task,
     advanced::{Layout, Widget, layout, mouse, renderer, widget::Tree},
     widget::{self, button, column, container, image, row, stack, tooltip},
 };
-use dislarp_core::theme::BUILT_IN;
 
 use super::{Event as SettingsEvent, Page, Settings};
 use crate::{

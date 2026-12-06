@@ -284,8 +284,8 @@ fn desktop_color_schemes() -> impl Stream<Item = iced::theme::Mode> {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::{Key, key};
     use dislarp_core::themes::chrome::{Chrome, TopBar};
+    use iced::keyboard::{Key, key};
 
     use super::is_letter;
 

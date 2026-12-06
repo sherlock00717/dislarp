@@ -7,13 +7,13 @@
 //! click outside; what they show is the core's.
 
 use crate::widgets::scroll_view;
-use iced::{
-    Alignment, Element, Length, Padding, Point, Rectangle, Size, Task,
-    widget::{button, column, container, mouse_area, opaque, row, stack, text},
-};
 use dislarp_core::{
     application::{Action, Application, Navigation},
     emoji::card::{self as expression, Target},
+};
+use iced::{
+    Alignment, Element, Length, Padding, Point, Rectangle, Size, Task,
+    widget::{button, column, container, mouse_area, opaque, row, stack, text},
 };
 
 use crate::{

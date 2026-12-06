@@ -3,8 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use iced::{Point, keyboard};
 use dislarp_core::chat::{ChatMessage, Event};
+use iced::{Point, keyboard};
 
 use crate::{
     mfa,

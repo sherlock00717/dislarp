@@ -1,13 +1,13 @@
 //! Discord server onboarding questions and membership verification (rules
 //! screening), shown in place of a server's conversation.
 
-use iced::{
-    Alignment, Color, Element, Length, Padding, Task,
-    widget::{Row, Space, button, column, container, row, text},
-};
 use dislarp_core::{
     application::{Action, OnboardingScreen},
     chat::{OnboardingPrompt, ShownEmoji, VerificationAnswer, VerificationForm, VerificationKind},
+};
+use iced::{
+    Alignment, Color, Element, Length, Padding, Task,
+    widget::{Row, Space, button, column, container, row, text},
 };
 
 use crate::{

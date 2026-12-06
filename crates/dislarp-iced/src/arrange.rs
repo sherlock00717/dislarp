@@ -18,12 +18,12 @@
 
 use std::{collections::HashSet, time::Duration};
 
+use dislarp_core::application::Action;
+use dislarp_core::chat::VoicePerson;
 use iced::{
     Alignment, Element, Length, Point, Subscription, Task,
     widget::{container, operation, row, scrollable::AbsoluteOffset},
 };
-use dislarp_core::application::Action;
-use dislarp_core::chat::VoicePerson;
 
 use crate::{
     app::{App, Message},

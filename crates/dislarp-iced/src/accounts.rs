@@ -6,13 +6,13 @@
 //! whose menu is open (`AppState::manage_accounts`); this keeps the Add
 //! Account step and draws them.
 
-use iced::{
-    Alignment, Element, Length, Padding, Task,
-    widget::{column, container, row, text},
-};
 use dislarp_core::{
     application::{Action, AppState},
     chat::DiscordAccount,
+};
+use iced::{
+    Alignment, Element, Length, Padding, Task,
+    widget::{column, container, row, text},
 };
 
 use crate::{

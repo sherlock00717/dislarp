@@ -12,15 +12,15 @@ use std::{
     time::Duration,
 };
 
-use iced::{
-    Alignment, Border, Element, Length, Padding, Task,
-    advanced::image::Handle,
-    widget::{button, column, container, mouse_area, operation, row, text},
-};
 use dislarp_core::{
     application::Action,
     stream_worker::Source,
     voice::{Command, Resolution, StreamAudio, StreamQuality},
+};
+use iced::{
+    Alignment, Border, Element, Length, Padding, Task,
+    advanced::image::Handle,
+    widget::{button, column, container, mouse_area, operation, row, text},
 };
 
 use crate::call::{Event, Popup};

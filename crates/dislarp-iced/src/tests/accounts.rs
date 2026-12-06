@@ -1,8 +1,8 @@
 //! Switch Accounts in the account's popover and Manage Accounts: choosing
 //! the account in use, logging one out, and linking another beside them.
 
-use iced::keyboard::{Key, key};
 use dislarp_core::chat::{Command, DiscordAccount, DiscordCommand, Event};
+use iced::keyboard::{Key, key};
 
 use super::{change, interact, preview, shows};
 use crate::{

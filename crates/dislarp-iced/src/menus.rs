@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use crate::widgets::scroll_view;
+use dislarp_core::application::{Action, MenuChoice, ThreadFrom};
 use iced::{
     Element, Length, Padding, Point, Rectangle, Size, Task, Vector,
     advanced::widget::{Id, Operation, operation::Scrollable},
@@ -21,7 +22,6 @@ use iced::{
         stack, text,
     },
 };
-use dislarp_core::application::{Action, MenuChoice, ThreadFrom};
 
 use crate::{
     app::{App, Message, NOBODY},

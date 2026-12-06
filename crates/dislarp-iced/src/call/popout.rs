@@ -7,12 +7,12 @@
 //! tile (they leave, the stream ends) or the call, or by its Return or its
 //! own close, and the tile is back in the call.
 
+use dislarp_core::{application::Action, voice::SharePhase};
 use iced::{
     Alignment, Color, Element, Length, Point, Size, Task, Vector,
     widget::{Space, column, container, row, stack},
     window,
 };
-use dislarp_core::{application::Action, voice::SharePhase};
 
 use crate::{
     app::{App, Message},

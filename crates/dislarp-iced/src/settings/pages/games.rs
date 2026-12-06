@@ -1,10 +1,10 @@
 //! Game Activity: the games Dislarp knows and the ones added by hand.
 
+use dislarp_core::application::Action;
 use iced::{
     Alignment, Element, Length,
     widget::{column, row, text},
 };
-use dislarp_core::application::Action;
 
 use super::{GameDraft, GameEvent};
 use crate::settings::{Event, Page, Settings};

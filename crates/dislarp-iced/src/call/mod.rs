@@ -27,7 +27,6 @@ pub mod stage;
 
 use std::{cell::Cell, collections::HashSet, sync::Arc};
 
-use iced::{Point, Rectangle, Task, Vector};
 use dislarp_core::{
     application::Action,
     chat::VoicePerson,
@@ -35,6 +34,7 @@ use dislarp_core::{
     sounds::Sound,
     voice::{self, Command, Phase},
 };
+use iced::{Point, Rectangle, Task, Vector};
 
 #[cfg(test)]
 pub use details::LinkEvent;

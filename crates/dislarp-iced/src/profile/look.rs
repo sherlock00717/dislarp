@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
-use iced::Color;
 use dislarp_core::{
     application::{ActivityButtonPress, AppState, MenuChoice, ProfileView, Relation},
     chat::{Activities, Activity, Presence, Profile, Wishlist},
 };
+use iced::Color;
 
 use super::Event;
 use crate::{app::Message, looks::Status, markdown::Body, pictures::Icon, style::hex, theme::mix};
@@ -642,8 +642,8 @@ impl Inks {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
     use dislarp_core::dislarp_discord::activity::activities;
+    use serde_json::json;
 
     use super::*;
 

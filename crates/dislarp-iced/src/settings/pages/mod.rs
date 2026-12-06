@@ -2,13 +2,13 @@
 //! Accessibility, Notifications, Sounds, Advanced, About, Discord and Game
 //! Activity; and what their preferences do when changed.
 
-use iced::{
-    Alignment, Element, Length,
-    widget::{column, container, row, text},
-};
 use dislarp_core::{
     application::Action,
     sounds::{Sound, SoundSet},
+};
+use iced::{
+    Alignment, Element, Length,
+    widget::{column, container, row, text},
 };
 
 use super::{Event, Page, Settings};

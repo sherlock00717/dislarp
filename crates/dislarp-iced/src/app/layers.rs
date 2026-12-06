@@ -4,12 +4,12 @@
 
 use std::{cell::Cell, time::Instant};
 
+use dislarp_core::application::Action;
 use iced::{
     Task,
     keyboard::{self, key},
     widget::operation,
 };
-use dislarp_core::application::Action;
 
 use crate::{
     app::{App, Message},

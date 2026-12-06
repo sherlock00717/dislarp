@@ -16,13 +16,13 @@
 use crate::widgets::scroll_view;
 use std::sync::Arc;
 
+use dislarp_core::{application::DmScreen, chat::ChatMessage};
 use iced::{
     Alignment, Element, Length, Point, Size, Task,
     mouse::Interaction,
     widget::{Space, button, column, container, mouse_area, row, stack, text, tooltip},
     window,
 };
-use dislarp_core::{application::DmScreen, chat::ChatMessage};
 
 use crate::{
     app::{App, Message},

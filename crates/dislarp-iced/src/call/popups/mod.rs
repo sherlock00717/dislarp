@@ -5,11 +5,11 @@
 
 use std::borrow::Cow;
 
+use dislarp_core::{meter::InputMeter, voice::Command};
 use iced::{
     Element, Point, Task,
     widget::{container, opaque, operation},
 };
-use dislarp_core::{meter::InputMeter, voice::Command};
 
 use super::Popup;
 use crate::{

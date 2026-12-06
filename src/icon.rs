@@ -5,9 +5,9 @@ use std::{
     path::Path,
 };
 
-use image::{ImageFormat, ImageReader, RgbaImage, imageops};
 use dislarp_core::theme::{self, Theme};
 use dislarp_iced::{IconChoice, IconTarget};
+use image::{ImageFormat, ImageReader, RgbaImage, imageops};
 
 pub use crate::APP_ID;
 

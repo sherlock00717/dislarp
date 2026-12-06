@@ -2,13 +2,13 @@
 //! custom themes, preferences are kept across a restart, a device is chosen
 //! in Voice & video, and push to talk's key is recorded and kept.
 
+use dislarp_core::voice;
 use iced::{
     Point,
     keyboard::{Key, Location, key},
     mouse,
     widget::Id,
 };
-use dislarp_core::voice;
 
 use super::{change, interact, local, preview, shows, start};
 use crate::{

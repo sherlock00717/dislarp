@@ -6,11 +6,11 @@
 //! shape kept); and the call's large tile over the whole window, full
 //! screen.
 
+use dislarp_core::voice::SharePhase;
 use iced::{
     Alignment, Background, Color, Element, Length, Padding, Point, Rectangle, Size, gradient,
     widget::{Space, column, container, mouse_area, pin, stack, text},
 };
-use dislarp_core::voice::SharePhase;
 
 use super::{
     Event,

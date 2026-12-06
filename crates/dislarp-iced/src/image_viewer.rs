@@ -18,14 +18,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use iced::{
-    Alignment, Color, Element, Length, Padding, Size, Task,
-    widget::{Space, button, container, row, text},
-};
 use dislarp_core::{
     application::{Action, AppState},
     chat::{self, Attachment, Picture},
     links,
+};
+use iced::{
+    Alignment, Color, Element, Length, Padding, Size, Task,
+    widget::{Space, button, container, row, text},
 };
 
 use crate::{

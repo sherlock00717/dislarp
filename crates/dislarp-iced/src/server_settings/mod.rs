@@ -22,10 +22,6 @@ mod soundboard;
 
 use std::path::PathBuf;
 
-use iced::{
-    Element, Length, Task,
-    widget::{column, operation},
-};
 use dislarp_core::{
     application::{
         Action, AppState, AuditInput, BanInput, EmojiInput, InviteInput, MemberInput,
@@ -33,6 +29,10 @@ use dislarp_core::{
         SettingsToggle, SoundInput, StickerInput,
     },
     chat::{ServerPicture, SettingsSection},
+};
+use iced::{
+    Element, Length, Task,
+    widget::{column, operation},
 };
 
 use crate::{

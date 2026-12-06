@@ -17,7 +17,6 @@ use std::{
     time::Duration,
 };
 
-use serde::Deserialize;
 use dislarp_core::{
     application::{Application, StickerUse},
     chat::Sticker,
@@ -26,6 +25,7 @@ use dislarp_core::{
     theme::Custom,
     themes::{Performance, media::SoundSlot},
 };
+use serde::Deserialize;
 
 use crate::custom_sounds::{self, Choice};
 

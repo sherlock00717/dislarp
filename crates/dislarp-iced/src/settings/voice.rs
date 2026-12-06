@@ -9,10 +9,6 @@
 //! shows, or the mic test plays the microphone back through it) and the
 //! push-to-talk key's recording.
 
-use iced::{
-    Alignment, Color, Element, Length,
-    widget::{column, container, row, text},
-};
 use dislarp_core::{
     application::{Action, AppState},
     keybinds::Shortcut,
@@ -21,6 +17,10 @@ use dislarp_core::{
     voice::Command,
     voice_modules::{DEFAULT_KBPS, LEAST_KBPS, MOST_BOOST_DB, MOST_KBPS},
     volume::MAX_PERCENT,
+};
+use iced::{
+    Alignment, Color, Element, Length,
+    widget::{column, container, row, text},
 };
 
 use super::{Drop, Event as SettingsEvent, Page, Settings};
