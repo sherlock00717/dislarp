@@ -10,7 +10,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 | 2 | Theme presets | Not started | |
 | 3 | Background image | Done | core model + UI + settings (ca8bdebf) |
 | 4 | Keybinds | Verified (inherited) | core+iced keybinds present; 6 core tests pass; clippy clean |
-| 5 | Server folders, pins, sorting | Not started | |
+| 5 | Server folders, pins, sorting | Done | org module ported (8 tests) |
 | 6 | Plugin system v1 (data-only) | Not started | |
 | 7 | Built-in SAFE plugins | Not started | |
 | 8 | PRIVACY plugins | Not started | |
