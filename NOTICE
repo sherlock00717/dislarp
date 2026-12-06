@@ -1,0 +1,19 @@
+Dislarp
+Copyright (c) 2026 Sherlock (sherlock00717) and contributors.
+
+Dislarp is a modified fork of Yapfast (https://github.com/yapfast/yapfast),
+Copyright (c) the Yapfast authors and contributors, licensed under the
+GNU General Public License v3.0 or later.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version.
+
+Third-party components, including the libraries listed in Cargo.lock and the
+vendored sources under vendor/, retain their own licenses and copyright
+notices, which are preserved in those directories and in assets/licenses/.
+
+Plugin concepts credited to Vencord (https://vencord.dev) and BetterDiscord
+(https://betterdiscord.app) plugin authors; re-implemented natively in Rust.
+See README.md for details.

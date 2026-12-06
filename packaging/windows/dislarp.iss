@@ -26,8 +26,8 @@ AppVersion={#AppVersion}
 AppVerName={#DisplayName} {#AppVersion}
 AppPublisher=Dislarp
 AppPublisherURL=https://dislarp.com
-AppSupportURL=https://github.com/yapfast/yapfast/issues
-AppUpdatesURL=https://github.com/yapfast/yapfast/releases
+AppSupportURL=https://github.com/sherlock00717/dislarp/issues
+AppUpdatesURL=https://github.com/sherlock00717/dislarp/releases
 VersionInfoVersion={#VersionNumber}
 ; Per user: %LOCALAPPDATA%\Programs\Dislarp, with no UAC prompt.
 PrivilegesRequired=lowest

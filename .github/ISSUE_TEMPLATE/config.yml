@@ -4,5 +4,5 @@ contact_links:
     url: https://dislarp.com/discord-invite
     about: Ask for help or discuss a larger change on the Dislarp Discord server(or just yap about smth else).
   - name: Documentation & Architecture
-    url: https://github.com/yapfast/yapfast#readme
+    url: https://github.com/sherlock00717/dislarp#readme
     about: Consult the README, client compatibility, and platform support.

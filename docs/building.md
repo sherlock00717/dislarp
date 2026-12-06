@@ -20,7 +20,7 @@ development and cross-builds:
   with MSVC. See the [Windows beta guide](windows-beta.md).
 
 The repository's own `flake.nix` builds no shell, only the package that
-`nix profile add github:yapfast/yapfast#dislarp` installs: the Discord-only
+`nix profile add github:sherlock00717/dislarp#dislarp` installs: the Discord-only
 release build, from `nix/package.nix`. It shares libwebrtc and the
 system libraries with the development shell through `nix/native.nix`. Both
 flakes pin the same revision of `nixos-unstable`. CI and nightly use Ubuntu

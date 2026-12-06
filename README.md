@@ -5,9 +5,9 @@
 <h1 align="center">Dislarp</h1>
 
 <p align="center">
-  <a href="https://github.com/yapfast/yapfast/releases/latest"><img src="https://img.shields.io/github/v/release/yapfast/yapfast?label=beta&color=f0b232" alt="The latest release, a beta"></a>
+  <a href="https://github.com/sherlock00717/dislarp/releases/latest"><img src="https://img.shields.io/github/v/release/sherlock00717/dislarp?label=beta&color=f0b232" alt="The latest release, a beta"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-0078D4" alt="Windows and Linux"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/yapfast/yapfast?color=blue" alt="License: GPL 3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/sherlock00717/dislarp?color=blue" alt="License: GPL 3.0"></a>
   <a href="https://dislarp.com/discord-invite"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Dislarp Discord server"></a>
 </p>
 
@@ -29,7 +29,6 @@
 </p>
 
 <p align="center">
-  <img src="assets/images/dislarp.png" alt="Dislarp showing a group DM, with the server list on the left, the conversation in the middle and its members on the right"><br>
   <sub>A test account on a fake Discord server. Nobody in there said any of this, or endorses Dislarp (sadly).</sub>
 </p>
 
@@ -222,7 +221,7 @@ order I'm working on it.
 
 It's a beta, and it's what I use for Discord every day, so it had better
 be usable. Still, there are rough edges; when you hit one,
-[open an issue](https://github.com/yapfast/yapfast/issues) and I'll fix it, or
+[open an issue](https://github.com/sherlock00717/dislarp/issues) and I'll fix it, or
 come hang out on the [Dislarp Discord server](https://dislarp.com/discord-invite)
 and tell me there.
 
@@ -271,7 +270,7 @@ Don't want to take my word for it? Fair, the code's all right here.
 ### Windows 10 and 11
 
 1. Download `Dislarp-…-windows-x64-setup.exe` from the
-   [latest release](https://github.com/yapfast/yapfast/releases/latest).
+   [latest release](https://github.com/sherlock00717/dislarp/releases/latest).
 2. Run it. It installs just for you, with no administrator prompt. The
    installer isn't signed yet, so SmartScreen may get nervous: choose **More
    info**, then **Run anyway**.
@@ -290,7 +289,7 @@ Advanced**.
 
 It runs great on both X11 and Wayland, screen sharing too (Hyprland here).
 Every release has two packages, on the
-[latest release](https://github.com/yapfast/yapfast/releases/latest):
+[latest release](https://github.com/sherlock00717/dislarp/releases/latest):
 
 - **AppImage**, `Dislarp-…-x86_64.AppImage`, or `Dislarp-…-aarch64.AppImage`
   on ARM64, for any distro with glibc 2.39 or newer, like Ubuntu 24.04,
@@ -312,7 +311,7 @@ It's one command (pretty sure, anyway :D), and you get the same Discord-only
 app the releases ship, in your launcher:
 
 ```sh
-nix profile add github:yapfast/yapfast#dislarp
+nix profile add github:sherlock00717/dislarp#dislarp
 ```
 
 It compiles from source, so give it a few minutes. An older glibc and no Nix?
@@ -340,7 +339,7 @@ test it on.
 
 Want what's on `main` right now, without waiting for a release or building it
 yourself? Every now and then I put out a nightly build of the Discord-only app.
-They're on the [releases page](https://github.com/yapfast/yapfast/releases),
+They're on the [releases page](https://github.com/sherlock00717/dislarp/releases),
 marked **Pre-release**, newest first, each with a list of what changed:
 
 - **Windows:** the installer, or the portable ZIP for x64 or ARM64. Extract
@@ -493,6 +492,9 @@ Dislarp is free software under the [GNU General Public License](LICENSE),
 version 3 or later. Builds with Matrix also include MatrixRTC libraries under
 the AGPL. Every release carries its dependencies' own licenses. Take it, I
 don't even care, baka.
+
+See [NOTICE](NOTICE) for attribution, including Yapfast (the upstream
+Dislarp is forked from) and credited plugin authors.
 
 ## Thanks
 

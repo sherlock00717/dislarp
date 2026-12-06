@@ -2,7 +2,7 @@
   description = "Dislarp, a native Discord client";
 
   # Development happens in nix/flake.nix's shells; this flake only builds the
-  # app, so `nix profile add github:yapfast/yapfast` needs no checkout.
+  # app, so `nix profile add github:sherlock00717/dislarp` needs no checkout.
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     rust-overlay = {

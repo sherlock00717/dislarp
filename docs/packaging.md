@@ -210,7 +210,7 @@ Discord server, each button with its mark.
 The look is off until a person turns on Check for updates, so a fresh install
 makes no request to GitHub. On, Dislarp looks when it starts and every six
 hours while it runs, with one request for the list of releases
-(`api.github.com/repos/yapfast/yapfast/releases`) that carries only
+(`api.github.com/repos/sherlock00717/dislarp/releases`) that carries only
 `Dislarp/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
 (`announced_update` in `layout.json`), unless notifications are off or the
