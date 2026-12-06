@@ -485,7 +485,7 @@ impl Icon {
             Icon::Tv => icon!("tv.svg"),
             Icon::Video => icon!("video.svg"),
             Icon::Trophy => icon!("trophy.svg"),
-            Icon::Logo => icon!("logo.svg"),
+            Icon::Logo => include_str!("../../../assets/icons/app/icon.svg"),
             Icon::TriangleAlert => icon!("triangle-alert.svg"),
             Icon::Check => icon!("check.svg"),
             Icon::Square => icon!("square.svg"),

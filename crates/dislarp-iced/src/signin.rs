@@ -290,9 +290,7 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         discord_form(cx)
     };
     let divider = bar(theme.line, 1, Length::Fill);
-    let mark = cx
-        .look
-        .glyph(Icon::Logo, 44, theme.accent)
+    let mark = Pic::square(cx.look.icons.own(Icon::Logo, 44), 44.0)
         .boxed(72)
         .style({
             let raised = theme.raised;

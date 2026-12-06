@@ -6,7 +6,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 | Slice | Title | Status | Evidence |
 |---|---|---|---|
-| 1 | Icons and branding | Done (1a + 1b) | cat.svg (SHA 5428a15b...) copied; 7 palettes; generator run; neon variant chosen as default; `assets/icons/app/dislarp.ico` + `icon.svg` replaced with neon cat art; `assets/icons/ui/logo.svg` replaced with cat silhouette (original 78-space viewBox retained so tray/taskbar badge machinery keeps working); `cargo test` tray/icon pass. |
+| 1 | Icons and branding | In progress (1a + 1b + 1c) | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About. Tray badge still uses logo.svg. Settings propagation, duplicate-logo removal and preview fix still pending. |
 | 2 | Theme presets | Not started | |
 | 3 | Background image | Not started | |
 | 4 | Keybinds | Not started | |

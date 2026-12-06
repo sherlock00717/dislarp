@@ -104,7 +104,11 @@ impl<'a> Page<'a> {
                 Kind::Plain,
                 Some(account_message(AccountEvent::Open(page))),
             )
-            .icon(self.cx.look.icon(icon, 18, ink))
+            .icon(if icon == Icon::Logo {
+                self.cx.look.icons.own(Icon::Logo, 18)
+            } else {
+                self.cx.look.icon(icon, 18, ink)
+            })
             .into()
         };
         parts.push(form::buttons([

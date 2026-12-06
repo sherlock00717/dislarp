@@ -1643,18 +1643,19 @@ impl<'a> View<'a> {
         } else {
             (theme.raised, theme.accent)
         };
+        // The app's own logo keeps its full colours instead of one tint.
+        let logo = icon == Icon::Logo;
+        let glyph = if logo {
+            Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+        } else {
+            self.cx.look.glyph(icon, 24, ink)
+        };
         if self.framed() && icon == Icon::Logo {
-            // As Slint's framed home tile: the logo in the theme's pink
-            // ink on the raised ground in the print's window, turned with
-            // the print (the logo itself stays straight).
-            let ink = if lit {
-                theme.on_accent
-            } else {
-                theme.token_colour("accent-text", theme.accent)
-            };
+            // As Slint's framed home tile: the app's logo keeps its own
+            // colours on the raised ground in the print's window.
             let ground = theme.raised;
             return crate::theme_art::card_ground(
-                self.cx.look.glyph(icon, 24, ink).boxed(Length::Fill).into(),
+                glyph.boxed(Length::Fill).into(),
                 Some(ground),
                 iced::Shadow::default(),
                 self.lean(""),
@@ -1689,13 +1690,14 @@ impl<'a> View<'a> {
         }
         // A gel theme's home and action tiles are gel buttons too.
         if crate::theme_art::has_gel(self.cx) {
-            let face = self
-                .cx
-                .look
-                .glyph(icon, 24, ink)
-                .boxed(Length::Fill)
-                .width(width)
-                .height(height);
+            let face = if logo {
+                Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+            } else {
+                self.cx.look.glyph(icon, 24, ink)
+            }
+            .boxed(Length::Fill)
+            .width(width)
+            .height(height);
             let tone = if lit {
                 crate::theme_art::GelTone::Lit
             } else {
@@ -1717,9 +1719,12 @@ impl<'a> View<'a> {
         } else {
             theme.surface_paint("raised")
         };
-        self.cx
-            .look
-            .glyph(icon, 24, ink)
+        let glyph = if logo {
+            Pic::square(self.cx.look.icons.own(Icon::Logo, 24), 24.0)
+        } else {
+            self.cx.look.glyph(icon, 24, ink)
+        };
+        glyph
             .boxed(Length::Fill)
             .width(width)
             .height(height)
