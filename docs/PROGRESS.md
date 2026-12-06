@@ -9,7 +9,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 | 1 | Icons and branding | Done | 1a-1f committed; 7 variants; icons approved 2026-12-06 | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About; 1d: the in-app logo now follows the chosen application icon (rail home tile, signin and About use the application icon choice's artwork, built-in choices resolve); 1e: replaced the yapfast preset list in the Application/Tray Icon grids with the 7 Dislarp branding variants (neon-synthwave, sakura-pink, mocha, aurora-green, ocean, sunset, monochrome), each rendering its own icon.svg/simplified.svg, so names match icons and selection syncs to the app. 1f: removed the duplicate single-color assets/icons/ui/logo.svg; tray and Windows taskbar badge now render assets/icons/app/icon.svg (Default/Theme recolor; unread badge overlaid). |
 | 2 | Theme presets | Done | 7 built-in presets (2a+2b) |
 | 3 | Background image | Done | core model + UI + settings (ca8bdebf) |
-| 4 | Keybinds | Verified (inherited) | core+iced keybinds present; 6 core tests pass; clippy clean |
+| 4 | Keybinds | In progress | overlap detection + unbind-previous added for custom keybinds; default (built-in) shortcuts still read-only |
 | 5 | Server folders, pins, sorting | Done | org module ported (8 tests) |
 | 6 | Plugin system v1 (data-only) | Done | plugins module ported (15 tests); Settings > Plugins page added (list + toggles) |
 | 7 | Built-in SAFE plugins | Done | included in plugins.rs (7 Safe) |

@@ -237,6 +237,8 @@ pub struct Settings {
     pub font_note: Option<String>,
     /// Game Activity's draft of a game.
     pub game: pages::GameDraft,
+    /// Last keybind overlap warning, if any.
+    pub keybind_warning: Option<String>,
     /// Plugins registry (built-ins + imported packs).
     pub plugins: Option<PluginRegistry>,
     /// The keybind being recorded, and the keys pressed so far.

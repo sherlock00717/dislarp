@@ -108,11 +108,53 @@ impl Settings {
         };
         match target {
             Target::Talk => {
+                // Overlap: unbind any custom keybind already using these keys.
+                let mut unbound = Vec::new();
+                for binding in &mut cx.layout.keybinds {
+                    if binding.keys.as_ref() == Some(&keys) {
+                        binding.keys = None;
+                        unbound.push(binding.action.label().to_owned());
+                    }
+                }
+                if !unbound.is_empty() {
+                    self.keybind_warning = Some(format!(
+                        "That key was already used by {} and has been unbound.",
+                        unbound.join(", ")
+                    ));
+                    cx.keep("keybinds", &cx.layout.keybinds);
+                } else {
+                    self.keybind_warning = None;
+                }
                 tracing::info!(keys = keys.name(), "push-to-talk keybind recorded");
                 cx.keep("push_to_talk_key", &keys);
                 cx.layout.voice.push_to_talk_key = Some(keys);
             }
             Target::Row(row) => {
+                // Overlap: unbind push-to-talk and other custom keybinds using these keys.
+                let mut unbound = Vec::new();
+                if cx.layout.voice.push_to_talk_key.as_ref() == Some(&keys) {
+                    cx.layout.voice.push_to_talk_key = None;
+                    unbound.push("Push to Talk".to_owned());
+                    cx.keep("push_to_talk_key", &cx.layout.voice.push_to_talk_key);
+                }
+                for (index, binding) in cx.layout.keybinds.iter_mut().enumerate() {
+                    if index == row {
+                        continue;
+                    }
+                    if binding.keys.as_ref() == Some(&keys) {
+                        binding.keys = None;
+                        unbound.push(binding.action.label().to_owned());
+                    }
+                }
+                if !unbound.is_empty() {
+                    self.keybind_warning = Some(format!(
+                        "That key was already used by {} and has been unbound.",
+                        unbound.join(", ")
+                    ));
+                    cx.keep("keybinds", &cx.layout.keybinds);
+                } else {
+                    self.keybind_warning = None;
+                }
                 let Some(binding) = cx.layout.keybinds.get_mut(row) else {
                     return;
                 };
@@ -125,6 +167,7 @@ impl Settings {
     }
 
     pub(super) fn keybind_event(&mut self, event: Event, cx: &mut Cx<'_>) {
+        self.keybind_warning = None;
         let keybinds = &mut cx.layout.keybinds;
         match event {
             Event::Enabled(row, enabled) => {
@@ -195,6 +238,9 @@ impl<'a> Page<'a> {
                 theme,
                 "You haven't added any custom keybinds yet.",
             ));
+        }
+        if let Some(warning) = &self.s.keybind_warning {
+            custom = custom.push(form::note(theme, warning));
         }
         for (row, binding) in self.cx.layout.keybinds.iter().enumerate() {
             custom = custom.push(self.keybind_row(row, binding));
