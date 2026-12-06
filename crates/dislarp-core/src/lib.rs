@@ -16,6 +16,7 @@ mod audio_io;
 pub use audio_io::{set_windows_effects, silence_audio};
 pub mod backend;
 pub mod background_image;
+pub mod background_video;
 pub mod blocks;
 pub mod call_details;
 #[cfg(feature = "matrix")]

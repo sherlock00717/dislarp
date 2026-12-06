@@ -299,6 +299,9 @@ pub struct Prefs {
     /// Window background image (Phase 6).
     #[serde(default)]
     pub background_image: Option<dislarp_core::background_image::BackgroundImage>,
+    /// Window background video (Phase 9).
+    #[serde(default)]
+    pub background_video: Option<dislarp_core::background_video::BackgroundVideo>,
     pub tray_icon: Option<crate::desktop::IconChoice>,
     pub tray_uses_application_icon: Option<bool>,
     /// The font files Appearance's Font chose to draw the window in, in the
