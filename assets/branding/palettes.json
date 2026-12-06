@@ -1,0 +1,57 @@
+{
+  "source_colors": [
+    "#010003", "#180D2F", "#413365", "#453198", "#714E97",
+    "#816AF8", "#AD88F9", "#F8DAE1", "#F8F4FC"
+  ],
+  "variants": {
+    "neon-synthwave": {
+      "name": "Neon Synthwave",
+      "colors": [
+        "#050010", "#1a0033", "#3d0066", "#6600cc", "#9933ff",
+        "#00ffff", "#ff00ff", "#ff66cc", "#f0f0ff"
+      ]
+    },
+    "sakura-pink": {
+      "name": "Sakura Pink",
+      "colors": [
+        "#1a0010", "#330022", "#660044", "#993366", "#cc6699",
+        "#ff99cc", "#ffb3d9", "#ffd9ec", "#fff0f5"
+      ]
+    },
+    "mocha": {
+      "name": "Mocha",
+      "colors": [
+        "#0a0500", "#1f1208", "#3d2610", "#6b4226", "#8b5a2b",
+        "#a67c52", "#c9a87c", "#e8d4b8", "#f5efe6"
+      ]
+    },
+    "aurora-green": {
+      "name": "Aurora Green",
+      "colors": [
+        "#001008", "#002211", "#004422", "#006633", "#00994d",
+        "#00cc66", "#33ff99", "#99ffcc", "#e6fff2"
+      ]
+    },
+    "ocean": {
+      "name": "Ocean",
+      "colors": [
+        "#000810", "#001428", "#002244", "#003366", "#005588",
+        "#0077bb", "#33aadd", "#99ddff", "#e6f7ff"
+      ]
+    },
+    "sunset": {
+      "name": "Sunset",
+      "colors": [
+        "#100500", "#281000", "#441a00", "#662200", "#993300",
+        "#cc6600", "#ff9933", "#ffcc66", "#fff5e6"
+      ]
+    },
+    "monochrome": {
+      "name": "Monochrome",
+      "colors": [
+        "#000000", "#1a1a1a", "#333333", "#555555", "#777777",
+        "#999999", "#bbbbbb", "#dddddd", "#f5f5f5"
+      ]
+    }
+  }
+}

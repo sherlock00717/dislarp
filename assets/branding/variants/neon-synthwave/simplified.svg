@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Simplified cat with hoodie, derived from cat.svg palette; thick shapes only, readable at 16px -->
+  <rect x="2" y="7" width="20" height="15" rx="5" fill="#3d0066" />
+  <polygon points="4,8 7,2 10,8" fill="#6600cc" />
+  <polygon points="14,8 17,2 20,8" fill="#6600cc" />
+  <circle cx="12" cy="13" r="7" fill="#ff00ff" />
+  <circle cx="12" cy="13" r="7" fill="none" stroke="#3d0066" stroke-width="1.5" />
+  <circle cx="9" cy="12" r="1.6" fill="#050010" />
+  <circle cx="15" cy="12" r="1.6" fill="#050010" />
+  <circle cx="9.6" cy="11.4" r="0.6" fill="#f0f0ff" />
+  <circle cx="15.6" cy="11.4" r="0.6" fill="#f0f0ff" />
+  <circle cx="12" cy="15.5" r="1" fill="#ff66cc" />
+  <rect x="10" y="19" width="1" height="3" fill="#00ffff" />
+  <rect x="13" y="19" width="1" height="3" fill="#00ffff" />
+</svg>
