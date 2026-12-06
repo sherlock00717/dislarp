@@ -238,6 +238,12 @@ pub enum Event {
     Profile(Cosmetic, bool),
     /// Draws a theme's text glow, or leaves it out.
     TextGlow(bool),
+    /// Background image (Phase 6).
+    BackgroundImageChoose,
+    BackgroundImageChosen(std::path::PathBuf),
+    BackgroundImageClear,
+    BackgroundImageEnabled(bool),
+    BackgroundImageOpacity(f32),
     /// Lists people's connections on the floating profile card, or leaves
     /// them to the full profile.
     CardConnections(bool),
@@ -341,6 +347,53 @@ impl Settings {
             Event::TextGlow(on) => {
                 cx.layout.prefs.text_glow = Some(on);
                 cx.keep("text_glow", on);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundImageChoose => {
+                self.open = None;
+                return iced::Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choose background image")
+                            .add_filter("Image", &["png", "jpg", "jpeg", "webp"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| match path {
+                        Some(path) => theme_message(Event::BackgroundImageChosen(path)),
+                        None => Message::Nothing,
+                    },
+                );
+            }
+            Event::BackgroundImageChosen(path) => {
+                let mut img = dislarp_core::background_image::BackgroundImage::new(
+                    path.to_string_lossy().to_string(),
+                );
+                img.normalize();
+                cx.layout.prefs.background_image = Some(img);
+                cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundImageClear => {
+                cx.layout.prefs.background_image = None;
+                cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundImageEnabled(on) => {
+                if let Some(img) = &mut cx.layout.prefs.background_image {
+                    img.enabled = on;
+                    img.normalize();
+                }
+                cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundImageOpacity(value) => {
+                if let Some(img) = &mut cx.layout.prefs.background_image {
+                    img.opacity = value;
+                    img.normalize();
+                }
+                cx.keep("background_image", &cx.layout.prefs.background_image);
                 cx.request(Request::Changed(Shown::Theme));
             }
             // The window's alone: the card reads it as it's drawn, and the
@@ -1034,6 +1087,7 @@ impl<'a> Page<'a> {
                 "The soft edge a theme puts round text. Off, text keeps its shadow and outline and takes less drawing.",
             )
             .view(self.cx.look),
+            self.background_image_section(),
             self.desktop_icons(),
             self.title_bar_switch(),
             self.menus(),
@@ -1700,6 +1754,55 @@ impl<'a> Page<'a> {
                 .view(self.cx.look),
             );
         }
+        form::group(rows)
+    }
+
+    fn background_image_section(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let img = &self.cx.layout.prefs.background_image;
+        let mut rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
+        if let Some(img) = img {
+            if img.is_usable() {
+                rows.push(form::note(theme, format!("Using: {}", img.source)));
+            } else {
+                rows.push(form::note(theme, "No image chosen, or disabled."));
+            }
+            rows.push(
+                switch(
+                    "Enable",
+                    img.enabled,
+                    Some(theme_message(Event::BackgroundImageEnabled(!img.enabled))),
+                )
+                .view(self.cx.look),
+            );
+            rows.push(
+                controls::slider("Opacity", (img.opacity * 100.0) as u32, 100, |at| {
+                    theme_message(Event::BackgroundImageOpacity(at as f32 / 100.0))
+                })
+                .shown(format!("{}%", (img.opacity * 100.0) as u32))
+                .view(theme),
+            );
+            rows.push(
+                action(
+                    theme,
+                    "Clear",
+                    Kind::Danger,
+                    Some(theme_message(Event::BackgroundImageClear)),
+                )
+                .into(),
+            );
+        } else {
+            rows.push(form::note(theme, "No background image chosen."));
+        }
+        rows.push(
+            action(
+                theme,
+                "Choose image…",
+                Kind::Plain,
+                Some(theme_message(Event::BackgroundImageChoose)),
+            )
+            .into(),
+        );
         form::group(rows)
     }
 }

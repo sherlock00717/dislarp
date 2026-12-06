@@ -684,10 +684,34 @@ impl App {
         &'a self,
         content: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
-        let mut layers = stack![crate::widgets::Below::new(
+        let mut layers = stack![];
+        // Window background image (Phase 6), behind everything.
+        if let Some(bg) = &self.layout.prefs.background_image {
+            if bg.is_usable() {
+                use iced::ContentFit;
+                let fit = match bg.fit {
+                    dislarp_core::background_image::BackgroundImageFit::Cover => ContentFit::Cover,
+                    dislarp_core::background_image::BackgroundImageFit::Contain => ContentFit::Contain,
+                    dislarp_core::background_image::BackgroundImageFit::Stretch => ContentFit::Fill,
+                    dislarp_core::background_image::BackgroundImageFit::Tile => ContentFit::None,
+                    dislarp_core::background_image::BackgroundImageFit::Center => ContentFit::ScaleDown,
+                };
+                let img = iced::widget::image(iced::advanced::image::Handle::from_path(
+                    &bg.source,
+                ))
+                .content_fit(fit)
+                .opacity(bg.opacity);
+                layers = layers.push(
+                    iced::widget::container(img)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                );
+            }
+        }
+        layers = layers.push(crate::widgets::Below::new(
             content,
             crate::window_bar::bar_height(self)
-        )];
+        ));
         if let Some(note) = self.zoom_note_view() {
             layers = layers.push(note);
         }

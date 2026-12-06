@@ -14,6 +14,7 @@ pub use dislarp_discord;
 pub mod application;
 mod audio_io;
 pub use audio_io::{set_windows_effects, silence_audio};
+pub mod background_image;
 pub mod backend;
 pub mod blocks;
 pub mod call_details;
