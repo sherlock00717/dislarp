@@ -33,3 +33,6 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - Item 7 (failing test): ran tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source on pristine upstream v0.5.0 (worktree at f899b469, removed after). It FAILS there too (same assertion: left None, right Some(Share)). Recorded as known upstream failure; scripts/check rc=101 only from this test.
 - Item 8 (icons 16/24): recorded that the 16x16 and 24x24 icons are hand-simplified drawings based on the cat, not downscales of cat.svg. See assets/branding/README.md.
 - Item 9 (re-run): git grep counts (non-vendor): yapfast lowercase 10 hits (all ALLOWED: about.rs GITHUB credit, docs/PROGRESS.md historical, docs/voice.md & windows-beta.md vendor README.yapfast.md refs, nix/package.nix homepage credit, README shields badges now dislarp, flake comment). Yapfast capitalized 1 hit (README credit). YAPFAST uppercase 0 hits. git ls-files with yapfast in name: 0 (non-vendor). cargo check --workspace exit 0. scripts/check rc=101 only from the known upstream failing test.
+
+## Part 2
+- Slice 2a (themes): added 4 built-in presets (neon-synthwave, sakura-pink, mocha, aurora-green) in crates/dislarp-core/src/theme.rs. Pending 2b (ocean, sunset, monochrome) + contrast pass.
