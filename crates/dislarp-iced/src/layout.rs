@@ -301,7 +301,7 @@ pub struct Prefs {
     pub background_image: Option<dislarp_core::background_image::BackgroundImage>,
     /// Window background video (Phase 9).
     #[serde(default)]
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "playback pending")]
     pub background_video: Option<dislarp_core::background_video::BackgroundVideo>,
     pub tray_icon: Option<crate::desktop::IconChoice>,
     pub tray_uses_application_icon: Option<bool>,
