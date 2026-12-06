@@ -178,9 +178,45 @@ impl Artwork {
     }
 
     pub fn tray(&self, size: u32, unread: bool) -> Option<Rgba> {
-        let accent = match self {
-            Self::Default => 0xffbf47,
-            Self::Theme(theme) => theme.accent.rgb_part(),
+        match self {
+            Self::Default => {
+                let svg = include_str!("../assets/icons/app/icon.svg");
+                let rendered = rasterize(svg.as_bytes(), size)?;
+                let mut pixels =
+                    RgbaImage::from_raw(rendered.width, rendered.height, rendered.pixels)?;
+                if unread {
+                    let badge = rasterize(
+                        br##"<svg xmlns="http://www.w3.org/2000/svg" width="78" height="78">
+                            <circle cx="61" cy="61" r="16" fill="#202126"/>
+                            <circle cx="61" cy="61" r="12" fill="#f0545e"/>
+                        </svg>"##,
+                        size,
+                    )?;
+                    let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
+                    imageops::overlay(&mut pixels, &badge, 0, 0);
+                }
+                Some(rgba(pixels))
+            }
+            Self::Theme(theme) => {
+                let svg = include_str!("../assets/icons/app/icon.svg")
+                    .replace("#ffbf47", &format!("#{:06x}", theme.accent.rgb_part()))
+                    .replace("#1d1607", &format!("#{:06x}", theme.on_accent.rgb_part()));
+                let rendered = rasterize(svg.as_bytes(), size)?;
+                let mut pixels =
+                    RgbaImage::from_raw(rendered.width, rendered.height, rendered.pixels)?;
+                if unread {
+                    let badge = rasterize(
+                        br##"<svg xmlns="http://www.w3.org/2000/svg" width="78" height="78">
+                            <circle cx="61" cy="61" r="16" fill="#202126"/>
+                            <circle cx="61" cy="61" r="12" fill="#f0545e"/>
+                        </svg>"##,
+                        size,
+                    )?;
+                    let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
+                    imageops::overlay(&mut pixels, &badge, 0, 0);
+                }
+                Some(rgba(pixels))
+            }
             Self::Custom(image) => {
                 let mut pixels = scale(image, size);
                 if unread {
@@ -194,42 +230,26 @@ impl Artwork {
                     let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
                     imageops::overlay(&mut pixels, &badge, 0, 0);
                 }
-                return Some(rgba(pixels));
+                Some(rgba(pixels))
             }
             Self::Variant { simplified, .. } => {
-                let svg_bytes = simplified.as_bytes();
-                let rendered = rasterize(svg_bytes, size)?;
+                let rendered = rasterize(simplified.as_bytes(), size)?;
                 let mut pixels =
                     RgbaImage::from_raw(rendered.width, rendered.height, rendered.pixels)?;
                 if unread {
                     let badge = rasterize(
                         br##"<svg xmlns="http://www.w3.org/2000/svg" width="78" height="78">
-                        <circle cx="61" cy="61" r="16" fill="#202126"/>
-                        <circle cx="61" cy="61" r="12" fill="#f0545e"/>
-                    </svg>"##,
+                            <circle cx="61" cy="61" r="16" fill="#202126"/>
+                            <circle cx="61" cy="61" r="12" fill="#f0545e"/>
+                        </svg>"##,
                         size,
                     )?;
                     let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
                     imageops::overlay(&mut pixels, &badge, 0, 0);
                 }
-                return Some(rgba(pixels));
+                Some(rgba(pixels))
             }
-        };
-        let mut svg = include_str!("../assets/icons/ui/logo.svg").replacen(
-            r##"fill="#fff" mask"##,
-            &format!("fill=\"#{accent:06x}\" mask"),
-            1,
-        );
-        if unread {
-            svg = svg
-                .replacen("</mask>", r#"<circle cx="74" cy="74" r="21" /></mask>"#, 1)
-                .replacen(
-                    "</svg>",
-                    r##"<circle cx="74" cy="74" r="15" fill="#f0545e" /></svg>"##,
-                    1,
-                );
         }
-        rasterize(svg.as_bytes(), size)
     }
 }
 

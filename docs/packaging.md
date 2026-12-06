@@ -352,7 +352,7 @@ changes what it serves.
 
 `assets/icons/app/icon.svg` is Dislarp's icon: the logo in marigold, its dots in
 on-accent ink, so it reads on a light taskbar as well as a dark one. The UI
-keeps drawing `assets/icons/ui/logo.svg`.
+keeps drawing `assets/icons/app/icon.svg`.
 
 On Linux the window's app ID is `io.github.dislarp.Dislarp` (`src/icon.rs`).
 Wayland desktops show a window's icon only through the desktop entry of that
