@@ -8,7 +8,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 |---|---|---|---|
 | 1 | Icons and branding | In progress (1a + 1b + 1c + 1d + 1e + 1f) | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About; 1d: the in-app logo now follows the chosen application icon (rail home tile, signin and About use the application icon choice's artwork, built-in choices resolve); 1e: replaced the yapfast preset list in the Application/Tray Icon grids with the 7 Dislarp branding variants (neon-synthwave, sakura-pink, mocha, aurora-green, ocean, sunset, monochrome), each rendering its own icon.svg/simplified.svg, so names match icons and selection syncs to the app. 1f: removed the duplicate single-color assets/icons/ui/logo.svg; tray and Windows taskbar badge now render assets/icons/app/icon.svg (Default/Theme recolor; unread badge overlaid). |
 | 2 | Theme presets | Not started | |
-| 3 | Background image | Not started | |
+| 3 | Background image | Done | core model + UI + settings (ca8bdebf) |
 | 4 | Keybinds | Not started | |
 | 5 | Server folders, pins, sorting | Not started | |
 | 6 | Plugin system v1 (data-only) | Not started | |
