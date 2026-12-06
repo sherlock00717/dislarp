@@ -52,7 +52,8 @@
           # Assembles x264's x86-64 code (vendor/x264-src).
           nasm
         ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isAarch64 [ llvmPackages.lld ];
-        buildInputs = libraries;
+        buildInputs = libraries ++ [ pkgs.libva ];
+
         # The libraries Dislarp opens at run time, such as the Vulkan loader,
         # which no runpath names.
         LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (runtimeLibraries ++ [ pkgs.stdenv.cc.cc.lib ]);
@@ -63,7 +64,11 @@
         # webrtc-sys must not download binaries from inside a Nix build sandbox.
         LK_CUSTOM_WEBRTC = "${webrtc}";
         shellHook = ''
-          export LD_LIBRARY_PATH="/run/opengl-driver/lib:$LD_LIBRARY_PATH"
+          export LD_LIBRARY_PATH="/run/opengl-driver/lib:/opt/cuda/lib64:$LD_LIBRARY_PATH"
+          # Expose the host CUDA toolkit (pacman) to webrtc-sys without a Nix download.
+          export CUDA_HOME=/opt/cuda
+          export CPATH="/opt/cuda/include:$CPATH"
+          export LIBRARY_PATH="/opt/cuda/lib64:$LIBRARY_PATH"
           # Only people see the greeting; commands run through the shell don't.
           [ -t 1 ] && echo "Dislarp dev shell. Run scripts/check --fast or cargo run --profile fast."
         '';
