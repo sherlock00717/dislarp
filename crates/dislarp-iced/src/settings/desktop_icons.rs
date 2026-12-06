@@ -2,7 +2,6 @@
 
 use std::{path::Path, sync::Arc};
 
-use dislarp_core::theme::BUILT_IN;
 use iced::{
     Alignment, Border, Color, Element, Length, Rectangle, Size, Task,
     advanced::{Layout, Widget, layout, mouse, renderer, widget::Tree},
@@ -27,7 +26,17 @@ const MAX_COLUMNS: usize = 5;
 const TILE_HEIGHT: f32 = 86.0;
 const TILE_GAP: f32 = 8.0;
 const PREVIEW: u32 = 48;
-const YAP: &str = "yap";
+
+/// The Dislarp branding variants offered as application/tray icons.
+const VARIANTS: &[(&str, &str)] = &[
+    ("neon-synthwave", "Neon Synthwave"),
+    ("sakura-pink", "Sakura Pink"),
+    ("mocha", "Mocha"),
+    ("aurora-green", "Aurora Green"),
+    ("ocean", "Ocean"),
+    ("sunset", "Sunset"),
+    ("monochrome", "Monochrome"),
+];
 
 /// Thumbnails are made as Appearance opens and reused until it closes.
 pub(super) struct Icons {
@@ -71,17 +80,13 @@ impl Icons {
 
 impl Grid {
     fn new(root: &Path, target: IconTarget) -> Self {
-        let presets = BUILT_IN
+        let presets = VARIANTS
             .iter()
-            .map(|preset| {
-                let icon = if preset.id == YAP {
-                    IconChoice::Default
-                } else {
-                    IconChoice::Theme(preset.id.into())
-                };
+            .map(|(slug, name)| {
+                let icon = IconChoice::Variant((*slug).into());
                 Tile {
                     preview: thumbnail(root, target, &icon),
-                    name: preset.name,
+                    name,
                     icon,
                 }
             })
@@ -244,7 +249,10 @@ impl<'a> Page<'a> {
     ) -> Element<'a, Message> {
         let look = self.cx.look;
         let chosen = match choice {
-            IconChoice::Theme(id) if id == YAP || dislarp_core::theme::find(id).is_none() => {
+            IconChoice::Theme(id) if dislarp_core::theme::find(id).is_none() => {
+                &IconChoice::Default
+            }
+            IconChoice::Variant(id) if !VARIANTS.iter().any(|(slug, _)| *slug == id) => {
                 &IconChoice::Default
             }
             IconChoice::Custom if grid.custom.is_none() => &IconChoice::Default,

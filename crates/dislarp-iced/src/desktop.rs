@@ -43,6 +43,7 @@ pub enum IconChoice {
     #[default]
     Default,
     Theme(String),
+    Variant(String),
     Custom,
 }
 

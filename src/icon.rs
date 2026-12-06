@@ -92,9 +92,48 @@ pub fn save(root: &Path, target: IconTarget, png: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The full and simplified SVG text for a Dislarp branding variant, if known.
+pub fn variant_artwork(slug: &str) -> Option<(&'static str, &'static str)> {
+    match slug {
+        "neon-synthwave" => Some((
+            include_str!("../assets/branding/variants/neon-synthwave/icon.svg"),
+            include_str!("../assets/branding/variants/neon-synthwave/simplified.svg"),
+        )),
+        "sakura-pink" => Some((
+            include_str!("../assets/branding/variants/sakura-pink/icon.svg"),
+            include_str!("../assets/branding/variants/sakura-pink/simplified.svg"),
+        )),
+        "mocha" => Some((
+            include_str!("../assets/branding/variants/mocha/icon.svg"),
+            include_str!("../assets/branding/variants/mocha/simplified.svg"),
+        )),
+        "aurora-green" => Some((
+            include_str!("../assets/branding/variants/aurora-green/icon.svg"),
+            include_str!("../assets/branding/variants/aurora-green/simplified.svg"),
+        )),
+        "ocean" => Some((
+            include_str!("../assets/branding/variants/ocean/icon.svg"),
+            include_str!("../assets/branding/variants/ocean/simplified.svg"),
+        )),
+        "sunset" => Some((
+            include_str!("../assets/branding/variants/sunset/icon.svg"),
+            include_str!("../assets/branding/variants/sunset/simplified.svg"),
+        )),
+        "monochrome" => Some((
+            include_str!("../assets/branding/variants/monochrome/icon.svg"),
+            include_str!("../assets/branding/variants/monochrome/simplified.svg"),
+        )),
+        _ => None,
+    }
+}
+
 pub enum Artwork {
     Default,
     Theme(&'static Theme),
+    Variant {
+        full: &'static str,
+        simplified: &'static str,
+    },
     Custom(RgbaImage),
 }
 
@@ -105,6 +144,9 @@ impl Artwork {
             IconChoice::Theme(id) => {
                 theme::find(id).map_or(Self::Default, |preset| Self::Theme(&preset.theme))
             }
+            IconChoice::Variant(id) => variant_artwork(id)
+                .map(|(full, simplified)| Self::Variant { full, simplified })
+                .unwrap_or(Self::Default),
             IconChoice::Custom => {
                 let path = root.join(filename(target));
                 let result = ImageReader::open(path).ok().and_then(|mut reader| {
@@ -130,6 +172,7 @@ impl Artwork {
                     .replace("#1d1607", &format!("#{:06x}", theme.on_accent.rgb_part()));
                 rasterize(svg.as_bytes(), size)
             }
+            Self::Variant { full, .. } => rasterize(full.as_bytes(), size),
             Self::Custom(image) => Some(rgba(scale(image, size))),
         }
     }
@@ -146,6 +189,24 @@ impl Artwork {
                             <circle cx="61" cy="61" r="16" fill="#202126"/>
                             <circle cx="61" cy="61" r="12" fill="#f0545e"/>
                         </svg>"##,
+                        size,
+                    )?;
+                    let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
+                    imageops::overlay(&mut pixels, &badge, 0, 0);
+                }
+                return Some(rgba(pixels));
+            }
+            Self::Variant { simplified, .. } => {
+                let svg_bytes = simplified.as_bytes();
+                let rendered = rasterize(svg_bytes, size)?;
+                let mut pixels =
+                    RgbaImage::from_raw(rendered.width, rendered.height, rendered.pixels)?;
+                if unread {
+                    let badge = rasterize(
+                        br##"<svg xmlns="http://www.w3.org/2000/svg" width="78" height="78">
+                        <circle cx="61" cy="61" r="16" fill="#202126"/>
+                        <circle cx="61" cy="61" r="12" fill="#f0545e"/>
+                    </svg>"##,
                         size,
                     )?;
                     let badge = RgbaImage::from_raw(badge.width, badge.height, badge.pixels)?;
