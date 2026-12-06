@@ -69,6 +69,7 @@ pub mod mention;
 pub mod meter;
 pub mod network;
 pub mod new_tags;
+pub mod organization;
 pub mod noise;
 pub mod picture;
 #[cfg(feature = "discord")]

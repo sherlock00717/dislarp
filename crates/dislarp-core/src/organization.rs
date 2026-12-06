@@ -1,0 +1,341 @@
+//! Server folder and DM pin/category organization (Phase 5).
+//!
+//! State is persisted in local storage only. Discord's existing folders can be
+//! imported read-only later; this module owns the local model.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ServerFolder {
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub server_ids: Vec<String>,
+    pub open_mode: FolderOpenMode,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum FolderOpenMode {
+    OneAtATime,
+    DedicatedSidebar,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DmPin {
+    pub channel_id: String,
+    pub category: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DmCategory {
+    pub id: String,
+    pub name: String,
+    pub channel_ids: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct OrganizationState {
+    pub folders: BTreeMap<String, ServerFolder>,
+    pub dm_pins: BTreeMap<String, DmPin>,
+    pub dm_categories: BTreeMap<String, DmCategory>,
+    pub folder_order: Vec<String>,
+}
+
+impl OrganizationState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, json).map_err(|e| e.to_string())
+    }
+
+    // --- server folders ---
+    pub fn create_folder(&mut self, id: String, name: String) {
+        let folder = ServerFolder {
+            id: id.clone(),
+            name,
+            icon: None,
+            server_ids: vec![],
+            open_mode: FolderOpenMode::OneAtATime,
+        };
+        self.folders.insert(id.clone(), folder);
+        if !self.folder_order.contains(&id) {
+            self.folder_order.push(id);
+        }
+    }
+
+    pub fn delete_folder(&mut self, id: &str) {
+        self.folders.remove(id);
+        self.folder_order.retain(|x| x != id);
+    }
+
+    pub fn add_server_to_folder(
+        &mut self,
+        folder_id: &str,
+        server_id: String,
+    ) -> Result<(), String> {
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        if !f.server_ids.contains(&server_id) {
+            f.server_ids.push(server_id);
+        }
+        Ok(())
+    }
+
+    pub fn remove_server_from_folder(
+        &mut self,
+        folder_id: &str,
+        server_id: &str,
+    ) -> Result<(), String> {
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        f.server_ids.retain(|x| x != server_id);
+        Ok(())
+    }
+
+    pub fn set_folder_open_mode(
+        &mut self,
+        folder_id: &str,
+        mode: FolderOpenMode,
+    ) -> Result<(), String> {
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        f.open_mode = mode;
+        Ok(())
+    }
+
+    pub fn set_folder_icon(&mut self, folder_id: &str, icon: Option<String>) -> Result<(), String> {
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        f.icon = icon;
+        Ok(())
+    }
+
+    /// Move a folder to a new position in `folder_order`.
+    pub fn move_folder(&mut self, id: &str, new_index: usize) -> Result<(), String> {
+        if !self.folders.contains_key(id) {
+            return Err("unknown folder".to_string());
+        }
+        let pos = self.folder_order.iter().position(|x| x == id);
+        let Some(pos) = pos else {
+            self.folder_order.push(id.to_string());
+            return Ok(());
+        };
+        let id = self.folder_order.remove(pos);
+        let index = new_index.min(self.folder_order.len());
+        self.folder_order.insert(index, id);
+        Ok(())
+    }
+
+    /// Sort folders alphabetically by name, keeping `folder_order` in sync.
+    pub fn sort_folders_by_name(&mut self) {
+        let mut ids: Vec<String> = self.folders.keys().cloned().collect();
+        ids.sort_by(|a, b| {
+            self.folders[a]
+                .name
+                .to_lowercase()
+                .cmp(&self.folders[b].name.to_lowercase())
+        });
+        self.folder_order = ids;
+    }
+
+    /// Folders that contain the given server.
+    pub fn folders_containing_server(&self, server_id: &str) -> Vec<String> {
+        self.folders
+            .iter()
+            .filter(|(_, f)| f.server_ids.iter().any(|s| s == server_id))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// DM category ids sorted alphabetically by name.
+    pub fn sorted_dm_category_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.dm_categories.keys().cloned().collect();
+        ids.sort_by(|a, b| {
+            self.dm_categories[a]
+                .name
+                .to_lowercase()
+                .cmp(&self.dm_categories[b].name.to_lowercase())
+        });
+        ids
+    }
+
+    /// DM channel ids sorted: pinned first (in pin order), then the rest.
+    pub fn sorted_dm_channel_ids(&self, all: &[String]) -> Vec<String> {
+        let mut pinned: Vec<String> = self.dm_pins.keys().cloned().collect();
+        pinned.sort();
+        let mut rest: Vec<String> = all
+            .iter()
+            .filter(|c| !self.dm_pins.contains_key(*c))
+            .cloned()
+            .collect();
+        rest.sort();
+        pinned.extend(rest);
+        pinned
+    }
+
+    // --- DM pins ---
+    pub fn pin_dm(&mut self, channel_id: String, category: Option<String>) {
+        self.dm_pins.insert(
+            channel_id.clone(),
+            DmPin {
+                channel_id,
+                category,
+            },
+        );
+    }
+
+    pub fn unpin_dm(&mut self, channel_id: &str) {
+        self.dm_pins.remove(channel_id);
+    }
+
+    pub fn is_pinned(&self, channel_id: &str) -> bool {
+        self.dm_pins.contains_key(channel_id)
+    }
+
+    // --- DM categories ---
+    pub fn create_dm_category(&mut self, id: String, name: String) {
+        let cat = DmCategory {
+            id: id.clone(),
+            name,
+            channel_ids: vec![],
+        };
+        self.dm_categories.insert(id, cat);
+    }
+
+    pub fn delete_dm_category(&mut self, id: &str) {
+        self.dm_categories.remove(id);
+        for pin in self.dm_pins.values_mut() {
+            if pin.category.as_deref() == Some(id) {
+                pin.category = None;
+            }
+        }
+    }
+
+    pub fn add_channel_to_category(
+        &mut self,
+        category_id: &str,
+        channel_id: String,
+    ) -> Result<(), String> {
+        let c = self
+            .dm_categories
+            .get_mut(category_id)
+            .ok_or("unknown category")?;
+        if !c.channel_ids.contains(&channel_id) {
+            c.channel_ids.push(channel_id);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp_path() -> PathBuf {
+        std::env::temp_dir().join(format!("dislarp-org-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn folder_crud_persists() {
+        let path = tmp_path();
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = OrganizationState::new();
+            s.create_folder("f1".into(), "Work".into());
+            s.add_server_to_folder("f1", "srv1".into()).unwrap();
+            s.set_folder_open_mode("f1", FolderOpenMode::DedicatedSidebar)
+                .unwrap();
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert!(s.folders.contains_key("f1"));
+        assert_eq!(s.folders["f1"].server_ids, vec!["srv1".to_string()]);
+        assert_eq!(s.folders["f1"].open_mode, FolderOpenMode::DedicatedSidebar);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn delete_folder_removes() {
+        let mut s = OrganizationState::new();
+        s.create_folder("f1".into(), "Work".into());
+        s.delete_folder("f1");
+        assert!(!s.folders.contains_key("f1"));
+        assert!(!s.folder_order.contains(&"f1".to_string()));
+    }
+
+    #[test]
+    fn dm_pin_and_category() {
+        let mut s = OrganizationState::new();
+        s.pin_dm("ch1".into(), Some("cat1".into()));
+        assert!(s.is_pinned("ch1"));
+        s.create_dm_category("cat1".into(), "Friends".into());
+        s.add_channel_to_category("cat1", "ch1".into()).unwrap();
+        assert!(
+            s.dm_categories["cat1"]
+                .channel_ids
+                .contains(&"ch1".to_string())
+        );
+        s.delete_dm_category("cat1");
+        assert!(!s.dm_categories.contains_key("cat1"));
+        // pin category cleared
+        assert!(s.dm_pins["ch1"].category.is_none());
+    }
+
+    #[test]
+    fn unpin_dm() {
+        let mut s = OrganizationState::new();
+        s.pin_dm("ch1".into(), None);
+        s.unpin_dm("ch1");
+        assert!(!s.is_pinned("ch1"));
+    }
+
+    #[test]
+    fn move_and_sort_folders() {
+        let mut s = OrganizationState::new();
+        s.create_folder("b".into(), "Beta".into());
+        s.create_folder("a".into(), "Alpha".into());
+        s.sort_folders_by_name();
+        assert_eq!(s.folder_order, vec!["a".to_string(), "b".to_string()]);
+        s.move_folder("a", 1).unwrap();
+        assert_eq!(s.folder_order, vec!["b".to_string(), "a".to_string()]);
+    }
+
+    #[test]
+    fn folders_containing_server() {
+        let mut s = OrganizationState::new();
+        s.create_folder("f1".into(), "Work".into());
+        s.add_server_to_folder("f1", "srv1".into()).unwrap();
+        assert_eq!(s.folders_containing_server("srv1"), vec!["f1".to_string()]);
+        assert!(s.folders_containing_server("nope").is_empty());
+    }
+
+    #[test]
+    fn sorted_dm_category_ids() {
+        let mut s = OrganizationState::new();
+        s.create_dm_category("z".into(), "Zeta".into());
+        s.create_dm_category("a".into(), "Alpha".into());
+        assert_eq!(
+            s.sorted_dm_category_ids(),
+            vec!["a".to_string(), "z".to_string()]
+        );
+    }
+
+    #[test]
+    fn load_missing_file_defaults() {
+        let s = OrganizationState::load(std::path::Path::new("/tmp/nope-org.json"));
+        assert!(s.folders.is_empty());
+        assert!(s.dm_pins.is_empty());
+    }
+}
