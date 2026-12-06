@@ -800,7 +800,7 @@ nix develop path:./nix --command cargo test --locked --profile fast -p dislarp-c
 ```
 
 The cross-network test also needs [fake Discord](../CONTRIBUTING.md#build-and-test).
-With both services running and `YAPFAST_DISCORD_TEST_SERVER` set, replace
+With both services running and `DISLARP_DISCORD_TEST_SERVER` set, replace
 `matrix_chat::tests` and the two `--skip` options with the individual test
 filter `opening_a_discord_channel_leaves_the_matrix_room_unread` before `--`.
 

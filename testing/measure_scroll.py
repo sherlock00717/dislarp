@@ -9,7 +9,7 @@ fixture and display.
 
 Pass the display scale given to scripts/run-framework-isolated with --scale; the
 window size is in physical pixels. Frame rates need the compositor's commit log:
-set YAPFAST_FRAMEWORK_SURFACE_LOG for run-framework-isolated, then, once it has
+set DISLARP_FRAMEWORK_SURFACE_LOG for run-framework-isolated, then, once it has
 exited and flushed the log, run this script again with --frames RESULTS LOG.
 They count new buffers Dislarp submitted, not frames presented.
 
@@ -88,14 +88,14 @@ fixture = provision()
 print(f'Fixture {fixture}', flush=True)
 seeded = subprocess.run([str(args.fixture_executable.resolve()), '--exact', 'matrix_chat::tests::fixture_conversation',
                          '--ignored', '--nocapture'], cwd=ROOT, capture_output=True, text=True, timeout=600,
-                        env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture), YAPFAST_TEST_EXTRA_MESSAGES=str(args.messages)))
+                        env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture), DISLARP_TEST_EXTRA_MESSAGES=str(args.messages)))
 if seeded.returncode != 0:
     raise SystemExit('Posting the history failed:\n' + seeded.stdout[-3000:] + seeded.stderr[-3000:])
 try:
     for renderer in renderers:
         log = (args.output / f'{renderer}.log').open('wb')
         dislarp = subprocess.Popen([str(args.exe.resolve()), '--renderer', renderer, '--data-dir', str(fixture / 'alice')],
-                                env=dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{width}x{height}'),
+                                env=dict(os.environ, DISLARP_UI_TEST_SIZE=f'{width}x{height}'),
                                 stdout=log, stderr=log, start_new_session=True)
         try:
             time.sleep(12)

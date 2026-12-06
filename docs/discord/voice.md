@@ -175,8 +175,8 @@ another channel and the end of the call take them out. The set outlasts a
 new gateway session, so people stay listed while READY's voice states come
 again.
 
-To see where someone went missing, `YAPFAST_LOG=dislarp_discord::voice_presence`
-turns on debug logs for only this (`YAPFAST_LOG=debug` turns on all of
+To see where someone went missing, `DISLARP_LOG=dislarp_discord::voice_presence`
+turns on debug logs for only this (`DISLARP_LOG=debug` turns on all of
 Dislarp's). Each voice state the tracker applies that joins, moves or
 leaves someone logs its server, channel, user and event (`from=`), and each
 READY, READY_SUPPLEMENTAL, GUILD_CREATE, PASSIVE_UPDATE_V1/V2 and
@@ -399,7 +399,7 @@ up past the microphone's buffer, which others hear as a robotic voice; see
 [Microphone](#microphone) for how it catches up when it's held up all the
 same. Each thread logs at info level, once as it starts, whether it was
 raised ("an audio thread raised its priority", with `thread` `call`,
-`speakers` or `microphone`) or why not. `YAPFAST_VOICE_NO_PRIORITY` leaves
+`speakers` or `microphone`) or why not. `DISLARP_VOICE_NO_PRIORITY` leaves
 them at normal priority (see [Troubleshooting](#troubleshooting)).
 
 While a call goes on, Dislarp holds `audio_io::FullSpeed`: on Windows the
@@ -807,13 +807,13 @@ is mostly the first second after the microphone opens, while its normalization
 and WebRTC's gain control settle, and 10-50 ms at the quiet ends of words.
 
 To hear the processing, run a recording through it: raw mono 16-bit 48 kHz in
-`YAPFAST_AUDIO_IN`, with `YAPFAST_AUDIO_OUT` and optionally `YAPFAST_AUDIO_SENT`, then
+`DISLARP_AUDIO_IN`, with `DISLARP_AUDIO_OUT` and optionally `DISLARP_AUDIO_SENT`, then
 `cargo test -p dislarp-core processes_a_recording -- --ignored --nocapture`.
-`YAPFAST_SUPPRESSOR=rnnoise` or `off` chooses the suppressor,
-`YAPFAST_NOISE_LIMIT` limits it in dB, `YAPFAST_DEREVERB=on` takes the room's echo
-out and `YAPFAST_LEVELING=off` turns leveling off. `YAPFAST_AUDIO_FAR`, in the same
+`DISLARP_SUPPRESSOR=rnnoise` or `off` chooses the suppressor,
+`DISLARP_NOISE_LIMIT` limits it in dB, `DISLARP_DEREVERB=on` takes the room's echo
+out and `DISLARP_LEVELING=off` turns leveling off. `DISLARP_AUDIO_FAR`, in the same
 format and as long, is what the speakers played, for echo cancellation;
-`YAPFAST_AUDIO_ECHOED` then gets the microphone with only echo cancelled.
+`DISLARP_AUDIO_ECHOED` then gets the microphone with only echo cancelled.
 
 
 ## Voice modules
@@ -888,7 +888,7 @@ held do; it's ignored, and runs by hand (see its comment).
 
 ## Troubleshooting
 
-`YAPFAST_VOICE_NO_PRIORITY` leaves audio threads at the priority they start
+`DISLARP_VOICE_NO_PRIORITY` leaves audio threads at the priority they start
 with, to tell without another build whether raising them is what makes a
 machine's calls worse: `1` or `all` for every one, or a comma-separated list
 of `call` (the call's thread, which sends the microphone and decodes and
@@ -899,7 +899,7 @@ each thread starts, so it applies from the next call. On Windows, for a run
 from a command prompt:
 
 ```
-set YAPFAST_VOICE_NO_PRIORITY=call
+set DISLARP_VOICE_NO_PRIORITY=call
 dislarp.exe
 ```
 
@@ -907,7 +907,7 @@ The log says for each thread whether it was raised: "an audio thread raised
 its priority" or "an audio thread stays at normal priority", with the
 reason.
 
-With `YAPFAST_LOG=dislarp_discord::call_connection=debug`, the call's thread
+With `DISLARP_LOG=dislarp_discord::call_connection=debug`, the call's thread
 sums up its audio every 5 s in one line, "the call's audio over the last
 5 s", counted as it goes without logging anything else: `ticks`;
 `mic_frames`, ticks that played the microphone, of which `mic_underfilled`

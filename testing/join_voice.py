@@ -151,12 +151,12 @@ try:
     with (fixture / 'load.log').open('ab') as log:
         subprocess.run([str(args.participant_executable.resolve()), '--exact', 'matrix_voice::tests::load_participants',
                         '--ignored', '--nocapture'], cwd=ROOT, stdout=log, stderr=log, check=True, timeout=1200,
-                       env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture),
-                                YAPFAST_TEST_EXTRA_ACCOUNTS=str(count - 1)))
+                       env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture),
+                                DISLARP_TEST_EXTRA_ACCOUNTS=str(count - 1)))
     accounts = [fixture / 'bob'] + [fixture / f'load-{index}' for index in range(count - 1)]
     log = (args.output / 'dislarp.log').open('wb')
     dislarp = subprocess.Popen([str(args.exe.resolve()), '--renderer', 'gpu', '--data-dir', str(fixture / 'alice')],
-                            env=dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}'),
+                            env=dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}'),
                             stdout=log, stderr=log, start_new_session=True)
     try:
         time.sleep(12)

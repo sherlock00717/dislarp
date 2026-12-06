@@ -2879,14 +2879,14 @@ mod tests {
     /// Opening a Discord channel closes the Matrix room that was open, so
     /// that room's new messages stay unread. Run it with the fake Discord:
     /// `bun testing/fake_discord.ts --port 18400` and
-    /// `YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400`.
+    /// `DISLARP_DISCORD_TEST_SERVER=http://127.0.0.1:18400`.
     #[cfg(feature = "discord")]
     #[test]
     #[ignore = "requires scripts/test-stack up and testing/fake_discord.ts; creates disposable accounts"]
     fn opening_a_discord_channel_leaves_the_matrix_room_unread() {
         assert!(
             dislarp_discord::client::test_server().is_some(),
-            "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+            "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
         );
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         crate::logging::init();
@@ -3611,10 +3611,10 @@ mod tests {
 
     /// Post sample conversation content as the voice demo's Bob, for UI checks.
     #[test]
-    #[ignore = "UI fixture helper; needs YAPFAST_TEST_VOICE_ROOT from --voice-demo"]
+    #[ignore = "UI fixture helper; needs DISLARP_TEST_VOICE_ROOT from --voice-demo"]
     fn fixture_conversation() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        let root = PathBuf::from(std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("fixture root"));
+        let root = PathBuf::from(std::env::var("DISLARP_TEST_VOICE_ROOT").expect("fixture root"));
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("rooms.json")).unwrap()).unwrap();
         let room = manifest["text"].as_str().unwrap().to_owned();
@@ -3698,8 +3698,8 @@ mod tests {
                     .any(|m| m.reply.is_some() && m.delivery == Delivery::Sent)
             })
             .await;
-            // YAPFAST_TEST_EXTRA_MESSAGES adds a long history, for scrolling tests.
-            let extra = std::env::var("YAPFAST_TEST_EXTRA_MESSAGES")
+            // DISLARP_TEST_EXTRA_MESSAGES adds a long history, for scrolling tests.
+            let extra = std::env::var("DISLARP_TEST_EXTRA_MESSAGES")
                 .ok()
                 .and_then(|count| count.parse::<usize>().ok())
                 .unwrap_or(0);

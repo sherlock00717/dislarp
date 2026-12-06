@@ -174,10 +174,10 @@ only Media Foundation lists, such as some laptops' built-in MIPI cameras,
 aren't listed. [Windows beta](windows-beta.md#cameras-on-windows) has what
 was checked under Wine.
 
-`YAPFAST_CAMERA_TEST_PATTERN=1` adds a "Test pattern" camera that films moving
+`DISLARP_CAMERA_TEST_PATTERN=1` adds a "Test pattern" camera that films moving
 bars, for tests and machines without a camera. `cargo test -p dislarp-core
 films_a_real_camera -- --ignored` films the first real camera for a second,
-or the first whose name holds `YAPFAST_TEST_CAMERA`; a V4L2 loopback device fed
+or the first whose name holds `DISLARP_TEST_CAMERA`; a V4L2 loopback device fed
 by `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -pix_fmt yuyv422 -f
 v4l2 /dev/videoN` works as one.
 
@@ -329,7 +329,7 @@ The local stack has an automatic authorization fallback at localhost:16080.
 Other homeservers use SDK discovery. To configure a fallback in fish:
 
 ```fish
-set -x YAPFAST_RTC_AUTHORIZATION_URL https://your-calling-service.example
+set -x DISLARP_RTC_AUTHORIZATION_URL https://your-calling-service.example
 cargo run --locked
 ```
 

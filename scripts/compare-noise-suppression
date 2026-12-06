@@ -18,7 +18,7 @@ work=.local/noise-suppression
 limit=${1:-100}
 out="$work/out/limit-$limit"
 mkdir -p "$work/download" "$work/raw" "$out/alone" "$out/chain"
-export YAPFAST_NOISE_LIMIT=$limit
+export DISLARP_NOISE_LIMIT=$limit
 
 # Name, then the file on Wikimedia Commons, with its licence.
 sources=(
@@ -53,12 +53,12 @@ tests=$(cargo test --profile fast --locked -p dislarp-core --no-run --message-fo
   jq -r 'select(.profile.test == true and .target.name == "dislarp_core" and .executable != null) | .executable')
 for mix in clean typing fan hiss typing_fan typing_hiss quiet_typing_fan quiet_typing_hiss; do
   echo "== $mix"
-  YAPFAST_NOISE_IN="$work/mixes/$mix.f32" YAPFAST_NOISE_OUT="$out/alone/${mix}_" \
+  DISLARP_NOISE_IN="$work/mixes/$mix.f32" DISLARP_NOISE_OUT="$out/alone/${mix}_" \
     "$tests" --exact noise::tests::compares_suppressors --ignored --nocapture |
     grep -E 'loaded|blocks'
   for suppressor in deepfilternet rnnoise off; do
-    YAPFAST_SUPPRESSOR=$suppressor YAPFAST_AUDIO_IN="$work/mixes/$mix.s16" \
-      YAPFAST_AUDIO_OUT="$out/chain/${mix}_$suppressor.s16" \
+    DISLARP_SUPPRESSOR=$suppressor DISLARP_AUDIO_IN="$work/mixes/$mix.s16" \
+      DISLARP_AUDIO_OUT="$out/chain/${mix}_$suppressor.s16" \
       "$tests" --exact discord_audio::processes_a_recording --ignored --nocapture \
       >"$out/chain/${mix}_$suppressor.log"
     echo "whole microphone, $suppressor: $(grep -oE '[0-9.]+[µm]s a block' "$out/chain/${mix}_$suppressor.log")"

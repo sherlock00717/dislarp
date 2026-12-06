@@ -52,7 +52,7 @@ impl Share {
     /// to show, so a cancelled dialog shares nothing.
     fn start(state: &mut State, quality: StreamQuality) -> Result<Self> {
         // Tests and screenshots share colour bars instead of a screen.
-        let source = if std::env::var_os("YAPFAST_STREAM_TEST_PATTERN").is_some() {
+        let source = if std::env::var_os("DISLARP_STREAM_TEST_PATTERN").is_some() {
             stream_worker::Source::TestPattern
         } else {
             stream_worker::Source::Screen

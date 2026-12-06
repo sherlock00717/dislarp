@@ -71,12 +71,12 @@ if command -v cargo-nextest >/dev/null; then
 
   # The core's tests share a fake. Run them serially across Nextest's processes.
   start_fake target/fake-discord.log
-  YAPFAST_DISCORD_TEST_SERVER=$server "${nextest[@]}" -p dislarp-core --lib --test-threads 1 \
+  DISLARP_DISCORD_TEST_SERVER=$server "${nextest[@]}" -p dislarp-core --lib --test-threads 1 \
     -E 'test(discord_text::tests::) | test(discord_voice::tests::) | test(application::tests::pickers::)' \
     "${no_tests[@]}" "$@"
 
   start_fake target/fake-discord-env.log --env testing/envs/example.json
-  YAPFAST_DISCORD_TEST_SERVER=$server "${nextest[@]}" -p dislarp-discord --test fake_env \
+  DISLARP_DISCORD_TEST_SERVER=$server "${nextest[@]}" -p dislarp-discord --test fake_env \
     "${no_tests[@]}" "$@"
   exit 0
 fi
@@ -108,9 +108,9 @@ while IFS= read -r line; do
 done <<< "$listed"
 if [[ ${#core_tests[@]} -gt 0 ]]; then
   start_fake target/fake-discord.log
-  YAPFAST_DISCORD_TEST_SERVER=$server "${core[@]}" -- --ignored --test-threads 1 --exact "${core_tests[@]}"
+  DISLARP_DISCORD_TEST_SERVER=$server "${core[@]}" -- --ignored --test-threads 1 --exact "${core_tests[@]}"
 fi
 # The example environment, in a fake of its own.
 start_fake target/fake-discord-env.log --env testing/envs/example.json
-YAPFAST_DISCORD_TEST_SERVER=$server \
+DISLARP_DISCORD_TEST_SERVER=$server \
   cargo test --locked --profile fast -p dislarp-discord --test fake_env -- --ignored "$@"

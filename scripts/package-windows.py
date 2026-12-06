@@ -225,7 +225,7 @@ def main():
         output = (args.output or args.installer_from_zip.parent).resolve()
         package_installer_from_zip(args.installer_from_zip, output, args.flavour)
         return
-    arch = os.environ.get("YAPFAST_WINDOWS_ARCH", "x64")
+    arch = os.environ.get("DISLARP_WINDOWS_ARCH", "x64")
     target = WINDOWS_TARGETS[arch]
     flavour = FLAVOURS[args.flavour]
     output = args.output or ROOT / "target/dist" / args.flavour
@@ -388,7 +388,7 @@ def main():
             "executable_sha256": digest(executable),
             "source_archive_sha256": digest(source_path),
             "webrtc_tag": "webrtc-51ef663",
-            "webrtc_archive_sha256": os.environ["YAPFAST_WEBRTC_ARCHIVE_HASH"],
+            "webrtc_archive_sha256": os.environ["DISLARP_WEBRTC_ARCHIVE_HASH"],
         }
         if rtc:
             build["homeserver_default"] = "https://matrix.org"

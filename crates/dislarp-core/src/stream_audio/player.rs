@@ -854,7 +854,7 @@ mod tests {
     const BITRATE: i32 = 64_000;
 
     /// Plays 400 ms of Opus silence on the default speakers, then ends with
-    /// the sound. With `YAPFAST_TEST_AUDIO=1`, on a private PulseAudio.
+    /// the sound. With `DISLARP_TEST_AUDIO=1`, on a private PulseAudio.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore]

@@ -378,13 +378,13 @@ mod tests {
     }
 
     /// Plays a quiet tone with paplay and hears it through the monitor:
-    /// `YAPFAST_TEST_AUDIO=1 YAPFAST_TONE=/path/to/tone.wav cargo test --
+    /// `DISLARP_TEST_AUDIO=1 DISLARP_TONE=/path/to/tone.wav cargo test --
     /// --ignored captures_`, on a private PulseAudio.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore]
     fn captures_what_another_application_plays() {
-        let tone = std::env::var("YAPFAST_TONE").expect("YAPFAST_TONE names a WAV file");
+        let tone = std::env::var("DISLARP_TONE").expect("DISLARP_TONE names a WAV file");
         let inputs = Inputs::default();
         let stop = Arc::new(AtomicBool::new(false));
         let capture = listen(inputs.clone(), stop.clone(), crate::voice::StreamAudio::All).unwrap();
@@ -413,7 +413,7 @@ mod tests {
 
     /// Plays a quiet tone from this process, as Dislarp plays a call, and hears
     /// none of it.
-    /// With `YAPFAST_TEST_AUDIO=1`, on a private PulseAudio.
+    /// With `DISLARP_TEST_AUDIO=1`, on a private PulseAudio.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore]

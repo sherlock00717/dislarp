@@ -101,21 +101,21 @@ terminal and Dislarp in another:
 
 ```sh
 bun testing/fake_discord.ts --port 18400
-YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400 cargo run --locked --profile fast -- --data-dir .local/fake-discord
+DISLARP_DISCORD_TEST_SERVER=http://127.0.0.1:18400 cargo run --locked --profile fast -- --data-dir .local/fake-discord
 ```
 
-`YAPFAST_DISCORD_TEST_SERVER` makes Dislarp use a test token kept in memory and
+`DISLARP_DISCORD_TEST_SERVER` makes Dislarp use a test token kept in memory and
 leave the system's credential store alone. Keep it on every run: without it,
 Dislarp signs in to any Discord account linked on your machine. `--data-dir`
 keeps the run's settings and cache apart from your own, and lets it run beside a
-Dislarp you already have open. Add `YAPFAST_DISCORD_TEST_UNLINKED=1` to go through
+Dislarp you already have open. Add `DISLARP_DISCORD_TEST_UNLINKED=1` to go through
 linking an account against the fake. The comment at the top of
 `testing/fake_discord.ts` lists its options, such as `--servers 3` and `--dms 50`.
 
 In PowerShell, set the fake server before the Cargo command:
 
 ```powershell
-$env:YAPFAST_DISCORD_TEST_SERVER = 'http://127.0.0.1:18400'
+$env:DISLARP_DISCORD_TEST_SERVER = 'http://127.0.0.1:18400'
 cargo run --locked --profile fast -- --data-dir .local/fake-discord
 ```
 

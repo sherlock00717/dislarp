@@ -9,7 +9,7 @@ import time
 
 def require_private_display():
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', '/missing'))
-    if (os.environ.get('YAPFAST_FRAMEWORK_ISOLATED_DISPLAY') != '1'
+    if (os.environ.get('DISLARP_FRAMEWORK_ISOLATED_DISPLAY') != '1'
             or os.environ.get('WAYLAND_DISPLAY') != 'wayland-dislarp-frameworks'
             or not runtime.name.startswith('dislarp-framework-display-')
             or not (runtime / 'dislarp-input.sock').is_socket()):

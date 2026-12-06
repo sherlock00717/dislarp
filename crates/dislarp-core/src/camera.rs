@@ -3,9 +3,9 @@
 //! (`native/camera.cc`), through V4L2 and DirectShow, which converts each
 //! frame into the same two I420 buffers.
 //!
-//! `YAPFAST_CAMERA_TEST_PATTERN=1` adds a camera that films moving colour bars,
+//! `DISLARP_CAMERA_TEST_PATTERN=1` adds a camera that films moving colour bars,
 //! for tests and screenshots on machines without a camera, and
-//! `YAPFAST_CAMERA_TEST_DELAY_MS` makes it as slow to open as a real one.
+//! `DISLARP_CAMERA_TEST_DELAY_MS` makes it as slow to open as a real one.
 
 use std::{
     pin::Pin,
@@ -41,7 +41,7 @@ pub type Sink = Box<dyn FnMut(&I420<'_>) + Send>;
 pub type Size = (u32, u32, u32);
 
 fn test_pattern() -> bool {
-    std::env::var_os("YAPFAST_CAMERA_TEST_PATTERN").is_some_and(|value| value != "0")
+    std::env::var_os("DISLARP_CAMERA_TEST_PATTERN").is_some_and(|value| value != "0")
 }
 
 /// A camera opening for a call, until its first picture: see
@@ -212,7 +212,7 @@ impl Camera {
             bail!("No camera found. Connect one and try again.");
         };
         if device.id == TEST_PATTERN {
-            let delay = std::env::var("YAPFAST_CAMERA_TEST_DELAY_MS").ok();
+            let delay = std::env::var("DISLARP_CAMERA_TEST_DELAY_MS").ok();
             if let Some(delay) = delay.and_then(|delay| delay.parse().ok()) {
                 std::thread::sleep(Duration::from_millis(delay));
             }
@@ -362,7 +362,7 @@ mod tests {
     #[test]
     fn the_test_pattern_films_until_dropped() {
         // SAFETY: tests that read this variable all set it the same way.
-        unsafe { std::env::set_var("YAPFAST_CAMERA_TEST_PATTERN", "1") };
+        unsafe { std::env::set_var("DISLARP_CAMERA_TEST_PATTERN", "1") };
         assert!(list().iter().any(|device| device.id == TEST_PATTERN));
         let (frames, received) = std::sync::mpsc::channel();
         let camera = Camera::open(
@@ -383,7 +383,7 @@ mod tests {
     #[tokio::test]
     async fn starting_ends_with_the_first_picture() {
         // SAFETY: tests that read this variable all set it the same way.
-        unsafe { std::env::set_var("YAPFAST_CAMERA_TEST_PATTERN", "1") };
+        unsafe { std::env::set_var("DISLARP_CAMERA_TEST_PATTERN", "1") };
         let pictures = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = pictures.clone();
         let sink: Sink = Box::new(move |_| {
@@ -408,7 +408,7 @@ mod tests {
     }
 
     /// Films the first real camera for a second, or the first whose name
-    /// holds `YAPFAST_TEST_CAMERA`: run with a camera, or a V4L2 loopback
+    /// holds `DISLARP_TEST_CAMERA`: run with a camera, or a V4L2 loopback
     /// device something writes to.
     #[test]
     #[ignore = "needs a camera"]
@@ -418,7 +418,7 @@ mod tests {
             .filter(|device| device.id != TEST_PATTERN)
             .collect();
         println!("cameras: {devices:?}");
-        let named = std::env::var("YAPFAST_TEST_CAMERA").unwrap_or_default();
+        let named = std::env::var("DISLARP_TEST_CAMERA").unwrap_or_default();
         let device = devices.iter().find(|device| device.name.contains(&named));
         let (frames, received) = std::sync::mpsc::channel();
         let camera = Camera::open(

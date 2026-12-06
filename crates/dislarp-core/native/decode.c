@@ -9,7 +9,7 @@
 #include "vpx/vp8dx.h"
 #include "vpx/vpx_decoder.h"
 
-enum { YAPFAST_VP8 = 0, YAPFAST_H264 = 1 };
+enum { DISLARP_VP8 = 0, DISLARP_H264 = 1 };
 
 /* The widest or tallest picture a stream may send: a 4K stream fits, and a
  * stream can't make Dislarp take more memory than that by claiming a bigger one. */
@@ -38,7 +38,7 @@ struct dislarp_picture {
 
 void dislarp_decoder_free(struct dislarp_decoder *decoder) {
   if (!decoder) return;
-  if (decoder->codec == YAPFAST_VP8) {
+  if (decoder->codec == DISLARP_VP8) {
     vpx_codec_destroy(&decoder->vpx);
   } else {
     avcodec_free_context(&decoder->context);
@@ -53,7 +53,7 @@ struct dislarp_decoder *dislarp_decoder_new(int codec, unsigned threads) {
   struct dislarp_decoder *decoder = calloc(1, sizeof *decoder);
   if (!decoder) return NULL;
   decoder->codec = codec;
-  if (codec == YAPFAST_VP8) {
+  if (codec == DISLARP_VP8) {
     vpx_codec_dec_cfg_t config = {.threads = threads};
     if (vpx_codec_dec_init(&decoder->vpx, vpx_codec_vp8_dx(), &config, 0)) {
       free(decoder);
@@ -61,7 +61,7 @@ struct dislarp_decoder *dislarp_decoder_new(int codec, unsigned threads) {
     }
     return decoder;
   }
-  if (codec != YAPFAST_H264) {
+  if (codec != DISLARP_H264) {
     free(decoder);
     return NULL;
   }
@@ -89,7 +89,7 @@ struct dislarp_decoder *dislarp_decoder_new(int codec, unsigned threads) {
 int dislarp_decoder_decode(struct dislarp_decoder *decoder, const unsigned char *data,
                         size_t size, struct dislarp_picture *picture) {
   if (size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE) return -1;
-  if (decoder->codec == YAPFAST_VP8) {
+  if (decoder->codec == DISLARP_VP8) {
     if (vpx_codec_decode(&decoder->vpx, data, (unsigned int)size, NULL, 0)) return -1;
     vpx_codec_iter_t iter = NULL;
     vpx_image_t *image = vpx_codec_get_frame(&decoder->vpx, &iter);

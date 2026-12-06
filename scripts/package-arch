@@ -43,8 +43,8 @@ install -m755 "$appimage" "$work/$name"
 # against, then installs the package and runs its smoke test. makepkg refuses
 # to run as root. The files go back to this user, for the trap to remove.
 docker run --rm -v "$work:/build" -w /build \
-  -e YAPFAST_PKGVER="$pkgver" -e YAPFAST_APPIMAGE="$name" \
-  -e YAPFAST_APPIMAGE_SHA256="$(sha256sum "$appimage" | cut -d' ' -f1)" \
+  -e DISLARP_PKGVER="$pkgver" -e DISLARP_APPIMAGE="$name" \
+  -e DISLARP_APPIMAGE_SHA256="$(sha256sum "$appimage" | cut -d' ' -f1)" \
   -e OWNER="$(id -u):$(id -g)" -e PACKAGE="$package" \
   archlinux:base-devel bash -euo pipefail -c '
     trap "chown -R \"\$OWNER\" /build" EXIT
@@ -52,7 +52,7 @@ docker run --rm -v "$work:/build" -w /build \
     pacman -Syu --noconfirm --needed namcap "${depends[@]}" >/dev/null
     useradd builder
     chown -R builder /build
-    sudo -u builder --preserve-env=YAPFAST_PKGVER,YAPFAST_APPIMAGE,YAPFAST_APPIMAGE_SHA256 \
+    sudo -u builder --preserve-env=DISLARP_PKGVER,DISLARP_APPIMAGE,DISLARP_APPIMAGE_SHA256 \
       makepkg --noconfirm
     namcap "$PACKAGE"
     pacman -U --noconfirm "$PACKAGE" >/dev/null

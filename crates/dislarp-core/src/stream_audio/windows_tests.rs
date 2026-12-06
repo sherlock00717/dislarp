@@ -151,7 +151,7 @@ fn record(audio: StreamAudio) -> (Vec<f32>, Vec<f32>) {
 #[test]
 #[ignore = "plays quiet tones; needs a Windows desktop with working speakers"]
 fn captures_and_encodes_selected_application_audio_on_windows() {
-    if let Ok(windows) = std::env::var("YAPFAST_AUDIO_PROBE_WINDOWS") {
+    if let Ok(windows) = std::env::var("DISLARP_AUDIO_PROBE_WINDOWS") {
         let (first, second) = windows.split_once(':').unwrap();
         verify_selection(first.parse().unwrap(), second.parse().unwrap());
         return;
@@ -171,7 +171,7 @@ fn captures_and_encodes_selected_application_audio_on_windows() {
             "--nocapture",
             "--test-threads=1",
         ])
-        .env("YAPFAST_AUDIO_PROBE_WINDOWS", format!("{first}:{second}"))
+        .env("DISLARP_AUDIO_PROBE_WINDOWS", format!("{first}:{second}"))
         .creation_flags(0x0800_0000)
         .output()
         .unwrap();

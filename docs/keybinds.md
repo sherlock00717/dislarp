@@ -148,7 +148,7 @@ checks with `GetAsyncKeyState`, by the virtual key the key last went down
 with: a held key that goes down again but reads up lost its key-up, the other
 keys of a combination are checked as its last key goes down, and while push to
 talk or push to mute holds, a timer checks every 250 ms and lets go of a key
-that's up. `YAPFAST_LOG=debug` logs a few key events that might be a bound key
+that's up. `DISLARP_LOG=debug` logs a few key events that might be a bound key
 heard as another (a scan code of 0, or a bound key's virtual key with another
 scan code); other keys are never logged.
 

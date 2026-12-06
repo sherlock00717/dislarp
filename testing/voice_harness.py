@@ -291,8 +291,8 @@ class LoadParticipants:
                 start_new_session=True,
                 env=dict(
                     os.environ if env is None else env,
-                    YAPFAST_TEST_VOICE_ROOT=str(fixture),
-                    YAPFAST_TEST_EXTRA_ACCOUNTS=str(extra),
+                    DISLARP_TEST_VOICE_ROOT=str(fixture),
+                    DISLARP_TEST_EXTRA_ACCOUNTS=str(extra),
                 ),
             )
 
@@ -354,10 +354,10 @@ class Participant:
             start_new_session=True,
             env=dict(
                 os.environ,
-                YAPFAST_TEST_VOICE_ROOT=str(fixture),
-                YAPFAST_TEST_ACCOUNT_DIR=str(account),
-                YAPFAST_TEST_INDEX=str(index),
-                YAPFAST_TEST_COUNT=str(count),
+                DISLARP_TEST_VOICE_ROOT=str(fixture),
+                DISLARP_TEST_ACCOUNT_DIR=str(account),
+                DISLARP_TEST_INDEX=str(index),
+                DISLARP_TEST_COUNT=str(count),
             ),
         )
 

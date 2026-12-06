@@ -175,7 +175,7 @@ mod x11 {
         let (connection, screen) = x11rb::connect(None)?;
         let names = [
             "CLIPBOARD",
-            "YAPFAST_PASTE",
+            "DISLARP_PASTE",
             "INCR",
             "TARGETS",
             "text/uri-list",

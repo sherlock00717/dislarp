@@ -36,8 +36,8 @@
           CXX = "clang++";
           PROTOC = "${pkgs.protobuf}/bin/protoc";
           LK_CUSTOM_WEBRTC = "${webrtc}";
-          YAPFAST_WINDOWS_ARCH = arch;
-          YAPFAST_WEBRTC_ARCHIVE_HASH = sha256;
+          DISLARP_WINDOWS_ARCH = arch;
+          DISLARP_WEBRTC_ARCHIVE_HASH = sha256;
           LIBCLANG_PATH = "${llvmPackages.libclang.lib}/lib";
         };
     in {

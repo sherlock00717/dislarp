@@ -37,7 +37,7 @@ try:
         # Limit even a library's default-device fallback to these virtual devices.
         env = dict(os.environ, PULSE_SOURCE="dislarp_test_microphone", PULSE_SINK="dislarp_test_output")
         if "--fast" in sys.argv:
-            env["YAPFAST_TEST_FAST"] = "1"
+            env["DISLARP_TEST_FAST"] = "1"
         result = subprocess.run(["cargo", "test", "--locked", "--profile", "fast", "-p", "dislarp-core", "--features", "matrix", "matrix_voice::tests::persistent_encrypted_voice_and_native_audio", "--", "--ignored", "--nocapture"], env=env)
         raise SystemExit(result.returncode)
 finally:

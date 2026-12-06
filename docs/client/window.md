@@ -35,7 +35,7 @@ differs from the frame before (a scrolled list's part of the window, say),
 so a compositor that copies the window's buffer into a texture on each
 commit copies no more than that.
 
-`YAPFAST_LOG=debug` also turns on the frame trace (`frames.rs`, log
+`DISLARP_LOG=debug` also turns on the frame trace (`frames.rs`, log
 target `dislarp::frames`): for each frame the CPU renderer presents, how
 long it waited for a buffer, told what changed, drew and presented, the
 area drawn and the area the compositor was told changed; and for each
@@ -47,7 +47,7 @@ it reads no clock.
 Under the private test display, `scripts/ui-session start --bin
 target/fast/dislarp` runs a built binary on the preview, and with
 `--discord` against the fake Discord. It reads the
-window-control file (`YAPFAST_UI_TEST_CONTROL`, `control_file.rs`):
+window-control file (`DISLARP_UI_TEST_CONTROL`, `control_file.rs`):
 `stats` logs the allocator's figures, `trim` gives back
 free heap, `hide` and `show` hide and show the window, `close` and `quit`
 end it, `destroy` drops the window without giving its memory back,
@@ -65,7 +65,7 @@ The window's size while it isn't maximized, and whether it was, are kept
 in `layout.json` (`placement`, in the desktop's own units, so the zoom
 doesn't change them) as either changes, and the next start opens with
 them (`App::keep_placement`, `App::place_as_kept`); with none kept it
-opens 1120 by 760. The test display's size (`YAPFAST_UI_TEST_SIZE`)
+opens 1120 by 760. The test display's size (`DISLARP_UI_TEST_SIZE`)
 stands over what was kept, and nothing is kept of it.
 Where the window was is kept with them on Windows alone
 (`placement.position`, the frame's top left corner in the desktop's

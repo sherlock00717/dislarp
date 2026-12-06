@@ -294,7 +294,7 @@ message does and the settle pass (`app/`), taking in the core's state
   `Request::Focus`, the last ask wins, and nothing works it out from
   what's open, since a dozen updates refocus with nothing opened or
   closed and some layers leave the keys where they are on purpose. With
-  `YAPFAST_LOG=debug`, an update that changed the top layer and asked
+  `DISLARP_LOG=debug`, an update that changed the top layer and asked
   nothing through `Request::Focus` is logged ("the top layer changed with
   no focus asked", with both layers), which finds one that leaves the
   keys in a field that's gone. Updates that focus with a task of their

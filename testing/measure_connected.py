@@ -101,12 +101,12 @@ fixture = provision()
 print(f'Fixture {fixture}', flush=True)
 if args.seed:
     subprocess.run([executable, '--exact', 'matrix_chat::tests::fixture_conversation', '--ignored'], check=True, cwd=ROOT,
-                   env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture)), capture_output=True)
+                   env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture)), capture_output=True)
 try:
     load = LoadParticipants(executable, fixture, args.extra)
     load.wait('ready', 600)
     for renderer in renderers:
-        environment = dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}')
+        environment = dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}')
         log = (args.output / f'{renderer}.log').open('wb')
         process = subprocess.Popen([str(args.exe.resolve()), '--renderer', renderer, '--data-dir', str(fixture / 'alice')],
                                    env=environment, stdout=log, stderr=log, start_new_session=True)

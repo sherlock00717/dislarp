@@ -331,17 +331,17 @@ A new prefix takes `wineboot -i` first. The device tests are `#[ignore]`d;
 run each by name with `--ignored`, and give it what its ignore reason asks
 for:
 
-- Sound (`audio_io` and `discord_audio` tests): `YAPFAST_TEST_AUDIO=1`, as
+- Sound (`audio_io` and `discord_audio` tests): `DISLARP_TEST_AUDIO=1`, as
   tests otherwise open no sound device, and `PULSE_SERVER` naming a private
   PulseAudio of null sinks, whose default input hears its default output, so
   nothing reaches real speakers. `a_call_sends_what_the_microphone_hears` also
-  needs `bun testing/fake_discord.ts` and `YAPFAST_DISCORD_TEST_SERVER`.
+  needs `bun testing/fake_discord.ts` and `DISLARP_DISCORD_TEST_SERVER`.
 - Screens and windows
   (`stream_worker::tests::shares_a_listed_screen_and_window`): an X display,
   such as `Xvfb`, with `wine notepad` open on it. Wine's GDI window capture
   gives black windows without a compositor; Windows uses Windows Graphics
   Capture.
-- Cameras (`camera::tests::films_a_real_camera`, with `YAPFAST_TEST_CAMERA`
+- Cameras (`camera::tests::films_a_real_camera`, with `DISLARP_TEST_CAMERA`
   naming it): Wine's DirectShow, built without libv4l2, reads only a V4L2
   device that supports `read()` and BGR24, such as a v4l2loopback device fed
   by `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -pix_fmt bgr24 -f

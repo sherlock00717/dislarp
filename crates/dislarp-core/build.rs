@@ -103,7 +103,7 @@ fn main() {
     };
     let mut codecs = cc::Build::new();
     if std::env::var("DEP_FFMPEG_ENCODERS").as_deref() == Ok("1") {
-        codecs.define("YAPFAST_FILE_HEVC", None);
+        codecs.define("DISLARP_FILE_HEVC", None);
     }
     codecs
         .file("native/vp8.c")

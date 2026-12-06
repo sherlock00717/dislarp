@@ -88,7 +88,7 @@ struct dislarp_video {
   int decoder;
   AVCodecContext *context;
   AVFrame *frame;
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
   struct dislarp_file_hevc *hevc;
 #endif
   vpx_codec_ctx_t vpx;
@@ -171,7 +171,7 @@ void dislarp_video_free(struct dislarp_video *video) {
   av_packet_free(&video->packet);
   avcodec_free_context(&video->context);
   av_frame_free(&video->frame);
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
   dislarp_file_hevc_free(video->hevc);
 #endif
   if (video->vpx_ready) vpx_codec_destroy(&video->vpx);
@@ -193,7 +193,7 @@ void dislarp_video_free(struct dislarp_video *video) {
 static int open_decoder(struct dislarp_video *video, const AVCodecParameters *parameters,
                         unsigned threads) {
   switch (parameters->codec_id) {
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
     case AV_CODEC_ID_HEVC:
       video->decoder = DECODER_HEVC;
       video->hevc = dislarp_file_hevc_new(threads, parameters->extradata, parameters->extradata_size);
@@ -410,7 +410,7 @@ static int receive_picture(struct dislarp_video *video, int64_t *time_ms) {
   /* Until a new picture comes, there's none: the last may be freed. */
   *planes = (struct planes){0};
   switch (video->decoder) {
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
     case DECODER_HEVC: {
       struct dislarp_hevc_frame frame;
       int received = dislarp_file_hevc_receive(video->hevc, &frame);
@@ -636,7 +636,7 @@ static int feed(struct dislarp_video *video) {
   } else if (video->read_all) {
     video->sent_all = 1;
     if (video->decoder == DECODER_AVCODEC) avcodec_send_packet(video->context, NULL);
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
     if (video->hevc) return dislarp_file_hevc_send(video->hevc, NULL, 0, 0, 0, 0);
 #endif
     return 0;
@@ -646,7 +646,7 @@ static int feed(struct dislarp_video *video) {
   }
   int result = 0;
   switch (video->decoder) {
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
     case DECODER_HEVC:
       result = dislarp_file_hevc_send(video->hevc, packet->data, packet->size,
                                       packet->pts, packet->dts, packet->duration);
@@ -878,7 +878,7 @@ int dislarp_video_seek(struct dislarp_video *video, int64_t time_ms) {
   int64_t target = video->start + time_ms * (AV_TIME_BASE / 1000);
   if (avformat_seek_file(video->format, -1, INT64_MIN, target, target, 0) < 0) return FAILED;
   if (video->context) avcodec_flush_buffers(video->context);
-#ifdef YAPFAST_FILE_HEVC
+#ifdef DISLARP_FILE_HEVC
   if (video->hevc) dislarp_file_hevc_flush(video->hevc);
 #endif
   if (video->sound_context) avcodec_flush_buffers(video->sound_context);

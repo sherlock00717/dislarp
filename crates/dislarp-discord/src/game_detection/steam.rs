@@ -80,7 +80,7 @@ fn pairs(text: &str) -> Vec<(String, String)> {
 }
 
 pub(super) fn roots() -> Vec<PathBuf> {
-    if let Some(root) = std::env::var_os("YAPFAST_STEAM_DIR") {
+    if let Some(root) = std::env::var_os("DISLARP_STEAM_DIR") {
         return vec![root.into()];
     }
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {

@@ -851,14 +851,14 @@ fn the_sticker_picker_opens_sends_and_lists_the_servers_stickers() {
 
 #[test]
 #[cfg(feature = "discord")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 fn the_sticker_picker_lists_the_servers_own_stickers_from_discord() {
     use crate::{backend::Backend, chat::Start, runtime::BackgroundRuntime};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     // The fake's server and #general.
     let (guild, general) = ("1400000000000000100", "1400000000000000102");

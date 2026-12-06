@@ -20,7 +20,7 @@ Find the dislarp-core test binary with
 (its "Executable unittests src/lib.rs" line), then run from the repository root:
 
     nix-shell --impure testing/display/shell.nix --run 'scripts/run-framework-isolated
-        --audio --no-services --alsa-plugins "$YAPFAST_FRAMEWORK_ALSA_PLUGINS"
+        --audio --no-services --alsa-plugins "$DISLARP_FRAMEWORK_ALSA_PLUGINS"
         --compositor-log .local/networks.weston.log --
         python3 testing/measure_networks.py --output .local/measure-networks
         --load-executable target/fast/deps/dislarp_core-HASH'
@@ -143,8 +143,8 @@ def remember_discord_channel(data):
 
 
 def measure(profile, executable, data, discord, load):
-    environment = dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
-                       YAPFAST_DISCORD_TEST_SERVER=DISCORD)
+    environment = dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
+                       DISLARP_DISCORD_TEST_SERVER=DISCORD)
     remember_discord_channel(data)
     log = (args.output / f'{profile}.log').open('wb')
     process = subprocess.Popen([str(executable), '--renderer', args.renderer, '--data-dir', str(data)],
@@ -198,8 +198,8 @@ def prewarm(executable, data):
     and the heap keeps that memory. One unmeasured run does it for every profile."""
     log = (args.output / 'prewarm.log').open('wb')
     process = subprocess.Popen([str(executable), '--renderer', args.renderer, '--data-dir', str(data)],
-                               env=dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
-                                        YAPFAST_DISCORD_TEST_SERVER=DISCORD),
+                               env=dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
+                                        DISLARP_DISCORD_TEST_SERVER=DISCORD),
                                stdout=log, stderr=log, start_new_session=True)
     try:
         time.sleep(12)
@@ -228,7 +228,7 @@ fixture = provision(builds['combined'])
 print(f'Fixture {fixture}', flush=True)
 subprocess.run([executable, '--exact', 'matrix_chat::tests::fixture_conversation', '--ignored'], check=True,
                cwd=ROOT, capture_output=True,
-               env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture), YAPFAST_TEST_EXTRA_MESSAGES=str(EXTRA_MESSAGES)))
+               env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture), DISLARP_TEST_EXTRA_MESSAGES=str(EXTRA_MESSAGES)))
 try:
     discord = FakeDiscord(args.output / 'fake-discord.log')
     load = LoadParticipants(executable, fixture)

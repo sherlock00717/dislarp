@@ -85,9 +85,9 @@ mod windows {
     };
 
     const PROTOCOL: &str = r"Software\Classes\discord";
-    const YAPFAST_PROTOCOL: &str = r"Software\Classes\dislarp";
-    const YAPFAST_COMMAND: &str = r"Software\Classes\dislarp\shell\open\command";
-    const YAPFAST_ICON: &str = r"Software\Classes\dislarp\DefaultIcon";
+    const DISLARP_PROTOCOL: &str = r"Software\Classes\dislarp";
+    const DISLARP_COMMAND: &str = r"Software\Classes\dislarp\shell\open\command";
+    const DISLARP_ICON: &str = r"Software\Classes\dislarp\DefaultIcon";
     const COMMAND: &str = r"Software\Classes\discord\shell\open\command";
     const BACKUP: &str = r"Software\Dislarp\DiscordProtocol";
     const PREVIOUS_COMMAND: &str = "PreviousCommand";
@@ -170,18 +170,18 @@ mod windows {
     /// Registers Dislarp's own scheme for this copy, as the installer
     /// does, so a portable copy can be handed `dislarp:` links too.
     fn register_dislarp(root: &Path, ours: &str) -> io::Result<()> {
-        set_string(YAPFAST_PROTOCOL, None, "URL:Dislarp Protocol")?;
-        set_string(YAPFAST_PROTOCOL, Some("URL Protocol"), "")?;
+        set_string(DISLARP_PROTOCOL, None, "URL:Dislarp Protocol")?;
+        set_string(DISLARP_PROTOCOL, Some("URL Protocol"), "")?;
         let program = super::command(root)?
             .into_iter()
             .next()
             .ok_or_else(|| io::Error::other("Dislarp's own path is unavailable"))?;
         set_string(
-            YAPFAST_ICON,
+            DISLARP_ICON,
             None,
             &format!("{},0", crate::autostart::windows_argument(&program)),
         )?;
-        set_string(YAPFAST_COMMAND, None, ours)
+        set_string(DISLARP_COMMAND, None, ours)
     }
 
     /// The registered command line, with the link last, after

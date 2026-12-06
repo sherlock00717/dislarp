@@ -7,13 +7,13 @@
 //! version: Cargo.toml's version is a stable release's only after
 //! `scripts/set-version`, so a checkout's would read as one. The release
 //! packaging (`scripts/build-windows`, `nix/package.nix`'s release build and
-//! the Arch PKGBUILD) sets `YAPFAST_RELEASE`, and `build.rs` passes that on;
+//! the Arch PKGBUILD) sets `DISLARP_RELEASE`, and `build.rs` passes that on;
 //! every other build is a development build. A nightly's version names it.
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const COMMIT: Option<&str> = option_env!("YAPFAST_BUILD_COMMIT");
-const DATE: Option<&str> = option_env!("YAPFAST_BUILD_DATE");
-const RELEASE: bool = option_env!("YAPFAST_BUILD_RELEASE").is_some();
+const COMMIT: Option<&str> = option_env!("DISLARP_BUILD_COMMIT");
+const DATE: Option<&str> = option_env!("DISLARP_BUILD_DATE");
+const RELEASE: bool = option_env!("DISLARP_BUILD_RELEASE").is_some();
 
 /// How many characters of a commit's hash Dislarp shows.
 const SHORT_COMMIT: usize = 8;

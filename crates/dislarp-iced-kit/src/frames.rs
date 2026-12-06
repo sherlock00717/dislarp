@@ -1,4 +1,4 @@
-//! The frame trace, off unless `YAPFAST_LOG=debug`: under the target
+//! The frame trace, off unless `DISLARP_LOG=debug`: under the target
 //! `dislarp::frames`, each frame the CPU renderer presents (waiting for a
 //! buffer, the damage diff, the draw, the present, the area drawn and the
 //! area the compositor is told changed, -1 for the whole window) and

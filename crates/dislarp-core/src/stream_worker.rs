@@ -52,7 +52,7 @@ pub const ARGUMENT: &str = "--stream-worker";
 
 /// Set for a worker whose UI wants to be woken for each frame: it then says
 /// so on its reports' line ([`crate::frames::FRAME_LINE`]).
-const FRAME_LINES: &str = "YAPFAST_FRAME_LINES";
+const FRAME_LINES: &str = "DISLARP_FRAME_LINES";
 
 /// The largest preview of the shared screen the UI shows.
 pub const PREVIEW_WIDTH: u32 = 1280;
@@ -1803,7 +1803,7 @@ impl Worker {
 
     fn start(job: &Job) -> Result<(Self, mpsc::UnboundedReceiver<Report>)> {
         // Tests run from their own binary, so they name Dislarp's.
-        let program = match std::env::var_os("YAPFAST_STREAM_WORKER") {
+        let program = match std::env::var_os("DISLARP_STREAM_WORKER") {
             Some(program) => PathBuf::from(program),
             None => running_dislarp()?,
         };
@@ -2105,7 +2105,7 @@ mod tests {
             let _logging = tracing::subscriber::set_default(logger);
             // SAFETY: only this test starts a worker and reads the variable,
             // and no test running beside it changes the environment.
-            unsafe { std::env::set_var("YAPFAST_STREAM_WORKER", &worker) };
+            unsafe { std::env::set_var("DISLARP_STREAM_WORKER", &worker) };
             let (worker, mut reports) = Worker::start(&Job::Glance {
                 screens: vec![],
                 windows: vec![],
@@ -2529,7 +2529,7 @@ mod tests {
     #[test]
     fn shares_a_camera_until_stopped() {
         // SAFETY: tests that read this variable all set it the same way.
-        unsafe { std::env::set_var("YAPFAST_CAMERA_TEST_PATTERN", "1") };
+        unsafe { std::env::set_var("DISLARP_CAMERA_TEST_PATTERN", "1") };
         let listed = shareable();
         let camera = listed
             .iter()

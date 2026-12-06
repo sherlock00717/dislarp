@@ -1165,35 +1165,35 @@ impl CaptureRequest {
 }
 
 /// Runs a recording through the microphone's processing: raw mono 16-bit
-/// 48 kHz from `YAPFAST_AUDIO_IN`, written processed to `YAPFAST_AUDIO_OUT`, and
-/// what was sent to `YAPFAST_AUDIO_SENT`, with silence where the gate was
-/// closed. `YAPFAST_SUPPRESSOR` chooses the suppressor (`rnnoise`, `off`), and
-/// `YAPFAST_NOISE_LIMIT` limits its attenuation, in dB. `YAPFAST_AUDIO_FAR`, raw
+/// 48 kHz from `DISLARP_AUDIO_IN`, written processed to `DISLARP_AUDIO_OUT`, and
+/// what was sent to `DISLARP_AUDIO_SENT`, with silence where the gate was
+/// closed. `DISLARP_SUPPRESSOR` chooses the suppressor (`rnnoise`, `off`), and
+/// `DISLARP_NOISE_LIMIT` limits its attenuation, in dB. `DISLARP_AUDIO_FAR`, raw
 /// mono 16-bit 48 kHz as long as the input, is what the speakers played,
 /// for echo cancellation, given a 20 ms stereo frame at a time as a call
-/// gives it; then `YAPFAST_AUDIO_ECHOED` gets the microphone with only echo
-/// cancelled. `YAPFAST_LEVELING=off` turns off evening out the voice.
-/// `YAPFAST_PUSH_TO_TALK`, a byte for each block, not 0 while the key is
+/// gives it; then `DISLARP_AUDIO_ECHOED` gets the microphone with only echo
+/// cancelled. `DISLARP_LEVELING=off` turns off evening out the voice.
+/// `DISLARP_PUSH_TO_TALK`, a byte for each block, not 0 while the key is
 /// down, puts the microphone in push-to-talk.
 #[test]
-#[ignore = "needs YAPFAST_AUDIO_IN and YAPFAST_AUDIO_OUT"]
+#[ignore = "needs DISLARP_AUDIO_IN and DISLARP_AUDIO_OUT"]
 fn processes_a_recording() {
-    if let Ok(name) = std::env::var("YAPFAST_SUPPRESSOR") {
+    if let Ok(name) = std::env::var("DISLARP_SUPPRESSOR") {
         crate::noise::set(serde_json::from_value(name.into()).unwrap());
     }
-    if let Ok(limit) = std::env::var("YAPFAST_NOISE_LIMIT") {
+    if let Ok(limit) = std::env::var("DISLARP_NOISE_LIMIT") {
         crate::noise::set_limit(limit.parse().unwrap());
     }
-    if std::env::var("YAPFAST_DEREVERB").is_ok_and(|value| value == "on") {
+    if std::env::var("DISLARP_DEREVERB").is_ok_and(|value| value == "on") {
         crate::noise::set_dereverb(true);
     }
-    if std::env::var("YAPFAST_DECLICK").is_ok_and(|value| value == "off") {
+    if std::env::var("DISLARP_DECLICK").is_ok_and(|value| value == "off") {
         crate::noise::set_declick(false);
     }
-    if std::env::var("YAPFAST_LEVELING").is_ok_and(|value| value == "off") {
+    if std::env::var("DISLARP_LEVELING").is_ok_and(|value| value == "off") {
         crate::leveling::set_enabled(false);
     }
-    let input = std::fs::read(std::env::var("YAPFAST_AUDIO_IN").unwrap()).unwrap();
+    let input = std::fs::read(std::env::var("DISLARP_AUDIO_IN").unwrap()).unwrap();
     let read = |name| -> Vec<i16> {
         std::fs::read(std::env::var(name).unwrap())
             .unwrap()
@@ -1203,10 +1203,10 @@ fn processes_a_recording() {
             .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
             .collect()
     };
-    let far = std::env::var("YAPFAST_AUDIO_FAR")
+    let far = std::env::var("DISLARP_AUDIO_FAR")
         .is_ok()
-        .then(|| read("YAPFAST_AUDIO_FAR"));
-    let keys = std::env::var("YAPFAST_PUSH_TO_TALK")
+        .then(|| read("DISLARP_AUDIO_FAR"));
+    let keys = std::env::var("DISLARP_PUSH_TO_TALK")
         .ok()
         .map(|path| std::fs::read(path).unwrap());
     crate::push_to_talk::set_on(keys.is_some());
@@ -1293,11 +1293,11 @@ fn processes_a_recording() {
         "{blocks} blocks, the gate opened {opened} times, {:?} a block",
         took / blocks
     );
-    std::fs::write(std::env::var("YAPFAST_AUDIO_OUT").unwrap(), processed).unwrap();
-    if let Ok(path) = std::env::var("YAPFAST_AUDIO_SENT") {
+    std::fs::write(std::env::var("DISLARP_AUDIO_OUT").unwrap(), processed).unwrap();
+    if let Ok(path) = std::env::var("DISLARP_AUDIO_SENT") {
         std::fs::write(path, sent).unwrap();
     }
-    if let Ok(path) = std::env::var("YAPFAST_AUDIO_ECHOED") {
+    if let Ok(path) = std::env::var("DISLARP_AUDIO_ECHOED") {
         let bytes: Vec<u8> = echoed
             .iter()
             .flat_map(|sample| sample.to_le_bytes())
@@ -1515,11 +1515,11 @@ mod tests {
     /// Joins the fake Discord's Lounge, unmutes, and beeps where the
     /// microphone hears it: the call sends Opus that isn't silence and says
     /// it's speaking. Needs `bun testing/fake_discord.ts`,
-    /// `YAPFAST_DISCORD_TEST_SERVER`, and a sound server whose default input
+    /// `DISLARP_DISCORD_TEST_SERVER`, and a sound server whose default input
     /// hears its default output, such as a private PulseAudio of null sinks,
     /// or Wine on one.
     #[test]
-    #[ignore = "needs testing/fake_discord.ts, YAPFAST_DISCORD_TEST_SERVER, YAPFAST_TEST_AUDIO and sound devices"]
+    #[ignore = "needs testing/fake_discord.ts, DISLARP_DISCORD_TEST_SERVER, DISLARP_TEST_AUDIO and sound devices"]
     fn a_call_sends_what_the_microphone_hears() {
         // A beep isn't speech, but it's loud enough to open the gate anyway
         // with the suppressor off, which would take a steady tone out.
@@ -1540,7 +1540,7 @@ mod tests {
     /// call says it's speaking until the key comes up. Run it alone, with
     /// `--exact`: it turns push-to-talk on for the process.
     #[test]
-    #[ignore = "needs testing/fake_discord.ts, YAPFAST_DISCORD_TEST_SERVER, YAPFAST_TEST_AUDIO and sound devices"]
+    #[ignore = "needs testing/fake_discord.ts, DISLARP_DISCORD_TEST_SERVER, DISLARP_TEST_AUDIO and sound devices"]
     fn push_to_talk_sends_only_while_the_key_is_held() {
         crate::noise::set(crate::noise::Suppressor::Off);
         crate::push_to_talk::set_on(true);
@@ -1572,7 +1572,7 @@ mod tests {
     /// fake's address, and leaves.
     fn in_the_lounge<T>(during: impl AsyncFnOnce(&str) -> T) -> T {
         use crate::voice::{Command, Phase, State};
-        let server = dislarp_discord::client::test_server().expect("YAPFAST_DISCORD_TEST_SERVER");
+        let server = dislarp_discord::client::test_server().expect("DISLARP_DISCORD_TEST_SERVER");
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

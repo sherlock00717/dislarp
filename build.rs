@@ -14,12 +14,12 @@ fn main() {
 
 /// Hands src/build_info.rs the commit and its date, and whether this is a
 /// release build. Nix's sandbox has no Git, so nix/package.nix gives the
-/// first two in `YAPFAST_COMMIT` and `YAPFAST_COMMIT_DATE`; a build in a
+/// first two in `DISLARP_COMMIT` and `DISLARP_COMMIT_DATE`; a build in a
 /// checkout asks Git. Without either, the build names no commit. Only a
-/// release's packaging sets `YAPFAST_RELEASE`: every other build, such as
+/// release's packaging sets `DISLARP_RELEASE`: every other build, such as
 /// `cargo run`, is a development build.
 fn build_info() {
-    for name in ["YAPFAST_COMMIT", "YAPFAST_COMMIT_DATE", "YAPFAST_RELEASE"] {
+    for name in ["DISLARP_COMMIT", "DISLARP_COMMIT_DATE", "DISLARP_RELEASE"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
     // Only this directory's own repository counts: source unpacked inside
@@ -40,11 +40,11 @@ fn build_info() {
             }
         }
     }
-    let commit = env::var("YAPFAST_COMMIT")
+    let commit = env::var("DISLARP_COMMIT")
         .ok()
         .filter(|commit| !commit.is_empty())
         .or_else(|| git(&["rev-parse", "HEAD"]).filter(|_| checkout));
-    let date = env::var("YAPFAST_COMMIT_DATE")
+    let date = env::var("DISLARP_COMMIT_DATE")
         .ok()
         .filter(|date| !date.is_empty())
         .or_else(|| {
@@ -60,13 +60,13 @@ fn build_info() {
                 .map(|date| date.trim().to_owned())
         });
     if let Some(commit) = commit.filter(|commit| !commit.is_empty()) {
-        println!("cargo:rustc-env=YAPFAST_BUILD_COMMIT={commit}");
+        println!("cargo:rustc-env=DISLARP_BUILD_COMMIT={commit}");
     }
     if let Some(date) = date.filter(|date| !date.is_empty()) {
-        println!("cargo:rustc-env=YAPFAST_BUILD_DATE={date}");
+        println!("cargo:rustc-env=DISLARP_BUILD_DATE={date}");
     }
-    if env::var_os("YAPFAST_RELEASE").is_some_and(|release| !release.is_empty()) {
-        println!("cargo:rustc-env=YAPFAST_BUILD_RELEASE=1");
+    if env::var_os("DISLARP_RELEASE").is_some_and(|release| !release.is_empty()) {
+        println!("cargo:rustc-env=DISLARP_BUILD_RELEASE=1");
     }
 }
 

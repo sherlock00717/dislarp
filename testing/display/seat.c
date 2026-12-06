@@ -146,8 +146,8 @@ WL_EXPORT int wet_module_init(struct weston_compositor *compositor, int *argc, c
         return -1;
     weston_compositor_add_destroy_listener_once(compositor, &cleanup, destroy_seat);
     const char *runtime = getenv("XDG_RUNTIME_DIR");
-    if (!runtime || !getenv("YAPFAST_FRAMEWORK_ISOLATED_DISPLAY")) return -1;
-    const char *log_path = getenv("YAPFAST_FRAMEWORK_SURFACE_LOG");
+    if (!runtime || !getenv("DISLARP_FRAMEWORK_ISOLATED_DISPLAY")) return -1;
+    const char *log_path = getenv("DISLARP_FRAMEWORK_SURFACE_LOG");
     if (log_path && log_path[0]) {
         surface_log = fopen(log_path, "w");
         if (!surface_log) {

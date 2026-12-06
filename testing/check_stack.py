@@ -58,7 +58,7 @@ def check():
                 "type": "m.login.password",
                 "identifier": {"type": "m.id.user", "user": user},
                 "password": PASSWORD,
-                "device_id": "YAPFAST_TEST_" + user.upper(),
+                "device_id": "DISLARP_TEST_" + user.upper(),
             }))
             sessions.append(session)
 

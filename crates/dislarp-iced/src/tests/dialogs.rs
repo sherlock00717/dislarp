@@ -266,7 +266,7 @@ fn the_account_popover_shows_rich_presence_and_follows_live_changes() {
         "the widget's own second clock replaces minute updates"
     );
 
-    if let Some(path) = std::env::var_os("YAPFAST_TEST_ACCOUNT_SNAPSHOT") {
+    if let Some(path) = std::env::var_os("DISLARP_TEST_ACCOUNT_SNAPSHOT") {
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, app.view());
         ui.snapshot(&iced::Theme::Dark)

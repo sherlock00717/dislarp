@@ -942,7 +942,7 @@ const FAKE_GENERAL: &str = "1400000000000000102";
 async fn fake_discord() -> Discord {
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let discord = Discord::start(dislarp_discord::token::load().unwrap()).unwrap();
@@ -995,7 +995,7 @@ async fn until<T>(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn earlier_history_loads_a_page_at_a_time_until_the_first_message() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1111,7 +1111,7 @@ async fn earlier_history_loads_a_page_at_a_time_until_the_first_message() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_channel_reopened_in_step_with_live_events_asks_for_nothing() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1186,7 +1186,7 @@ async fn a_channel_reopened_in_step_with_live_events_asks_for_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_thread_beside_the_open_channel_loads_its_page_and_owns_its_video() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -1296,7 +1296,7 @@ async fn a_thread_beside_the_open_channel_loads_its_page_and_owns_its_video() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_jump_shows_the_messages_around_one_then_newer_pages_to_the_present() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1426,7 +1426,7 @@ fn spoilers_go_to_discord_named_as_spoilers() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_file_marked_as_a_spoiler_arrives_as_one() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1507,7 +1507,7 @@ async fn a_file_marked_as_a_spoiler_arrives_as_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_sent_picture_has_a_link_and_downloads_to_copy() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1666,7 +1666,7 @@ fn changing_the_view_drops_old_previews_and_ignores_late_downloads() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn previews_follow_the_view_and_share_cache_across_channels() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1750,7 +1750,7 @@ async fn previews_follow_the_view_and_share_cache_across_channels() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_members_mention_has_no_colour_of_its_own_but_a_roles_has() {
     let discord = fake_discord().await;
     // The channel's history tells whose roles Bob's are.
@@ -1780,7 +1780,7 @@ async fn a_members_mention_has_no_colour_of_its_own_but_a_roles_has() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn peeking_shows_the_newest_messages_and_keeps_nothing() {
     let discord = fake_discord().await;
     let (done, mut finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1881,7 +1881,7 @@ async fn peeking_shows_the_newest_messages_and_keeps_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn the_inbox_gets_the_messages_after_a_read_mark_oldest_first() {
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
@@ -1937,7 +1937,7 @@ async fn the_inbox_gets_the_messages_after_a_read_mark_oldest_first() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_server_channels_pins_and_search_show_its_members() {
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
@@ -2036,7 +2036,7 @@ async fn a_server_channels_pins_and_search_show_its_members() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn recent_mentions_come_newest_first_with_their_rooms() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -2188,7 +2188,7 @@ async fn recent_mentions_come_newest_first_with_their_rooms() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn forwards_with_the_message_added_and_refuses_what_cant_go() {
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
@@ -2262,7 +2262,7 @@ async fn forwards_with_the_message_added_and_refuses_what_cant_go() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_servers_card_shows_how_many_of_its_members_are_online() {
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
@@ -2298,7 +2298,7 @@ async fn a_servers_card_shows_how_many_of_its_members_are_online() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_server_tags_card_shows_its_servers_profile() {
     let discord = fake_discord().await;
     let (done, _finished) = tokio::sync::mpsc::unbounded_channel();
@@ -2348,7 +2348,7 @@ fn a_message_too_long_names_the_accounts_own_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn an_apps_answer_says_who_used_which_command() {
     use dislarp_discord::message::{CHAT_INPUT, Interaction, USER_COMMAND};
     let discord = fake_discord().await;

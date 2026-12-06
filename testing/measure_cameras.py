@@ -39,7 +39,7 @@ renderers = args.renderer or ['software', 'gpu']
 args.output.mkdir(parents=True, exist_ok=True)
 WIDTH, HEIGHT = 1120, 760
 EXTRA = 3
-CAMERA = dict(os.environ, YAPFAST_CAMERA_TEST_PATTERN='1')
+CAMERA = dict(os.environ, DISLARP_CAMERA_TEST_PATTERN='1')
 
 
 def capture(name):
@@ -101,7 +101,7 @@ try:
     load = LoadParticipants(args.load_executable.resolve(), fixture, EXTRA, env=CAMERA)
     load.wait('ready', 600)  # Waits for the load accounts to sync.
     for renderer in renderers:
-        environment = dict(CAMERA, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}')
+        environment = dict(CAMERA, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}')
         log = (args.output / f'{renderer}.log').open('wb')
         process = subprocess.Popen([str(args.exe.resolve()), '--renderer', renderer, '--data-dir', str(fixture / 'alice')],
                                    env=environment, stdout=log, stderr=log, start_new_session=True)

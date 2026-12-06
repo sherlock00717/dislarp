@@ -69,9 +69,9 @@ static LOG_FILE: OnceLock<File> = OnceLock::new();
 const LOG_FILE_SIZE: u64 = 4 << 20;
 
 // Dependency debug logs can contain tokens or message content. Keep them off.
-// `YAPFAST_LOG=debug` shows Dislarp's own, such as what Go Live's servers say.
+// `DISLARP_LOG=debug` shows Dislarp's own, such as what Go Live's servers say.
 fn filter() -> Targets {
-    targets(&std::env::var("YAPFAST_LOG").unwrap_or_default())
+    targets(&std::env::var("DISLARP_LOG").unwrap_or_default())
 }
 
 /// Dislarp's own logs at info, or debug with `debug`; or debug for only

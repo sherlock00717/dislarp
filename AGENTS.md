@@ -44,7 +44,7 @@
   `application/`: `docs/architecture.md`. Changing the window
   (`crates/dislarp-iced`, its kit `crates/dislarp-iced-kit`): where an
   area's code goes and adding a screen, `docs/client/structure.md`; how each
-  area behaves, its doc in `docs/client/`. Shells, logging (`YAPFAST_LOG`,
+  area behaves, its doc in `docs/client/`. Shells, logging (`DISLARP_LOG`,
   not `RUST_LOG`), dependency sources and media libraries:
   `docs/building.md`.
 - Docs describe how things work now; history and measurements go in the

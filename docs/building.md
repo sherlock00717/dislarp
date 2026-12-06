@@ -273,7 +273,7 @@ Tests open no sound device. The core's tests, and the clients' once they
 make their window's state, play to and record from silent stand-ins that
 take and give samples at a device's pace (`audio_io::silence_audio`), so a
 test is never heard and never hears the room. The ignored device tests use
-the system's devices when `YAPFAST_TEST_AUDIO` is set; set it only with
+the system's devices when `DISLARP_TEST_AUDIO` is set; set it only with
 `PULSE_SERVER` naming a private PulseAudio of null sinks, as
 `scripts/run-framework-isolated --audio` makes, never the desktop's own.
 
@@ -330,7 +330,7 @@ moved, and how even the steps were. Weston's headless output times its
 repaints in whole milliseconds and waits at least one more, so a busy
 display repaints every `floor(1000 / HZ) + 1` ms or a little over: 180
 gives about 164 repaints a second, 250 about 196. The window's own
-timings come from its frame trace (`YAPFAST_LOG=debug`, target
+timings come from its frame trace (`DISLARP_LOG=debug`, target
 `dislarp::frames`; see [the window](client/window.md#building-and-running)).
 
 ## Networks
@@ -358,7 +358,7 @@ device list for both networks. A build without `desktop`, such as
 `--no-default-features --features matrix,discord`, has no window: it runs only
 the commands that need none.
 
-`YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400` points Discord at
+`DISLARP_DISCORD_TEST_SERVER=http://127.0.0.1:18400` points Discord at
 `testing/fake_discord.ts` (`bun testing/fake_discord.ts --port 18400`). It uses
 a test token instead of the linked account, so the real token never reaches it.
 `scripts/test-fake-discord [FILTER]` runs the ignored tests in
@@ -391,7 +391,7 @@ Media paths are relative to the environment file. Videos need `ffprobe` and
 and the result is cached in the system's temporary directory. Without
 `--env`, the fake serves its built-in content unchanged, and the tests rely
 on it.
-`YAPFAST_DISCORD_TEST_UNLINKED=1` starts Dislarp unlinked, to link against the fake.
+`DISLARP_DISCORD_TEST_UNLINKED=1` starts Dislarp unlinked, to link against the fake.
 [Network memory](measurements/README.md) compares the three builds.
 
 With [direnv](https://direnv.net/), the repository's `.envrc` loads the Nix
@@ -484,10 +484,10 @@ on the tester's actual GPU.
 
 Dislarp logs only its own operational events at info level and above. Dependency
 logs are disabled on purpose, because they can expose authentication data or
-message content. Dislarp ignores `RUST_LOG`; `YAPFAST_LOG=debug` turns on Dislarp's own
+message content. Dislarp ignores `RUST_LOG`; `DISLARP_LOG=debug` turns on Dislarp's own
 debug logs (`crates/dislarp-core/src/logging.rs`), and naming some of Dislarp's
 targets, separated by commas, turns on only theirs, such as
-`YAPFAST_LOG=dislarp_discord::voice_presence` for who is in voice.
+`DISLARP_LOG=dislarp_discord::voice_presence` for who is in voice.
 Typed text never enters the log. Future errors must use fixed event
 names and safe classifications rather than raw protocol responses or SDK Debug
 output.

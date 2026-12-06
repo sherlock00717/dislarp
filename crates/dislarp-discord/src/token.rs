@@ -184,22 +184,22 @@ impl Vault for Memory {
 
 /// With the test server, the links last while Dislarp runs. It starts with
 /// [`crate::client::TEST_TOKEN`] linked, not saying how, as a login an earlier
-/// version linked, unless `YAPFAST_DISCORD_TEST_UNLINKED` is set, which
+/// version linked, unless `DISLARP_DISCORD_TEST_UNLINKED` is set, which
 /// shows linking against the fake. With
-/// `YAPFAST_DISCORD_TEST_SECOND_ACCOUNT` set, [`crate::client::TEST_SECOND_TOKEN`]
+/// `DISLARP_DISCORD_TEST_SECOND_ACCOUNT` set, [`crate::client::TEST_SECOND_TOKEN`]
 /// is linked too, which shows the account switcher with two. With
-/// `YAPFAST_DISCORD_TEST_LEGACY_ACCOUNT` set, only the login an earlier version
+/// `DISLARP_DISCORD_TEST_LEGACY_ACCOUNT` set, only the login an earlier version
 /// kept is there, which shows an account that has no profile stored yet.
 fn test_vault() -> &'static Memory {
     static VAULT: OnceLock<Memory> = OnceLock::new();
     VAULT.get_or_init(|| {
         let memory = Memory::default();
         let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-        if set("YAPFAST_DISCORD_TEST_LEGACY_ACCOUNT") {
+        if set("DISLARP_DISCORD_TEST_LEGACY_ACCOUNT") {
             // The login of an install from before there could be several,
             // which the first read moves, with no profile kept for it.
             let _ = memory.write(ACCOUNT, crate::client::TEST_TOKEN);
-        } else if !set("YAPFAST_DISCORD_TEST_UNLINKED") {
+        } else if !set("DISLARP_DISCORD_TEST_UNLINKED") {
             let id = id_of(crate::client::TEST_TOKEN);
             let _ = link(&memory, crate::client::TEST_TOKEN, true, None);
             let _ = describe_in(
@@ -209,7 +209,7 @@ fn test_vault() -> &'static Memory {
                 "Alice",
                 &crate::ready::avatar("1400000000000000001", Some("alice1")),
             );
-            if set("YAPFAST_DISCORD_TEST_SECOND_ACCOUNT") {
+            if set("DISLARP_DISCORD_TEST_SECOND_ACCOUNT") {
                 let id = id_of(crate::client::TEST_SECOND_TOKEN);
                 let _ = link(&memory, crate::client::TEST_SECOND_TOKEN, false, None);
                 let _ = describe_in(

@@ -159,7 +159,7 @@ async fn live_where<T>(
 #[test]
 #[ignore = "child process of the fake Discord presence test"]
 fn waits_as_detected_game() {
-    std::env::var_os("YAPFAST_TEST_DETECTED_GAME").expect("test harness only");
+    std::env::var_os("DISLARP_TEST_DETECTED_GAME").expect("test harness only");
     use std::io::Read;
     let _ = std::io::stdin().read_exact(&mut [0_u8]);
 }
@@ -190,9 +190,9 @@ struct Games {
 
 impl Games {
     const VARIABLES: [&str; 3] = [
-        "YAPFAST_DISCORD_RPC_DIR",
-        "YAPFAST_DISCORD_GAMES_CACHE",
-        "YAPFAST_STEAM_DIR",
+        "DISLARP_DISCORD_RPC_DIR",
+        "DISLARP_DISCORD_GAMES_CACHE",
+        "DISLARP_STEAM_DIR",
     ];
 
     fn new() -> Games {
@@ -306,7 +306,7 @@ impl Fixture {
                 .unwrap();
             // SAFETY: the first test of the process sets this, holding the
             // turn, before anything reads it.
-            unsafe { std::env::set_var("YAPFAST_DISCORD_TEST_SERVER", &address) };
+            unsafe { std::env::set_var("DISLARP_DISCORD_TEST_SERVER", &address) };
         }
         let server = client::test_server().unwrap();
         assert_eq!(

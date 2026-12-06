@@ -81,9 +81,9 @@ rustPlatform.buildRustPackage {
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = "${llvmPackages.clang}/bin/clang";
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=--ld-path=${llvmPackages.lld}/bin/ld.lld";
   }
-  // lib.optionalAttrs (commit != "") { YAPFAST_COMMIT = commit; }
-  // lib.optionalAttrs (date != "") { YAPFAST_COMMIT_DATE = date; }
-  // lib.optionalAttrs release { YAPFAST_RELEASE = "1"; };
+  // lib.optionalAttrs (commit != "") { DISLARP_COMMIT = commit; }
+  // lib.optionalAttrs (date != "") { DISLARP_COMMIT_DATE = date; }
+  // lib.optionalAttrs release { DISLARP_RELEASE = "1"; };
   # The tests need a display and the fake Discord server.
   doCheck = false;
   # buildRustPackage turns off the release profile's strip and leaves it to

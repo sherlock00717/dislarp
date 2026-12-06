@@ -19,7 +19,7 @@ pub fn test_server() -> Option<&'static str> {
     static SERVER: OnceLock<Option<String>> = OnceLock::new();
     SERVER
         .get_or_init(|| {
-            let server = std::env::var("YAPFAST_DISCORD_TEST_SERVER").ok()?;
+            let server = std::env::var("DISLARP_DISCORD_TEST_SERVER").ok()?;
             let server = server.trim().trim_end_matches('/');
             (!server.is_empty()).then(|| server.to_owned())
         })
@@ -30,7 +30,7 @@ pub fn test_server() -> Option<&'static str> {
 pub const TEST_TOKEN: &str = "dislarp-test-token";
 
 /// The token of a second account on the test server, which the fake answers
-/// as Bea, beside Alice: see `YAPFAST_DISCORD_TEST_SECOND_ACCOUNT` in
+/// as Bea, beside Alice: see `DISLARP_DISCORD_TEST_SECOND_ACCOUNT` in
 /// [`crate::token`].
 pub const TEST_SECOND_TOKEN: &str = "dislarp-test-token-two";
 

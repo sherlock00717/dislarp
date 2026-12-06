@@ -47,8 +47,8 @@ pub(crate) fn start(
     tokio::spawn(async move {
         // Tests must opt in to avoid advertising their fixture account on
         // the desktop. An explicit directory also helps Wine/sandbox bridges.
-        let directory = std::env::var_os("YAPFAST_DISCORD_RPC_DIR").map(PathBuf::from);
-        let disabled = std::env::var_os("YAPFAST_DISCORD_RPC").is_some_and(|v| v == "0")
+        let directory = std::env::var_os("DISLARP_DISCORD_RPC_DIR").map(PathBuf::from);
+        let disabled = std::env::var_os("DISLARP_DISCORD_RPC").is_some_and(|v| v == "0")
             || (crate::client::test_server().is_some() && directory.is_none());
         if !disabled {
             match Socket::bind(&directory.unwrap_or_else(runtime_directory)).await {

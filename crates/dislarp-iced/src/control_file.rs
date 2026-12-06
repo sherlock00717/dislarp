@@ -1,6 +1,6 @@
 //! The command file the private test display drives the window through:
 //! `scripts/ui-session` appends a line per command to the file named by
-//! `YAPFAST_UI_TEST_CONTROL`, and the window carries out each new one.
+//! `DISLARP_UI_TEST_CONTROL`, and the window carries out each new one.
 //!
 //! The commands it knows: `stats` (glibc's heap to the log), `trim` (free
 //! heap back to the system), `close` (as the window's close button: to the
@@ -29,8 +29,8 @@ const EVERY: Duration = Duration::from_millis(500);
 
 /// The command file, only on the private test display.
 pub fn path() -> Option<PathBuf> {
-    (std::env::var("YAPFAST_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1"))
-        .then(|| std::env::var_os("YAPFAST_UI_TEST_CONTROL"))
+    (std::env::var("DISLARP_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1"))
+        .then(|| std::env::var_os("DISLARP_UI_TEST_CONTROL"))
         .flatten()
         .map(PathBuf::from)
 }

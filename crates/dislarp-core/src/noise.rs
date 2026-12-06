@@ -519,23 +519,23 @@ mod tests {
 
     /// Runs a recording through both suppressors alone, without the rest of
     /// the microphone's processing: raw mono f32 48 kHz in full scale from
-    /// `YAPFAST_NOISE_IN`, written to `YAPFAST_NOISE_OUT` + `deepfilternet.f32` and
+    /// `DISLARP_NOISE_IN`, written to `DISLARP_NOISE_OUT` + `deepfilternet.f32` and
     /// `rnnoise.f32`, with a CSV beside each of every block's microseconds
     /// (half its pair's),
     /// DeepFilterNet's SNR estimate and RNNoise's speech probability. It
     /// prints how long DeepFilterNet took to load and the memory it took.
-    /// `YAPFAST_NOISE_LIMIT` limits the attenuation, in dB.
+    /// `DISLARP_NOISE_LIMIT` limits the attenuation, in dB.
     #[test]
-    #[ignore = "needs YAPFAST_NOISE_IN and YAPFAST_NOISE_OUT"]
+    #[ignore = "needs DISLARP_NOISE_IN and DISLARP_NOISE_OUT"]
     fn compares_suppressors() {
-        let input: Vec<f32> = std::fs::read(std::env::var("YAPFAST_NOISE_IN").unwrap())
+        let input: Vec<f32> = std::fs::read(std::env::var("DISLARP_NOISE_IN").unwrap())
             .unwrap()
             .as_chunks::<4>()
             .0
             .iter()
             .map(|bytes| f32::from_le_bytes(*bytes) * 32768.0)
             .collect();
-        let out = std::env::var("YAPFAST_NOISE_OUT").unwrap();
+        let out = std::env::var("DISLARP_NOISE_OUT").unwrap();
         let resident = || {
             let status = std::fs::read_to_string("/proc/self/status").unwrap();
             let line = status
@@ -551,8 +551,8 @@ mod tests {
         };
         let (before, started) = (resident(), Instant::now());
         let limit =
-            std::env::var("YAPFAST_NOISE_LIMIT").map_or(FULL, |limit| limit.parse().unwrap());
-        if std::env::var("YAPFAST_DECLICK").is_ok_and(|value| value == "off") {
+            std::env::var("DISLARP_NOISE_LIMIT").map_or(FULL, |limit| limit.parse().unwrap());
+        if std::env::var("DISLARP_DECLICK").is_ok_and(|value| value == "off") {
             set_declick(false);
         }
         let mut denoisers = vec![Denoiser::new(Suppressor::DeepFilterNet, limit)];

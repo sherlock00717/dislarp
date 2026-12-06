@@ -183,13 +183,13 @@ A build is a release only when its packaging says so. `Cargo.toml` holds a
 stable release's version between releases too, so the version alone would call
 every build from source a stable release. `scripts/build-windows`, the
 `release` package in the flake (which the AppImage holds) and the Arch
-PKGBUILD set `YAPFAST_RELEASE`; a plain `cargo run` doesn't, and is a
+PKGBUILD set `DISLARP_RELEASE`; a plain `cargo run` doesn't, and is a
 development build. A nightly says what it is in its version, which only the
 Nightly workflow sets.
 
 The commit comes from Git where the build runs in a checkout of this
 repository. Nix's sandbox has no Git, so the flake gives it `self.rev` as
-`YAPFAST_COMMIT`, and the commit's time as `YAPFAST_COMMIT_DATE`; a release
+`DISLARP_COMMIT`, and the commit's time as `DISLARP_COMMIT_DATE`; a release
 built after `scripts/set-version` has a dirty tree, and the flake's
 `dirtyRev` names its commit as well. This makes Nix rebuild the program for a
 new commit even when no file it reads changed. A build outside a repository,

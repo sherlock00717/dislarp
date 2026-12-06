@@ -31,7 +31,7 @@ tests=$(cargo test --profile fast --locked -p dislarp-core --no-run --message-fo
 for dereverb in off on; do
   for input in "$work"/{dry,rt40,rt60,rt80}.s16 "$noise"/{typing,fan,hiss,typing_fan}.s16; do
     name=$(basename "$input" .s16)
-    YAPFAST_DEREVERB=$dereverb YAPFAST_AUDIO_IN="$input" YAPFAST_AUDIO_OUT="$work/chain/${name}_$dereverb.s16" \
+    DISLARP_DEREVERB=$dereverb DISLARP_AUDIO_IN="$input" DISLARP_AUDIO_OUT="$work/chain/${name}_$dereverb.s16" \
       "$tests" --exact discord_audio::processes_a_recording --ignored --nocapture \
       >"$work/chain/${name}_$dereverb.log"
   done

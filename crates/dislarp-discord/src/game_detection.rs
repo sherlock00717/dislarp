@@ -41,9 +41,9 @@ pub(crate) fn start(
     rescan: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
 ) -> watch::Receiver<Option<Arc<Value>>> {
     let (shown, receiver) = watch::channel(None);
-    let custom = std::env::var_os("YAPFAST_DISCORD_GAMES_FILE").map(PathBuf::from);
-    let isolated_cache = std::env::var_os("YAPFAST_DISCORD_GAMES_CACHE").is_some();
-    let disabled = std::env::var_os("YAPFAST_DISCORD_GAME_DETECTION").is_some_and(|v| v == "0")
+    let custom = std::env::var_os("DISLARP_DISCORD_GAMES_FILE").map(PathBuf::from);
+    let isolated_cache = std::env::var_os("DISLARP_DISCORD_GAMES_CACHE").is_some();
+    let disabled = std::env::var_os("DISLARP_DISCORD_GAME_DETECTION").is_some_and(|v| v == "0")
         || (crate::client::test_server().is_some() && custom.is_none() && !isolated_cache);
     if disabled || !sysinfo::IS_SUPPORTED_SYSTEM {
         return receiver;
@@ -68,7 +68,7 @@ async fn run(
     mut rescan: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     detected: &custom_games::Detection,
 ) -> Result<()> {
-    let cache = std::env::var_os("YAPFAST_DISCORD_GAMES_CACHE")
+    let cache = std::env::var_os("DISLARP_DISCORD_GAMES_CACHE")
         .map(PathBuf::from)
         .or_else(crate::cache::games_file);
     let path = custom.clone().or_else(|| cache.clone());
@@ -864,7 +864,7 @@ mod tests {
     #[test]
     #[ignore = "child process of the game detection tests"]
     fn fixture_process() {
-        std::env::var_os("YAPFAST_TEST_GAME_FIXTURE").expect("test harness only");
+        std::env::var_os("DISLARP_TEST_GAME_FIXTURE").expect("test harness only");
         use std::io::Read;
         let _ = std::io::stdin().read_exact(&mut [0_u8]);
     }
@@ -904,7 +904,7 @@ mod tests {
                     "game_detection::tests::fixture_process",
                     "--ignored",
                 ])
-                .env("YAPFAST_TEST_GAME_FIXTURE", "1")
+                .env("DISLARP_TEST_GAME_FIXTURE", "1")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .spawn()
@@ -964,7 +964,7 @@ mod tests {
                     "dislarp-test-launcher",
                 ])
                 .arg(&game)
-                .env("YAPFAST_TEST_GAME_FIXTURE", "1")
+                .env("DISLARP_TEST_GAME_FIXTURE", "1")
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .spawn()

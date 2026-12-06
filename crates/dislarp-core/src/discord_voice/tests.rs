@@ -95,11 +95,11 @@ async fn control(path: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_call_that_cant_connect_says_why() {
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     let _alone = CALLS.lock().await;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -149,11 +149,11 @@ async fn a_call_that_cant_connect_says_why() {
 /// one who was, and a call joined deafened and unmuted starts talking once
 /// it hears.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn undeafening_leaves_the_mute_as_it_was() {
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     let _alone = CALLS.lock().await;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -267,11 +267,11 @@ async fn join_then_leave(discord: &Discord, guild: &str, channel: &str, what: &s
 /// channels, to a DM's call, back, and again after the gateway resumes; each
 /// next call connects.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn switching_calls_joins_each_next_one() {
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     let _alone = CALLS.lock().await;
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -434,11 +434,11 @@ async fn after_bob_hangs_up(
 /// wait, with Clyde's note in the DM saying why; a group DM's call of more
 /// people stays.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 async fn a_dm_call_left_alone_ends_with_a_note() {
     assert!(
         dislarp_discord::client::test_server().is_some(),
-        "set YAPFAST_DISCORD_TEST_SERVER to the fake Discord"
+        "set DISLARP_DISCORD_TEST_SERVER to the fake Discord"
     );
     let _alone = CALLS.lock().await;
     /// Puts the wait back for the tests after, however this one ends.

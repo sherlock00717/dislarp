@@ -6,9 +6,9 @@
                            [--zoom 1.2] [--cursor [SIZE]] [--desktop] [--profile fast|measure]
                            [--refresh 60]
                            [--bin PATH | --no-build]
-                           [-- YAPFAST_ARGS...]
+                           [-- DISLARP_ARGS...]
   scripts/ui-session do 'click X Y' 'type Hello' 'key enter' 'shot NAME' ...
-  scripts/ui-session relaunch [-- YAPFAST_ARGS...]   rebuild, then restart Dislarp
+  scripts/ui-session relaunch [-- DISLARP_ARGS...]   rebuild, then restart Dislarp
                                   on the same display, with these arguments added
                                   this once, such as -- --background
   scripts/ui-session status
@@ -238,7 +238,7 @@ def start(args):
               *(['--tray', str(STATE / 'tray-host')] if args.tray else []),
               '--record', str(STATE / 'record-host'),
               *(['--cursor', str(args.cursor)] if args.cursor else []), '--', *dislarp_args]
-    display = (f'scripts/run-framework-isolated --audio --alsa-plugins "$YAPFAST_FRAMEWORK_ALSA_PLUGINS" '
+    display = (f'scripts/run-framework-isolated --audio --alsa-plugins "$DISLARP_FRAMEWORK_ALSA_PLUGINS" '
                f'--no-services {"" if args.desktop else "--kiosk "}--width {width} --height {height} '
                f'--refresh-rate {round(args.refresh * 1000)} --repaint-window {repaint_window(args.refresh)} '
                f'--compositor-log {shlex.quote(str(STATE / "weston.log"))} -- {shlex.join(driver)}')

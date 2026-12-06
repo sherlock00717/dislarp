@@ -72,7 +72,7 @@ the exit code on Windows), the job (`share`, `watch`, `play` or `glance`), the
 encoder's `engine` and `codec` from the last stats a share reported, and the
 picture `size` (or "up to" the job's bounds before one was reported).
 `a_worker_that_dies_says_how` runs a worker script that kills itself, through
-`YAPFAST_STREAM_WORKER`, which names the program to start instead of Dislarp.
+`DISLARP_STREAM_WORKER`, which names the program to start instead of Dislarp.
 In a Wayland session, libwebrtc's capturer asks the screen sharing portal what
 to share. The portal answers over D-Bus through GLib, so the worker runs GLib's main
 context while it waits for the dialog and for frames. Dislarp tells Discord it's
@@ -93,7 +93,7 @@ ending the stream: the worker starts a second capturer (on Wayland, through
 the dialog again) and keeps sending the first one's frames. When the second one
 gives a frame, it replaces the first. If the dialog is cancelled, the first
 one goes on. The encoder takes the new size on the same connection.
-`YAPFAST_STREAM_TEST_PATTERN=1` shares moving colour bars instead of a screen.
+`DISLARP_STREAM_TEST_PATTERN=1` shares moving colour bars instead of a screen.
 
 A camera can be shared too, such as OBS's virtual camera (v4l2loopback on
 Linux, its DirectShow filter on Windows). The share menu lists the cameras
@@ -105,7 +105,7 @@ capture module (`camera::Camera::open_at`), asking for the stream's
 resolution and frame rate rather than the call camera's 720p at 30, and
 copies each picture into one buffer it keeps for the next before the encoder
 takes it. Switching between a camera and a screen works as between two
-screens. `YAPFAST_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
+screens. `DISLARP_CAMERA_TEST_PATTERN=1` lists a test pattern camera to share.
 
 Once Discord has started the stream, Dislarp unpauses it with op 22, as
 Discord-video-stream does, and the worker gets its server and sends the video
@@ -337,7 +337,7 @@ davey's `set_channel_id` keeps the key package already sent, so the streamer's
 welcome still opens. Dislarp accepts the people op 11 names into the group, and
 also those named in video attributes (op 12) or in the stream key.
 
-With `YAPFAST_LOG=debug`, Dislarp logs every 5 s while sharing what it sent and the
+With `DISLARP_LOG=debug`, Dislarp logs every 5 s while sharing what it sent and the
 RTCP that came back (`stream sent`): receiver reports with the highest
 sequence number Discord's server got and its echo of our sender reports
 (`lsr`), its bitrate estimate (REMB), and keyframe requests, with the last
@@ -379,7 +379,7 @@ indication, at most every 500 ms. It sends a receiver report every second
 echoed). A packet that comes after the frames went on without it, or a second
 time, is counted received once (the 256 sequence numbers below the highest
 are remembered), so reordering isn't reported as loss the streamer would back
-off for. With `YAPFAST_LOG=debug` it logs what it received every 5 s (`stream
+off for. With `DISLARP_LOG=debug` it logs what it received every 5 s (`stream
 received`): packets out of order, resent, recovered, given up on, and keyframes
 asked for. The worker decodes with libvpx or with the FFmpeg H264 decoder in
 libwebrtc's archive (`native/decode.c`), AV1 with the dav1d in the same

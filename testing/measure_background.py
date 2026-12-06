@@ -4,7 +4,7 @@
 Dislarp has no tray yet. This measures the ways one could work: hiding the window,
 which keeps the whole interface in memory, or destroying the window and keeping
 only the models, the session and the call. Dislarp's test-only window control
-(YAPFAST_UI_TEST_CONTROL) hides, destroys and recreates the window while the call
+(DISLARP_UI_TEST_CONTROL) hides, destroys and recreates the window while the call
 goes on, and runs malloc_trim to show how much freed memory glibc keeps. Each
 sample also records glibc's malloc_stats totals and saves Dislarp's smaps.
 
@@ -129,15 +129,15 @@ print(f'Fixture {fixture}', flush=True)
 executable = str(args.participant_executable.resolve())
 try:
     subprocess.run([executable, '--exact', 'matrix_chat::tests::fixture_conversation', '--ignored'], check=True, cwd=ROOT,
-                   env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture)), capture_output=True)
+                   env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture)), capture_output=True)
     # The load helper registers Bob's companions and joins them to the rooms, then exits.
     count = args.people - 1
     (fixture / 'load.commands').write_text('exit\n')
     with (fixture / 'load.log').open('ab') as log:
         subprocess.run([executable, '--exact', 'matrix_voice::tests::load_participants', '--ignored', '--nocapture'],
                        cwd=ROOT, stdout=log, stderr=log, check=True, timeout=1200,
-                       env=dict(os.environ, YAPFAST_TEST_VOICE_ROOT=str(fixture),
-                                YAPFAST_TEST_EXTRA_ACCOUNTS=str(count - 1)))
+                       env=dict(os.environ, DISLARP_TEST_VOICE_ROOT=str(fixture),
+                                DISLARP_TEST_EXTRA_ACCOUNTS=str(count - 1)))
     accounts = [fixture / 'bob'] + [fixture / f'load-{index}' for index in range(count - 1)]
     control = args.output / 'window.commands'
     control.write_text('')
@@ -145,8 +145,8 @@ try:
     command = [str(args.exe.resolve()), '--renderer', args.renderer, '--data-dir', str(fixture / 'alice')]
     if args.heap_snapshot:
         command = ['heaptrack', '--record-only', '-o', str(args.output / 'heaptrack')] + command
-    dislarp = subprocess.Popen(command, env=dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
-                                              YAPFAST_UI_TEST_CONTROL=str(control),
+    dislarp = subprocess.Popen(command, env=dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}',
+                                              DISLARP_UI_TEST_CONTROL=str(control),
                                               **dict(setting.split('=', 1) for setting in args.dislarp_env)),
                             stdout=log, stderr=log, start_new_session=True)
 

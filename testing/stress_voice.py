@@ -102,11 +102,11 @@ fixture = provision()
 print(f'Fixture {fixture}', flush=True)
 try:
     load = LoadParticipants(args.load_executable.resolve(), fixture, sizes[-1] - 2,
-                            env=dict(os.environ, YAPFAST_TEST_PUBLISH_ONLY='1'))
+                            env=dict(os.environ, DISLARP_TEST_PUBLISH_ONLY='1'))
     load.wait('ready', 1200)
     log = (args.output / 'dislarp.log').open('wb')
     dislarp = subprocess.Popen([str(args.exe.resolve()), '--renderer', args.renderer, '--data-dir', str(fixture / 'alice')],
-                            env=dict(os.environ, YAPFAST_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}'),
+                            env=dict(os.environ, DISLARP_UI_TEST_SIZE=f'{WIDTH}x{HEIGHT}'),
                             stdout=log, stderr=log, start_new_session=True)
     try:
         time.sleep(12)

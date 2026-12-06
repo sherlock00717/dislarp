@@ -64,8 +64,8 @@ with tempfile.TemporaryDirectory(prefix='dislarp-framework-display-') as tempora
         XDG_CONFIG_HOME=str(configuration), XDG_CACHE_HOME=str(runtime / 'cache'), XDG_DATA_HOME=str(runtime / 'data'),
         GDK_SCALE='1', GDK_DPI_SCALE='1',
         GTK_MODULES=str(args.gtk_dpi_module.resolve()),
-        WINIT_UNIX_BACKEND='wayland', YAPFAST_FRAMEWORK_ISOLATED_DISPLAY='1',
-        YAPFAST_FRAMEWORK_COMPOSITOR_LOG=str(args.compositor_log), YAPFAST_FRAMEWORK_DISPLAY_RUN_ID=run_token)
+        WINIT_UNIX_BACKEND='wayland', DISLARP_FRAMEWORK_ISOLATED_DISPLAY='1',
+        DISLARP_FRAMEWORK_COMPOSITOR_LOG=str(args.compositor_log), DISLARP_FRAMEWORK_DISPLAY_RUN_ID=run_token)
     # Remove all inherited access to the desktop, including its private bus.
     for variable in ('DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'HYPRLAND_INSTANCE_SIGNATURE', 'SWAYSOCK'):
         environment.pop(variable, None)
@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix='dislarp-framework-display-') as tempora
                     service.wait(timeout=5)
         # Catch reparented helpers or an app whose collector was killed. Every
         # owned child inherits this display's unique marker; no host app does.
-        marker = b'YAPFAST_FRAMEWORK_DISPLAY_RUN_ID=' + run_token.encode() + b'\0'
+        marker = b'DISLARP_FRAMEWORK_DISPLAY_RUN_ID=' + run_token.encode() + b'\0'
         for directory in Path('/proc').iterdir():
             if directory.name.isdecimal():
                 try:

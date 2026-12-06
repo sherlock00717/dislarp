@@ -89,7 +89,7 @@ impl Fixture {
                 .unwrap();
             // SAFETY: the first test of the process sets this, holding the
             // turn, before anything reads it.
-            unsafe { std::env::set_var("YAPFAST_DISCORD_TEST_SERVER", &address) };
+            unsafe { std::env::set_var("DISLARP_DISCORD_TEST_SERVER", &address) };
         }
         let server = client::test_server().unwrap();
         assert_eq!(server, address);

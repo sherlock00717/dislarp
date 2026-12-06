@@ -285,7 +285,7 @@ fn help() -> String {
 
 /// Set only for a process that replaces a failed GPU start.
 #[cfg(feature = "desktop")]
-const GPU_FALLBACK_REASON: &str = "YAPFAST_GPU_FALLBACK_REASON";
+const GPU_FALLBACK_REASON: &str = "DISLARP_GPU_FALLBACK_REASON";
 
 /// How Dislarp starts its window, besides its folder and the preview.
 #[cfg_attr(

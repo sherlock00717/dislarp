@@ -65,12 +65,12 @@ CHARACTERS.update({' ': (57, False), '-': (12, False), '=': (13, False), ';': (3
 fake = None
 # Dislarp reads window commands here; see crates/dislarp-iced/src/control_file.rs.
 window_control = state / 'window-control'
-environment = dict(os.environ, YAPFAST_UI_TEST_SIZE=args.size, YAPFAST_UI_TEST_CONTROL=str(window_control))
+environment = dict(os.environ, DISLARP_UI_TEST_SIZE=args.size, DISLARP_UI_TEST_CONTROL=str(window_control))
 if args.cursor:
     # Weston draws the pointer the window asks for, and winit finds none
     # without a theme; the shell gives one, as the desktop's isn't here.
     environment.update(XCURSOR_THEME='Adwaita', XCURSOR_SIZE=str(args.cursor),
-                       XCURSOR_PATH=os.environ['YAPFAST_FRAMEWORK_CURSORS'])
+                       XCURSOR_PATH=os.environ['DISLARP_FRAMEWORK_CURSORS'])
 if args.discord:
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -89,7 +89,7 @@ if args.discord:
             if fake.poll() is not None or time.monotonic() > deadline:
                 raise SystemExit('The fake Discord did not start; see ' + str(state / 'fake.log'))
             time.sleep(.2)
-    environment['YAPFAST_DISCORD_TEST_SERVER'] = discord
+    environment['DISLARP_DISCORD_TEST_SERVER'] = discord
 
 data = state / 'data'
 dislarp = None

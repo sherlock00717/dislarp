@@ -334,10 +334,10 @@ pub fn run(
 
 /// The size the private test display asks for.
 fn test_size() -> Option<(u32, u32)> {
-    if std::env::var("YAPFAST_FRAMEWORK_ISOLATED_DISPLAY").as_deref() != Ok("1") {
+    if std::env::var("DISLARP_FRAMEWORK_ISOLATED_DISPLAY").as_deref() != Ok("1") {
         return None;
     }
-    let size = std::env::var("YAPFAST_UI_TEST_SIZE").ok()?;
+    let size = std::env::var("DISLARP_UI_TEST_SIZE").ok()?;
     let (width, height) = size.split_once('x')?;
     let size = (width.parse().ok()?, height.parse().ok()?);
     (size.0 >= 800 && size.1 >= 560).then_some(size)

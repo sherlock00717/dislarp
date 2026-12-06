@@ -312,10 +312,10 @@ channel on screen. Measure settled idle and a Discord call with the method in
 `testing/fake_discord.ts` is a local Discord: the gateway, the parts of the
 HTTP API Dislarp uses, a voice server that answers the handshake without DAVE,
 Go Live signalling, and the remote login gateway. Set
-`YAPFAST_DISCORD_TEST_SERVER` to it, and Dislarp uses a test token instead of
-the linked account, kept in memory. `YAPFAST_DISCORD_TEST_SECOND_ACCOUNT=1`
+`DISLARP_DISCORD_TEST_SERVER` to it, and Dislarp uses a test token instead of
+the linked account, kept in memory. `DISLARP_DISCORD_TEST_SECOND_ACCOUNT=1`
 links a second one, Bea, whose login the fake takes beside Alice's and answers
-as hers, to show the account switcher. With `YAPFAST_DISCORD_TEST_UNLINKED=1` too,
+as hers, to show the account switcher. With `DISLARP_DISCORD_TEST_UNLINKED=1` too,
 Dislarp starts unlinked and links against the fake, whose controls scan and
 confirm the code. The fake resumes a dropped gateway session, replaying what it
 missed, and can send op 7. The tests in `crates/dislarp-discord/tests/fake_server/`
@@ -328,7 +328,7 @@ place of its fixture, for demos and screenshots; see
 ignored `discord_audio` test `a_call_sends_what_the_microphone_hears` checks:
 Dislarp joins the Lounge, unmutes and beeps into a microphone that hears its
 speakers, as a private PulseAudio of null sinks does, named by `PULSE_SERVER`
-with `YAPFAST_TEST_AUDIO=1` set. What the fake can't show,
+with `DISLARP_TEST_AUDIO=1` set. What the fake can't show,
 such as media and DAVE with Discord's servers, needs real Discord. Use a
 separate test account, which the owner provides, in a private test server. Run
 these tests by hand, never in CI: repeated automated logins are what gets

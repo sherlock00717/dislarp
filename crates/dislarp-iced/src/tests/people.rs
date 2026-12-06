@@ -1648,7 +1648,7 @@ fn a_composer_key_is_kept_no_bigger_than_its_drawn_at() {
 /// Every display name style draws a name that can be seen, on a light
 /// profile and a dark one, in each font Discord has and in fonts and
 /// effects Dislarp doesn't know: one person's own card showed no name.
-/// `YAPFAST_NAME_SHEET=file.ppm` also writes them all out, to look at.
+/// `DISLARP_NAME_SHEET=file.ppm` also writes them all out, to look at.
 #[test]
 fn every_name_style_draws_a_name_that_shows() {
     use dislarp_core::chat::NameStyle;
@@ -1695,7 +1695,7 @@ fn every_name_style_draws_a_name_that_shows() {
         }
     }
     // A PPM picture, rows one under another on the first row's ground.
-    if let Ok(path) = std::env::var("YAPFAST_NAME_SHEET") {
+    if let Ok(path) = std::env::var("DISLARP_NAME_SHEET") {
         let width = rows.iter().map(|row| row.0).max().unwrap_or(1);
         let height: u32 = rows.iter().map(|row| row.1).sum();
         let mut out = format!("P6\n{width} {height}\n255\n").into_bytes();

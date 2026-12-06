@@ -547,7 +547,7 @@ mod linux {
         let runtime = std::path::PathBuf::from(
             std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_else(|| "/missing".into()),
         );
-        let private = std::env::var("YAPFAST_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1")
+        let private = std::env::var("DISLARP_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1")
             && std::env::var("WAYLAND_DISPLAY").as_deref() == Ok("wayland-dislarp-frameworks")
             && runtime
                 .file_name()

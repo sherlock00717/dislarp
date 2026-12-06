@@ -44,7 +44,7 @@ static SILENCED: AtomicBool = AtomicBool::new(cfg!(test));
 /// The variable a test run sets to use the system's devices after all, as
 /// the ignored device tests do, with `PULSE_SERVER` naming a private
 /// PulseAudio of null sinks so nothing reaches real speakers.
-const TEST_AUDIO: &str = "YAPFAST_TEST_AUDIO";
+const TEST_AUDIO: &str = "DISLARP_TEST_AUDIO";
 
 /// From now on, every stream this process opens is a silent stand-in that
 /// takes and gives samples at a device's pace: nothing is heard, the
@@ -141,7 +141,7 @@ enum Priority {
     not(feature = "discord"),
     allow(dead_code, reason = "only Discord uses it")
 )]
-pub const NO_PRIORITY: &str = "YAPFAST_VOICE_NO_PRIORITY";
+pub const NO_PRIORITY: &str = "DISLARP_VOICE_NO_PRIORITY";
 
 /// Whether [`NO_PRIORITY`]'s value leaves `thread` at normal priority.
 #[cfg_attr(
@@ -525,7 +525,7 @@ mod tests {
     /// microphone, which must be what the speakers play, as on a private
     /// PulseAudio whose only devices are null sinks.
     #[test]
-    #[ignore = "needs YAPFAST_TEST_AUDIO and a sound server whose default input hears its default output"]
+    #[ignore = "needs DISLARP_TEST_AUDIO and a sound server whose default input hears its default output"]
     fn hears_what_it_plays() {
         let block = RATE as usize / 100;
         let mut input =
@@ -568,7 +568,7 @@ mod tests {
     /// Opens every microphone and speaker LiveKit lists by its id, and
     /// reads and writes a little on each.
     #[test]
-    #[ignore = "needs YAPFAST_TEST_AUDIO and sound devices"]
+    #[ignore = "needs DISLARP_TEST_AUDIO and sound devices"]
     fn opens_every_listed_device() {
         let crate::voice::Devices {
             microphones,
@@ -641,7 +641,7 @@ mod tests {
     /// Hears a tone another process plays, and not one this process plays.
     #[cfg(feature = "discord")]
     #[test]
-    #[ignore = "needs YAPFAST_TEST_AUDIO and a sound server that hears other applications"]
+    #[ignore = "needs DISLARP_TEST_AUDIO and a sound server that hears other applications"]
     fn hears_other_applications() {
         use std::sync::{Mutex, atomic::Ordering};
 

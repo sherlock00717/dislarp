@@ -5,17 +5,17 @@
 
 source "$startdir/source.PKGBUILD"
 unset -f prepare build
-pkgver=$YAPFAST_PKGVER
+pkgver=$DISLARP_PKGVER
 pkgrel=1
 makedepends=()
 # Nix stripped the binary already.
 options=(!strip !debug)
-source=("$YAPFAST_APPIMAGE")
-sha256sums=("$YAPFAST_APPIMAGE_SHA256")
+source=("$DISLARP_APPIMAGE")
+sha256sums=("$DISLARP_APPIMAGE_SHA256")
 
 prepare() {
   # The runtime unpacks its filesystem without FUSE.
-  ./"$YAPFAST_APPIMAGE" --appimage-extract >/dev/null
+  ./"$DISLARP_APPIMAGE" --appimage-extract >/dev/null
 }
 
 package() {

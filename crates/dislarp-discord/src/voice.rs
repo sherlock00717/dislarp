@@ -28,7 +28,7 @@ use crate::{
 };
 
 /// The log target of who is in voice, as the gateway and a call's voice
-/// server say: `YAPFAST_LOG=dislarp_discord::voice_presence` shows it.
+/// server say: `DISLARP_LOG=dislarp_discord::voice_presence` shows it.
 pub const VOICE_PRESENCE: &str = "dislarp_discord::voice_presence";
 
 /// How long a call whose voice connection Discord ended waits for Discord

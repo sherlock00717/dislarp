@@ -177,7 +177,7 @@ async fn joining(
 fn join_error(error: matrix_rtc_livekit::CallError) -> anyhow::Error {
     let text = error.to_string();
     let message = if text.contains("no livekit transport") {
-        "This homeserver doesn't advertise a MatrixRTC calling service (MSC4143). Ask its administrator to add one, or set YAPFAST_RTC_AUTHORIZATION_URL."
+        "This homeserver doesn't advertise a MatrixRTC calling service (MSC4143). Ask its administrator to add one, or set DISLARP_RTC_AUTHORIZATION_URL."
     } else if matches!(error, matrix_rtc_livekit::CallError::Media(_)) {
         "The calling service refused the voice connection. Check that it allows this homeserver, then retry."
     } else {
@@ -228,7 +228,7 @@ pub(crate) async fn require_voice_channel(room: &Room) -> Result<()> {
 }
 
 fn call_options(room: &Room) -> Result<CallOptions> {
-    let configured = std::env::var("YAPFAST_RTC_AUTHORIZATION_URL").ok();
+    let configured = std::env::var("DISLARP_RTC_AUTHORIZATION_URL").ok();
     let fallback = configured.or_else(|| {
         (room.client().homeserver().as_str() == "http://localhost:18008/")
             .then(|| "http://localhost:16080".into())
@@ -958,7 +958,7 @@ mod tests {
     #[ignore = "child process of the slow-authorization cancellation test"]
     fn cancel_pending_join() {
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = crate::runtime::BackgroundRuntime::new().unwrap();
@@ -1021,7 +1021,7 @@ mod tests {
     #[ignore = "child process of the virtual-device integration test"]
     fn native_receiver() {
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = crate::runtime::BackgroundRuntime::new().unwrap();
@@ -1110,12 +1110,12 @@ mod tests {
     #[ignore = "child process of testing/test_voice_reliability.py"]
     fn scripted_participant() {
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
-        let name = std::env::var("YAPFAST_TEST_PARTICIPANT").expect("test harness only");
+        let name = std::env::var("DISLARP_TEST_PARTICIPANT").expect("test harness only");
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // Disposable fixture accounts only: dependency diagnostics are opt-in.
-        match std::env::var("YAPFAST_TEST_LOG") {
+        match std::env::var("DISLARP_TEST_LOG") {
             Ok(filter) => tracing_subscriber::fmt()
                 .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
                 .init(),
@@ -1126,7 +1126,7 @@ mod tests {
             let manifest: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(root.join("rooms.json")).unwrap()).unwrap();
             let voice_id = manifest["voice"].as_str().unwrap().to_string();
-            let session = match std::env::var("YAPFAST_TEST_LOGIN") {
+            let session = match std::env::var("DISLARP_TEST_LOGIN") {
                 // "<homeserver> <user>": a new device of an existing fixture account.
                 Ok(login) if !root.join(&name).join("active.json").exists() => {
                     let (homeserver, user) = login.split_once(' ').unwrap();
@@ -1199,9 +1199,9 @@ mod tests {
     #[ignore = "child process of testing/test_voice_reliability.py"]
     fn unverified_participant() {
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
-        let user = std::env::var("YAPFAST_TEST_LOGIN_USER").expect("test harness only");
+        let user = std::env::var("DISLARP_TEST_LOGIN_USER").expect("test harness only");
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         crate::logging::init();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1280,20 +1280,20 @@ mod tests {
     /// `load.commands`: `chat-start`, `chat-stop`, `say TEXT`, `join N`, `leave`,
     /// `exit`, `dtx on|off` (for later joins), `pattern all|conversation` and
     /// `camera N`, which films the first N joined accounts with the test
-    /// pattern (`YAPFAST_CAMERA_TEST_PATTERN=1`), and mutes the rest.
+    /// pattern (`DISLARP_CAMERA_TEST_PATTERN=1`), and mutes the rest.
     /// `conversation` passes the tone around, one speaker for 3 s at a time, with
-    /// digital silence from everyone else. `YAPFAST_TEST_PUBLISH_ONLY=1` stops the load
+    /// digital silence from everyone else. `DISLARP_TEST_PUBLISH_ONLY=1` stops the load
     /// accounts subscribing, so this process does not decode every stream.
     #[test]
     #[ignore = "child process of testing/measure_connected.py"]
     fn load_participants() {
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
         let extra: usize =
-            std::env::var("YAPFAST_TEST_EXTRA_ACCOUNTS").map_or(0, |count| count.parse().unwrap());
+            std::env::var("DISLARP_TEST_EXTRA_ACCOUNTS").map_or(0, |count| count.parse().unwrap());
         let publish_only =
-            std::env::var("YAPFAST_TEST_PUBLISH_ONLY").is_ok_and(|value| value == "1");
+            std::env::var("DISLARP_TEST_PUBLISH_ONLY").is_ok_and(|value| value == "1");
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         crate::logging::init();
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1441,9 +1441,9 @@ mod tests {
 
     /// One remote participant per process for `testing/join_voice.py`, so each
     /// client's cost and key exchange can be measured on its own. It restores the
-    /// fixture account in `YAPFAST_TEST_ACCOUNT_DIR` and reads `join`, `leave` and
+    /// fixture account in `DISLARP_TEST_ACCOUNT_DIR` and reads `join`, `leave` and
     /// `exit` from `commands` there. While joined it publishes a tone in turn with
-    /// the others (`YAPFAST_TEST_INDEX` of `YAPFAST_TEST_COUNT`, 3 s each, silence
+    /// the others (`DISLARP_TEST_INDEX` of `DISLARP_TEST_COUNT`, 3 s each, silence
     /// otherwise) and decodes every subscribed audio track, as playback would.
     /// `status.json` reports its identity and membership, join and leave times, the
     /// remote identities present and those whose key has arrived, the members whose
@@ -1454,16 +1454,16 @@ mod tests {
         use futures_util::StreamExt;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let root = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_VOICE_ROOT").expect("test harness only"),
+            std::env::var("DISLARP_TEST_VOICE_ROOT").expect("test harness only"),
         );
         let account = std::path::PathBuf::from(
-            std::env::var("YAPFAST_TEST_ACCOUNT_DIR").expect("test harness only"),
+            std::env::var("DISLARP_TEST_ACCOUNT_DIR").expect("test harness only"),
         );
-        let index: usize = std::env::var("YAPFAST_TEST_INDEX")
+        let index: usize = std::env::var("DISLARP_TEST_INDEX")
             .unwrap()
             .parse()
             .unwrap();
-        let count: usize = std::env::var("YAPFAST_TEST_COUNT")
+        let count: usize = std::env::var("DISLARP_TEST_COUNT")
             .unwrap()
             .parse()
             .unwrap();
@@ -1710,7 +1710,7 @@ mod tests {
             let url = format!("http://{}", stalled.local_addr().unwrap());
             let mut cancelling = ReceiverProcess(std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "matrix_voice::tests::cancel_pending_join", "--ignored", "--nocapture"])
-                .env("YAPFAST_TEST_VOICE_ROOT", &root).env("YAPFAST_RTC_AUTHORIZATION_URL", url).spawn().unwrap());
+                .env("DISLARP_TEST_VOICE_ROOT", &root).env("DISLARP_RTC_AUTHORIZATION_URL", url).spawn().unwrap());
             let (pending_request, _) = tokio::time::timeout(Duration::from_secs(25), stalled.accept()).await.unwrap().unwrap();
             wait(&mut first, |state| state.participants.len() == 2).await;
             receiver_command(&root, "cancel").await;
@@ -1721,7 +1721,7 @@ mod tests {
             std::fs::remove_file(root.join("receiver-command")).unwrap();
             std::fs::remove_file(root.join("receiver-ack")).unwrap();
             // Longer than a heartbeat; there is no timeout based on being alone.
-            let wait_alone = if std::env::var("YAPFAST_TEST_FAST").as_deref() == Ok("1") { 1 } else { 30 };
+            let wait_alone = if std::env::var("DISLARP_TEST_FAST").as_deref() == Ok("1") { 1 } else { 30 };
             tokio::time::sleep(Duration::from_secs(wait_alone)).await;
             assert_eq!(first.states.borrow().phase, Phase::Connected);
             assert_eq!(first.states.borrow().participants.len(), 1);
@@ -1729,7 +1729,7 @@ mod tests {
             // one process, unlike two friends running Dislarp on separate machines.
             let mut receiver = ReceiverProcess(std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "matrix_voice::tests::native_receiver", "--ignored", "--nocapture"])
-                .env("YAPFAST_TEST_VOICE_ROOT", &root).spawn().unwrap());
+                .env("DISLARP_TEST_VOICE_ROOT", &root).spawn().unwrap());
             receiver_ack(&root, "ready").await;
             wait(&mut first, |state| state.participants.len() == 2).await;
             first.command(Command::Mute(false));

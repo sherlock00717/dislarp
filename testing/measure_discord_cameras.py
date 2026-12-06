@@ -36,7 +36,7 @@ parser.add_argument('--no-build', action='store_true', help="run the session's l
 args = parser.parse_args()
 renderers = args.renderer or ['software', 'gpu']
 args.output.mkdir(parents=True, exist_ok=True)
-ENVIRONMENT = dict(os.environ, YAPFAST_CAMERA_TEST_PATTERN='1', FAKE_DISCORD_CAMERA=str(args.camera.resolve()))
+ENVIRONMENT = dict(os.environ, DISLARP_CAMERA_TEST_PATTERN='1', FAKE_DISCORD_CAMERA=str(args.camera.resolve()))
 
 
 def session(*arguments):

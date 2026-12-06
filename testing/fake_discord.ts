@@ -2,7 +2,7 @@
 // of the HTTP API Dislarp uses, with one deterministic server, "Server", that
 // mirrors the Matrix fixture (Alice reads #general, Bob posts, three people sit
 // in the Lounge voice channel). Run `bun testing/fake_discord.ts --port 18400`,
-// then start Dislarp with YAPFAST_DISCORD_TEST_SERVER=http://127.0.0.1:18400.
+// then start Dislarp with DISLARP_DISCORD_TEST_SERVER=http://127.0.0.1:18400.
 // `--env PATH` puts an environment's content in place of all of the below's,
 // for demos, promo recordings and screenshots: the account, people with
 // their pictures, presences and friendships, DMs and groups, servers with
@@ -351,7 +351,7 @@
 // brings X-Captcha-Key "solved" with the rqtoken and session it was given.
 // Add ?twice to ask for a second challenge with different request data.
 // Add ?reject to reject the ticket after its challenges are answered.
-// Start Dislarp with YAPFAST_DISCORD_TEST_UNLINKED=1 to link. POST
+// Start Dislarp with DISLARP_DISCORD_TEST_UNLINKED=1 to link. POST
 // /auth/logout ends the session, and GET /_control/logouts counts them.
 // A gateway session whose connection drops resumes with op 6, getting the
 // events it missed; a close with 1000 or 1001 ends it instead. POST
@@ -456,7 +456,7 @@ const TOKEN = "dislarp-test-token";
 // Bea, a second account for the account switcher: her login is
 // `dislarp-test-token-two`, and the API and gateway answer her as the signed
 // in user when she presents it. She sees the same server as Alice; only who
-// she is differs. Dislarp links her with YAPFAST_DISCORD_TEST_SECOND_ACCOUNT=1.
+// she is differs. Dislarp links her with DISLARP_DISCORD_TEST_SECOND_ACCOUNT=1.
 const SECOND_TOKEN = "dislarp-test-token-two";
 const BEA: User = { id: "1400000000000000099", username: "bea", global_name: "Bea", avatar: "bea1" };
 // The login the API and gateway take, which POST /_control/refresh-token

@@ -87,7 +87,7 @@ class Participant:
                        'sh', '-ec', NAMESPACE_MEDIA, 'namespace'] + command
         self.log = (fixture / f'{name}.log').open('ab')
         self.process = subprocess.Popen(command, cwd=ROOT, stdout=self.log, stderr=self.log,
-                                        env=dict(environment, YAPFAST_TEST_PARTICIPANT=name),
+                                        env=dict(environment, DISLARP_TEST_PARTICIPANT=name),
                                         start_new_session=True)
         self.isolated = isolated
 
@@ -218,7 +218,7 @@ try:
     fixture = provision()
     manifest = json.loads((fixture / 'rooms.json').read_text())
     alice_id, bob_id = manifest['alice'], manifest['bob']
-    environment = dict(NO_BUS, YAPFAST_TEST_VOICE_ROOT=str(fixture),
+    environment = dict(NO_BUS, DISLARP_TEST_VOICE_ROOT=str(fixture),
                        PULSE_SINK='dislarp_reliability_output', PULSE_SOURCE='dislarp_reliability_input.monitor')
     print(f'Fixture {fixture}', flush=True)
 
@@ -335,7 +335,7 @@ try:
     if 'unverified' not in args.skip:
         # A peer whose device is not cross-signed gets no media key under the
         # identity-based policy. Alice must say so, without muting herself.
-        unverified = Participant('unverified', executable, fixture, dict(environment, YAPFAST_TEST_LOGIN_USER=bob_id),
+        unverified = Participant('unverified', executable, fixture, dict(environment, DISLARP_TEST_LOGIN_USER=bob_id),
                                  isolated=False, test='matrix_voice::tests::unverified_participant')
         participants.append(unverified)
         unverified.wait('joined', lambda state: state['phase'] == 'Connected', 90)
@@ -399,7 +399,7 @@ try:
         # A homeserver without sticky events gets an actionable refusal.
         proxy = start_proxy(lambda features: {key: value for key, value in features.items() if 'msc4354' not in key})
         nosticky = Participant('nosticky', executable, fixture,
-                               dict(environment, YAPFAST_TEST_LOGIN=f'http://127.0.0.1:{proxy.server_port} {alice_id}'),
+                               dict(environment, DISLARP_TEST_LOGIN=f'http://127.0.0.1:{proxy.server_port} {alice_id}'),
                                isolated=False)
         participants.append(nosticky)
         nosticky.wait('ready', lambda state: state['phase'] == 'Disconnected', 90)

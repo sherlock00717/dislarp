@@ -1,7 +1,7 @@
 /* Only plain values cross between libwebrtc's FFmpeg and the separately
  * built, symbol-prefixed HEVC decoder. Their FFmpeg structs are not ABI compatible. */
-#ifndef YAPFAST_VIDEO_HEVC_H
-#define YAPFAST_VIDEO_HEVC_H
+#ifndef DISLARP_VIDEO_HEVC_H
+#define DISLARP_VIDEO_HEVC_H
 #include <stdint.h>
 
 struct dislarp_file_hevc;

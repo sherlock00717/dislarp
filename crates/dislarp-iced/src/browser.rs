@@ -10,7 +10,7 @@ use std::{
 
 /// Opens `page` in the default browser, and logs why if it couldn't.
 pub fn open(page: &str) {
-    if cfg!(test) || std::env::var("YAPFAST_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
+    if cfg!(test) || std::env::var("DISLARP_FRAMEWORK_ISOLATED_DISPLAY").as_deref() == Ok("1") {
         tracing::info!(page, "not opening a page from the test display");
         return;
     }

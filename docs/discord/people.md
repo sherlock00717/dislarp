@@ -1200,8 +1200,8 @@ On Linux, the socket is the first free `discord-ipc-0` to `discord-ipc-9` in
 another program serves, such as Discord's own app, stays that program's, and
 a game that only tries `discord-ipc-0` talks to it instead. A socket left by
 an ended program of the same user is taken over. The socket has mode `0600`
-and takes only that user's programs. `YAPFAST_DISCORD_RPC=0` turns RPC off
-on both platforms. On Linux, `YAPFAST_DISCORD_RPC_DIR` puts it in another
+and takes only that user's programs. `DISLARP_DISCORD_RPC=0` turns RPC off
+on both platforms. On Linux, `DISLARP_DISCORD_RPC_DIR` puts it in another
 directory, for Wine or a sandboxed game that can't see the runtime directory;
 Dislarp doesn't change sandbox permissions or set up Wine's bridge.
 
@@ -1379,13 +1379,13 @@ hides their games too.
 
 These take effect at startup:
 
-- `YAPFAST_DISCORD_GAME_DETECTION=0` turns off scanning and the list's
-  download. Rich Presence stays, under `YAPFAST_DISCORD_RPC`.
-- `YAPFAST_DISCORD_GAMES_CACHE=/path/games.json` keeps the list there.
-- `YAPFAST_DISCORD_GAMES_FILE=/path/rules.json` uses that list instead of
-  Discord's. Steam still matches; point `YAPFAST_STEAM_DIR` at an empty
+- `DISLARP_DISCORD_GAME_DETECTION=0` turns off scanning and the list's
+  download. Rich Presence stays, under `DISLARP_DISCORD_RPC`.
+- `DISLARP_DISCORD_GAMES_CACHE=/path/games.json` keeps the list there.
+- `DISLARP_DISCORD_GAMES_FILE=/path/rules.json` uses that list instead of
+  Discord's. Steam still matches; point `DISLARP_STEAM_DIR` at an empty
   folder too to match only the list.
-- `YAPFAST_STEAM_DIR=/path/to/Steam` reads Steam's manifests from there.
+- `DISLARP_STEAM_DIR=/path/to/Steam` reads Steam's manifests from there.
 
 A list of your own takes Discord's shape. Use `win32` for a Wine game and
 `darwin` on macOS, leave out `id` for a game Discord doesn't know, and give

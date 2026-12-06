@@ -1,7 +1,7 @@
 //! Dislarp's Discord service against testing/fake_discord.ts running an
 //! environment, testing/envs/example.json, in place of its fixture. Start the
 //! fake with `--env testing/envs/example.json`, then run with
-//! YAPFAST_DISCORD_TEST_SERVER pointing at it:
+//! DISLARP_DISCORD_TEST_SERVER pointing at it:
 //! `cargo test -p dislarp-discord --test fake_env -- --ignored`.
 //! scripts/test-fake-discord does both.
 
@@ -86,9 +86,9 @@ async fn live_where<T>(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs testing/fake_discord.ts --env testing/envs/example.json and YAPFAST_DISCORD_TEST_SERVER"]
+#[ignore = "needs testing/fake_discord.ts --env testing/envs/example.json and DISLARP_DISCORD_TEST_SERVER"]
 async fn shows_the_example_environment() {
-    let server = client::test_server().expect("set YAPFAST_DISCORD_TEST_SERVER");
+    let server = client::test_server().expect("set DISLARP_DISCORD_TEST_SERVER");
     let discord = Discord::start(token::load().unwrap()).unwrap();
 
     // READY: the account, its servers with their channels, and who sits in
