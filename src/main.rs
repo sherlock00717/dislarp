@@ -37,7 +37,7 @@ mod protocol;
 /// The window's app ID on Linux, and the name of its desktop entry and
 /// icon; keybinds' portal session goes by it too.
 #[cfg(feature = "desktop")]
-pub const APP_ID: &str = "io.github.sherlock00717.dislarp";
+pub const APP_ID: &str = "io.github.dislarp.Dislarp";
 #[cfg(feature = "desktop")]
 mod tray;
 #[cfg(feature = "desktop")]
@@ -670,12 +670,12 @@ mod tests {
             "--data-dir",
             "folder",
             "discord://-/library",
-            "YAPFAST://channels/@me",
+            "DISLARP://channels/@me",
             "https://example.com/channels/10/11",
         ]);
         assert_eq!(
             link_arguments(&mut arguments),
-            ["discord://-/library", "YAPFAST://channels/@me"]
+            ["discord://-/library", "DISLARP://channels/@me"]
         );
         assert_eq!(
             arguments,
