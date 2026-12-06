@@ -27,6 +27,8 @@ use crate::{
 pub enum Target {
     Talk,
     Row(usize),
+    /// A built-in (default) shortcut being rebound, by its action.
+    Default(crate::shortcuts::Shortcut),
 }
 
 /// A keybind being recorded, and the keys pressed so far.
@@ -55,6 +57,8 @@ pub enum Event {
     Remove(usize),
     /// A row's action chosen, by its place in [`Action::OFFERED`].
     Action(usize, usize),
+    /// Reset a built-in shortcut override to its default.
+    ResetDefault(crate::shortcuts::Shortcut),
 }
 
 fn keybind_message(event: Event) -> Message {
@@ -106,6 +110,7 @@ impl Settings {
         let Some(keys) = done else {
             return;
         };
+        let recorded_keys = keys.clone();
         match target {
             Target::Talk => {
                 // Overlap: unbind any custom keybind already using these keys.
@@ -162,6 +167,52 @@ impl Settings {
                 binding.keys = Some(keys);
                 cx.keep("keybinds", &cx.layout.keybinds);
             }
+            Target::Default(_) => {}
+        }
+        // built-in default shortcut override
+        if let Target::Default(action) = target {
+            // overlap: unbind push-to-talk, custom keybinds, and other overrides
+            let mut unbound = Vec::new();
+            let keys = recorded_keys.clone();
+            if cx.layout.voice.push_to_talk_key.as_ref() == Some(&keys) {
+                cx.layout.voice.push_to_talk_key = None;
+                unbound.push("Push to Talk".to_owned());
+                cx.keep("push_to_talk_key", &cx.layout.voice.push_to_talk_key);
+            }
+            for binding in &mut cx.layout.keybinds {
+                if binding.keys.as_ref() == Some(&keys) {
+                    binding.keys = None;
+                    unbound.push(binding.action.label().to_owned());
+                }
+            }
+            if !unbound.is_empty() {
+                cx.keep("keybinds", &cx.layout.keybinds);
+            }
+            // remove any other override using these keys
+            let mut to_remove = Vec::new();
+            for (a, k) in &cx.layout.prefs.default_shortcut_overrides {
+                if *a != action && *k == keys {
+                    to_remove.push(*a);
+                }
+            }
+            for a in &to_remove {
+                cx.layout.prefs.default_shortcut_overrides.remove(a);
+                unbound.push(format!("{:?}", a));
+            }
+            cx.layout.prefs.default_shortcut_overrides.insert(action, keys.clone());
+            cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+            crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+            if !unbound.is_empty() {
+                self.keybind_warning = Some(format!(
+                    "That key was already used by {} and has been unbound.",
+                    unbound.join(", ")
+                ));
+            } else {
+                self.keybind_warning = None;
+            }
+            tracing::info!(keys = keys.name(), action = ?action, "default shortcut rebound");
+            cx.request(Request::Changed(Shown::Keybinds));
+            return;
         }
         cx.request(Request::Changed(Shown::Keybinds));
     }
@@ -193,6 +244,12 @@ impl Settings {
                 keybinds.remove(row);
                 self.record = None;
                 self.open = None;
+            }
+            Event::ResetDefault(action) => {
+                cx.layout.prefs.default_shortcut_overrides.remove(&action);
+                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+                self.keybind_warning = None;
             }
             Event::Action(row, index) => {
                 self.open = None;
@@ -274,7 +331,119 @@ impl<'a> Page<'a> {
                 .push(shortcut_card(theme, shortcuts));
             parts = parts.push(group);
         }
+        // Rebindable built-in (default) shortcuts.
+        let mut seen: Vec<crate::shortcuts::Shortcut> = Vec::new();
+        for binding in &defaults.bindings {
+            if !seen.contains(&binding.action) {
+                seen.push(binding.action);
+            }
+        }
+        if !seen.is_empty() {
+            let mut section = column![form::title(theme, "Rebindable Default Shortcuts")].spacing(8);
+            section = section.push(form::note(
+                theme,
+                "Override a built-in shortcut's keys. Reset restores the default.",
+            ));
+            for action in seen {
+                section = section.push(self.default_keybind_row(action));
+            }
+            parts = parts.push(section);
+        }
         parts.width(Length::Fill).into()
+    }
+
+    fn default_keybind_row(self, action: crate::shortcuts::Shortcut) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let settings = self.s;
+        let target = Target::Default(action);
+        let recorded = settings.recorded(target);
+        let recording = recorded.is_some();
+        let override_keys = self
+            .cx
+            .layout
+            .prefs
+            .default_shortcut_overrides
+            .get(&action)
+            .cloned();
+        let shown = match recorded {
+            Some(keys) if keys.is_empty() => "Press a key...".to_owned(),
+            Some(keys) => keys,
+            None => override_keys
+                .as_ref()
+                .map(dislarp_core::keybinds::Shortcut::name)
+                .unwrap_or_else(|| "Default".to_owned()),
+        };
+        let record = button(
+            container(
+                text(if recording { "Stop" } else { "Record" })
+                    .size(13)
+                    .font(crate::fonts::MEDIUM),
+            )
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(28)
+        .padding([0, 12])
+        .on_press(crate::app::settings(SettingsEvent::Record(
+            target, !recording,
+        )))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    theme.button_default_hover
+                } else {
+                    theme.button_default
+                }
+                .into(),
+            ),
+            text_color: theme.text,
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let mut row = row![
+            text(action.label())
+                .size(15)
+                .color(theme.text)
+                .width(Length::FillPortion(1)),
+            container(text(shown).size(14).color(theme.text))
+                .width(Length::FillPortion(1)),
+            record,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if override_keys.is_some() {
+            let reset = button(
+                container(text("Reset").size(13).font(crate::fonts::MEDIUM))
+                    .height(Length::Fill)
+                    .align_y(Alignment::Center),
+            )
+            .height(28)
+            .padding([0, 12])
+            .on_press(crate::app::settings(SettingsEvent::Keybind(
+                Event::ResetDefault(action),
+            )))
+            .style(move |_, status| button::Style {
+                background: Some(
+                    if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        theme.button_default_hover
+                    } else {
+                        theme.button_default
+                    }
+                    .into(),
+                ),
+                text_color: theme.text,
+                border: Border {
+                    radius: 4.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            });
+            row = row.push(reset);
+        }
+        row.into()
     }
 
     /// Compact action and recorder fields, delete and enable controls.

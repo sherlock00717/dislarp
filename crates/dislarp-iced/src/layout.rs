@@ -303,6 +303,9 @@ pub struct Prefs {
     #[serde(default)]
     #[allow(dead_code, reason = "playback pending")]
     pub background_video: Option<dislarp_core::background_video::BackgroundVideo>,
+    /// Rebindable overrides for the built-in (default) shortcuts.
+    #[serde(default)]
+    pub default_shortcut_overrides: HashMap<crate::shortcuts::Shortcut, dislarp_core::keybinds::Shortcut>,
     pub tray_icon: Option<crate::desktop::IconChoice>,
     pub tray_uses_application_icon: Option<bool>,
     /// The font files Appearance's Font chose to draw the window in, in the

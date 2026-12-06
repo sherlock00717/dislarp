@@ -1,21 +1,22 @@
 //! Built-in shortcuts for the focused window. Custom global keybinds
 //! remain the desktop watcher's responsibility.
 
-use std::sync::LazyLock;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 
 use dislarp_core::application::Navigation;
 use iced::{
     Task,
     keyboard::{Key, Modifiers, key},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     app::{App, Message},
     picker::{Tab, Target},
 };
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Shortcut {
     Help,
@@ -41,7 +42,7 @@ pub enum Shortcut {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keymap {
-    bindings: Vec<Binding>,
+    pub bindings: Vec<Binding>,
     pub help: (String, String),
     pub groups: Vec<Group>,
 }
@@ -54,18 +55,81 @@ pub struct Group {
     pub shortcuts: Vec<(String, String)>,
 }
 
+impl Shortcut {
+    pub fn label(self) -> &'static str {
+        match self {
+            Shortcut::Help => "Show Keyboard Shortcuts",
+            Shortcut::Mute => "Mute",
+            Shortcut::Deafen => "Deafen",
+            Shortcut::Pins => "Pins",
+            Shortcut::Inbox => "Inbox",
+            Shortcut::MarkTopInbox => "Mark Top Inbox Read",
+            Shortcut::Members => "Members",
+            Shortcut::Emoji => "Emoji",
+            Shortcut::Stickers => "Stickers",
+            Shortcut::Upload => "Upload",
+            Shortcut::CopyLink => "Copy Link",
+            Shortcut::JoinServer => "Join Server",
+            Shortcut::CurrentCall => "Current Call",
+            Shortcut::Answer => "Answer",
+            Shortcut::StartCall => "Start Call",
+            Shortcut::PreviousServer => "Previous Server",
+            Shortcut::NextServer => "Next Server",
+        }
+    }
+}
+
 pub static DEFAULTS: LazyLock<Keymap> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../assets/keybinds/default.json"))
         .expect("assets/keybinds/default.json contains a valid built-in keymap")
 });
 
+/// Rebindable overrides for the built-in (default) shortcuts, keyed by the
+/// action they replace. Updated from the persisted layout at startup and on
+/// every record.
+static OVERRIDES: LazyLock<Mutex<HashMap<Shortcut, dislarp_core::keybinds::Shortcut>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub fn set_overrides(overrides: &HashMap<Shortcut, dislarp_core::keybinds::Shortcut>) {
+    *OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()) = overrides.clone();
+}
+
+fn override_matches(
+    shortcut: &dislarp_core::keybinds::Shortcut,
+    code: u32,
+    modifiers: Modifiers,
+) -> bool {
+    let mut has_key = false;
+    let mut ctrl = false;
+    let mut shift = false;
+    let mut alt = false;
+    let mut logo = false;
+    for key in shortcut.keys() {
+        match dislarp_core::keybinds::modifier(key.scancode) {
+            Some((_, _, "CTRL")) => ctrl = true,
+            Some((_, _, "SHIFT")) => shift = true,
+            Some((_, _, "ALT")) => alt = true,
+            Some((_, _, "LOGO")) => logo = true,
+            _ => {
+                if key.scancode == code {
+                    has_key = true;
+                } else {
+                    return false;
+                }
+            }
+        }
+    }
+    has_key && ctrl == modifiers.control() && shift == modifiers.shift()
+        && alt == modifiers.alt() && logo == modifiers.logo()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Binding {
+pub struct Binding {
     #[serde(deserialize_with = "deserialize_modifiers")]
     modifiers: Modifiers,
     key: BoundKey,
-    action: Shortcut,
+    pub action: Shortcut,
 }
 
 fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
@@ -184,6 +248,17 @@ pub fn heard(
 
 /// Exact modifiers keep AltGr, text editing and larger chords separate.
 pub fn pressed(key: &Key, physical: key::Physical, modifiers: Modifiers) -> Option<Shortcut> {
+    // Rebindable default (built-in) shortcuts: an override replaces the
+    // default chord for its action.
+    let code = crate::keybinds::scancode(physical);
+    if let Some(code) = code {
+        let overrides = OVERRIDES.lock().unwrap_or_else(|e| e.into_inner());
+        for (action, shortcut) in overrides.iter() {
+            if override_matches(shortcut, code, modifiers) {
+                return Some(*action);
+            }
+        }
+    }
     if !modifiers.control() || modifiers.logo() {
         return None;
     }
