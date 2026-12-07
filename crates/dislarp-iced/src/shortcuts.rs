@@ -56,6 +56,27 @@ pub struct Group {
 }
 
 impl Shortcut {
+    /// All built-in shortcuts, for assignment in keybinds.
+    pub const ALL: [Shortcut; 17] = [
+        Shortcut::Help,
+        Shortcut::Mute,
+        Shortcut::Deafen,
+        Shortcut::Pins,
+        Shortcut::Inbox,
+        Shortcut::MarkTopInbox,
+        Shortcut::Members,
+        Shortcut::Emoji,
+        Shortcut::Stickers,
+        Shortcut::Upload,
+        Shortcut::CopyLink,
+        Shortcut::JoinServer,
+        Shortcut::CurrentCall,
+        Shortcut::Answer,
+        Shortcut::StartCall,
+        Shortcut::PreviousServer,
+        Shortcut::NextServer,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
             Shortcut::Help => "Show Keyboard Shortcuts",
@@ -92,6 +113,19 @@ static OVERRIDES: LazyLock<Mutex<HashMap<Shortcut, dislarp_core::keybinds::Short
 
 pub fn set_overrides(overrides: &HashMap<Shortcut, dislarp_core::keybinds::Shortcut>) {
     *OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()) = overrides.clone();
+}
+
+/// Built-in shortcut keybinds assigned in the keybinds page.
+static SHORTCUT_KEYBINDS: LazyLock<
+    Mutex<Vec<(Shortcut, Option<dislarp_core::keybinds::Shortcut>)>>,
+> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+pub fn set_shortcut_keybinds(list: &[(Shortcut, Option<dislarp_core::keybinds::Shortcut>)]) {
+    *SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()) = list.to_vec();
+}
+
+pub fn shortcut_keybinds() -> Vec<(Shortcut, Option<dislarp_core::keybinds::Shortcut>)> {
+    SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn override_matches(
@@ -256,6 +290,14 @@ pub fn pressed(key: &Key, physical: key::Physical, modifiers: Modifiers) -> Opti
         for (action, shortcut) in overrides.iter() {
             if override_matches(shortcut, code, modifiers) {
                 return Some(*action);
+            }
+        }
+        let sk = SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner());
+        for (action, shortcut) in sk.iter() {
+            if let Some(shortcut) = shortcut {
+                if override_matches(shortcut, code, modifiers) {
+                    return Some(*action);
+                }
             }
         }
     }

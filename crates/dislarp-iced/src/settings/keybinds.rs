@@ -29,6 +29,8 @@ pub enum Target {
     Row(usize),
     /// A built-in (default) shortcut being rebound, by its action.
     Default(crate::shortcuts::Shortcut),
+    /// A row in the shortcut keybinds list.
+    ShortcutRow(usize),
 }
 
 /// A keybind being recorded, and the keys pressed so far.
@@ -59,6 +61,12 @@ pub enum Event {
     Action(usize, usize),
     /// Reset a built-in shortcut override to its default.
     ResetDefault(crate::shortcuts::Shortcut),
+    /// Add a shortcut keybind row.
+    ShortcutAdd,
+    /// Remove a shortcut keybind row.
+    ShortcutRemove(usize),
+    /// A shortcut keybind row's action chosen.
+    ShortcutAction(usize, usize),
 }
 
 fn keybind_message(event: Event) -> Message {
@@ -168,6 +176,7 @@ impl Settings {
                 cx.keep("keybinds", &cx.layout.keybinds);
             }
             Target::Default(_) => {}
+            Target::ShortcutRow(_) => {}
         }
         // built-in default shortcut override
         if let Target::Default(action) = target {
@@ -214,6 +223,63 @@ impl Settings {
             cx.request(Request::Changed(Shown::Keybinds));
             return;
         }
+        if let Target::ShortcutRow(row) = target {
+            let keys = recorded_keys.clone();
+            // overlap: unbind push-to-talk, custom keybinds, overrides, and other shortcut rows
+            let mut unbound = Vec::new();
+            if cx.layout.voice.push_to_talk_key.as_ref() == Some(&keys) {
+                cx.layout.voice.push_to_talk_key = None;
+                unbound.push("Push to Talk".to_owned());
+                cx.keep("push_to_talk_key", &cx.layout.voice.push_to_talk_key);
+            }
+            for binding in &mut cx.layout.keybinds {
+                if binding.keys.as_ref() == Some(&keys) {
+                    binding.keys = None;
+                    unbound.push(binding.action.label().to_owned());
+                }
+            }
+            if !unbound.is_empty() {
+                cx.keep("keybinds", &cx.layout.keybinds);
+            }
+            // remove overrides using these keys
+            let mut to_remove = Vec::new();
+            for (a, k) in &cx.layout.prefs.default_shortcut_overrides {
+                if k == &keys {
+                    to_remove.push(*a);
+                }
+            }
+            for a in &to_remove {
+                cx.layout.prefs.default_shortcut_overrides.remove(a);
+            }
+            if !to_remove.is_empty() {
+                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+            }
+            // other shortcut rows
+            for (index, (_, existing)) in cx.layout.prefs.shortcut_keybinds.iter_mut().enumerate() {
+                if index == row {
+                    continue;
+                }
+                if existing.as_ref() == Some(&keys) {
+                    *existing = None;
+                }
+            }
+            if let Some((_, slot)) = cx.layout.prefs.shortcut_keybinds.get_mut(row) {
+                *slot = Some(keys);
+            }
+            cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
+            crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
+            if !unbound.is_empty() {
+                self.keybind_warning = Some(format!(
+                    "That key was already used by {} and has been unbound.",
+                    unbound.join(", ")
+                ));
+            } else {
+                self.keybind_warning = None;
+            }
+            cx.request(Request::Changed(Shown::Keybinds));
+            return;
+        }
         cx.request(Request::Changed(Shown::Keybinds));
     }
 
@@ -244,6 +310,28 @@ impl Settings {
                 keybinds.remove(row);
                 self.record = None;
                 self.open = None;
+            }
+            Event::ShortcutAdd => {
+                cx.layout.prefs.shortcut_keybinds
+                    .push((crate::shortcuts::Shortcut::Help, None));
+                cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
+                crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
+            }
+            Event::ShortcutRemove(row) => {
+                if row < cx.layout.prefs.shortcut_keybinds.len() {
+                    cx.layout.prefs.shortcut_keybinds.remove(row);
+                    cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
+                    crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
+                }
+            }
+            Event::ShortcutAction(row, index) => {
+                if let Some((action, _)) = cx.layout.prefs.shortcut_keybinds.get_mut(row) {
+                    if let Some(new_action) = crate::shortcuts::Shortcut::ALL.get(index).copied() {
+                        *action = new_action;
+                        cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
+                        crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
+                    }
+                }
             }
             Event::ResetDefault(action) => {
                 cx.layout.prefs.default_shortcut_overrides.remove(&action);
@@ -349,6 +437,41 @@ impl<'a> Page<'a> {
             }
             parts = parts.push(section);
         }
+        // Shortcut (built-in) keybinds.
+        let mut shortcut_section = column![form::title(theme, "Shortcut Keybinds")].spacing(8);
+        shortcut_section = shortcut_section.push(form::note(
+            theme,
+            "Assign built-in actions (Help, Mute, …) to keys, including combos like Win + R.",
+        ));
+        for (row, (action, keys)) in self.cx.layout.prefs.shortcut_keybinds.iter().enumerate() {
+            shortcut_section = shortcut_section.push(self.shortcut_keybind_row(row, *action, keys.clone()));
+        }
+        let add = button(
+            container(text("Add a shortcut keybind").size(13).font(crate::fonts::MEDIUM))
+                .height(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .height(28)
+        .padding([0, 12])
+        .on_press(crate::app::settings(SettingsEvent::Keybind(Event::ShortcutAdd)))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    theme.button_default_hover
+                } else {
+                    theme.button_default
+                }
+                .into(),
+            ),
+            text_color: theme.text,
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        shortcut_section = shortcut_section.push(add);
+        parts = parts.push(shortcut_section);
         parts.width(Length::Fill).into()
     }
 
@@ -444,6 +567,103 @@ impl<'a> Page<'a> {
             row = row.push(reset);
         }
         row.into()
+    }
+
+    fn shortcut_keybind_row(
+        self,
+        row: usize,
+        action: crate::shortcuts::Shortcut,
+        keys: Option<dislarp_core::keybinds::Shortcut>,
+    ) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let settings = self.s;
+        let target = Target::ShortcutRow(row);
+        let recorded = settings.recorded(target);
+        let recording = recorded.is_some();
+        let shown = match recorded {
+            Some(k) if k.is_empty() => "Press a key...".to_owned(),
+            Some(k) => k,
+            None => keys.as_ref().map(dislarp_core::keybinds::Shortcut::name).unwrap_or_else(|| "No Keybind Set".to_owned()),
+        };
+        // action dropdown
+        let names: Vec<String> = crate::shortcuts::Shortcut::ALL
+            .iter()
+            .map(|a| a.label().to_owned())
+            .collect();
+        let chosen = crate::shortcuts::Shortcut::ALL
+            .iter()
+            .position(|&a| a == action);
+        let action_picker = form::dropdown(
+            names,
+            chosen,
+            settings.open == Some(Drop::Keybind(row)),
+            crate::app::settings(SettingsEvent::Drop(Drop::Keybind(row))),
+            move |index| keybind_message(Event::ShortcutAction(row, index)),
+        )
+        .height(38.0)
+        .width(Length::Fixed(180.0))
+        .view(self.cx.look);
+        let record = button(
+            container(
+                text(if recording { "Stop" } else { "Record" })
+                    .size(13)
+                    .font(crate::fonts::MEDIUM),
+            )
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
+        )
+        .height(28)
+        .padding([0, 12])
+        .on_press(crate::app::settings(SettingsEvent::Record(target, !recording)))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    theme.button_default_hover
+                } else {
+                    theme.button_default
+                }
+                .into(),
+            ),
+            text_color: theme.text,
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let remove = button(
+            container(text("Remove").size(13).font(crate::fonts::MEDIUM))
+                .height(Length::Fill)
+                .align_y(Alignment::Center),
+        )
+        .height(28)
+        .padding([0, 12])
+        .on_press(crate::app::settings(SettingsEvent::Keybind(Event::ShortcutRemove(row))))
+        .style(move |_, status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                    theme.button_default_hover
+                } else {
+                    theme.button_default
+                }
+                .into(),
+            ),
+            text_color: theme.text,
+            border: Border {
+                radius: 4.0.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        row![
+            action_picker,
+            container(text(shown).size(14).color(theme.text)).width(Length::Fill),
+            record,
+            remove,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
     }
 
     /// Compact action and recorder fields, delete and enable controls.

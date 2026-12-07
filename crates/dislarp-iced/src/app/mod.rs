@@ -298,6 +298,7 @@ impl App {
         layout.prefs.apply_clock();
         dislarp_core::discord::set_custom_games(&layout.prefs.game_executables);
         crate::shortcuts::set_overrides(&layout.prefs.default_shortcut_overrides);
+        crate::shortcuts::set_shortcut_keybinds(&layout.prefs.shortcut_keybinds);
         layout.prefs.apply_blocked_games();
         client.share_typing = layout.prefs.share_typing.unwrap_or(true);
         // The window opens at its size in the desktop's pixels whatever the
