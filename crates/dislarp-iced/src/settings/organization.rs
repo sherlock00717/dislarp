@@ -1,7 +1,7 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
 use dislarp_core::organization::OrganizationState;
-use iced::{Element, Length, widget::{column, row, text, button}};
+use iced::{Element, Length, widget::{column, row, text, button, container, text_input}};
 use iced::widget::Space;
 
 use super::{Event as SettingsEvent, Page, Settings};
@@ -108,7 +108,6 @@ impl<'a> Page<'a> {
             if let Some(f) = org.folders.get(fid) {
                 let id = fid.clone();
                 let name = f.name.clone();
-                // Rename input
                 // servers list with remove
                 for sid in &f.server_ids {
                     let sid = sid.clone();
@@ -117,7 +116,6 @@ impl<'a> Page<'a> {
                         .on_press(crate::app::settings(SettingsEvent::Organization(Event::RemoveServerFromFolder(id2, sid.clone()))));
                     parts.push(row![text(sid.clone()).size(12).color(theme.muted), del].spacing(6).into());
                 }
-                // add server input
                 // move up/down
                 let up = if idx > 0 {
                     Some(button(text("↑").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx.saturating_sub(1))))))
