@@ -41,6 +41,7 @@ impl App {
             video: &self.video,
             scale: self.device_scale(),
             keybinds: &self.keybinds,
+            plugins: &self.plugins,
             own_title_bar: self.shell.own_title_bar,
             gpu_notice: self.shell.gpu_notice,
             tray: self

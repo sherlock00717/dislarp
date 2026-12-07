@@ -17,7 +17,9 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 ## Notes
 - Pre-existing upstream test failure: `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` (also fails on unmodified upstream f899b469). Not touched.
+- PORT-TO-0.5.md recreated (was missing).
 - Icons approved by user 2026-12-06; default variant neon-synthwave.
+- Slice 7 step 1 done: app-wide plugin registry (App.plugins + Cx.plugins), Startup dispatch in App::new, Shutdown dispatch in App::quit (best-effort). plugins.json corrupt handling.
 - Slice 5 open items: Manual sort currently behaves like Recent (no reorder UI yet); implement later with simple up/down reorder or drag-and-drop. Context menus and drag-and-drop deferred to end of project.
 - Slice 6 open items: HTTPS fetch + plugin index + SHA-256 verification (reuses preview/confirm flow); app-wide plugin startup hook (PluginEvent::Startup dispatch) needed for Slice 7; theme/keybind pack application formats beyond Ui plugins.
 - HTTPS fetch (still open): needs index format (JSON list of {id,name,version,kind,url,sha256}), SHA-256 verify before preview, size limit (<=256 KiB), timeout (30s), redirect policy (follow up to 3, HTTPS only). Reuses the same preview+confirm install path.

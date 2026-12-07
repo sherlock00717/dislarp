@@ -248,8 +248,6 @@ pub struct Settings {
     pub game: pages::GameDraft,
     /// Last keybind overlap warning, if any.
     pub keybind_warning: Option<String>,
-    /// Plugins registry (built-ins + imported packs).
-    pub plugins: Option<PluginRegistry>,
     /// Pending imported pack preview (install not yet confirmed).
     pub plugin_preview: Option<dislarp_core::plugins::PluginPackManifest>,
     /// Last plugin import error message.
@@ -331,12 +329,6 @@ impl Settings {
         cx.request(Request::Focus(Focus::Nobody));
         let mut settings = Self {
             blocked_shown: pages::BLOCKED_STEP,
-            plugins: {
-                let mut r = PluginRegistry::new(Some(cx.client.root().join("plugins.json")));
-                register_builtins(&mut r);
-                r.restore_packs();
-                Some(r)
-            },
             ..Self::default()
         };
         // Installed shows its themes as cards until the list is chosen.

@@ -41,25 +41,24 @@ impl Settings {
         event: Event,
         cx: &mut Cx<'_>,
     ) -> Task<Message> {
-        let root = cx.client.root();
-        let reg = self.plugins.get_or_insert_with(|| {
-            let mut r = PluginRegistry::new(Some(root.join("plugins.json")));
-            register_builtins(&mut r);
-            r.restore_packs();
-            r
-        });
+        // Ensure built-ins are registered on the shared registry (idempotent).
+        if cx.plugins.list().is_empty() {
+            register_builtins(&mut cx.plugins);
+            cx.plugins.restore_packs();
+        }
+        let reg = &mut cx.plugins;
         match event {
             Event::Toggle(id, on) => {
                 if on {
-                    if reg.list().iter().any(|m| m.id == id && m.class == PluginClass::Risky) {
+                    if cx.plugins.list().iter().any(|m| m.id == id && m.class == PluginClass::Risky) {
                         tracing::warn!(plugin = %id, "risky plugin blocked until Slice 9");
                         self.plugin_import_error =
                             Some(format!("'{}' is a Risky plugin and is disabled until Slice 9.", id));
-                    } else if let Err(e) = reg.enable(&id) {
+                    } else if let Err(e) = cx.plugins.enable(&id) {
                         tracing::warn!(%e, plugin = %id, "plugin enable failed");
                         self.plugin_import_error = Some(e);
                     }
-                } else if let Err(e) = reg.disable(&id) {
+                } else if let Err(e) = cx.plugins.disable(&id) {
                     tracing::warn!(%e, plugin = %id, "plugin disable failed");
                 }
             }
@@ -134,7 +133,7 @@ impl Settings {
                                 if !dislarp_core::theme::contrast_ok(&last.theme) {
                                     self.plugin_import_error = Some("Warning: imported theme may be unreadable (low contrast).".to_string());
                                 }
-                                reg.set_pack_installed_theme(&pack.id, Some(id));
+                                cx.plugins.set_pack_installed_theme(&pack.id, Some(id));
                             }
                         }
                         dislarp_core::plugins::PackKind::Keybinds => {
@@ -164,13 +163,13 @@ impl Settings {
                                 }
                                 cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
                                 crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
-                                reg.set_pack_installed_keybinds(&pack.id, applied);
+                                cx.plugins.set_pack_installed_keybinds(&pack.id, applied);
                             }
                         }
                         dislarp_core::plugins::PackKind::Plugin => {}
                     }
                     // Now register the pack (persists registry).
-                    match reg.register_pack(pack.clone()) {
+                    match cx.plugins.register_pack(pack.clone()) {
                         Ok(_) => {
                             if self.plugin_import_error.is_none() {
                                 self.plugin_import_error = None;
@@ -190,7 +189,7 @@ impl Settings {
             }
             Event::RemovePack(id) => {
                 // Unapply side effects first.
-                if let Some(p) = reg.packs().iter().find(|p| p.id == id).cloned() {
+                if let Some(p) = cx.plugins.packs().iter().find(|p| p.id == id).cloned() {
                     if let Some(tid) = &p.installed_theme_id {
                         cx.themes.custom.retain(|c| c.id != *tid);
                         cx.layout.custom_themes.clone_from(&cx.themes.custom);
@@ -208,7 +207,7 @@ impl Settings {
                     cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
                     crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
                 }
-                if let Err(e) = reg.unregister_pack(&id) {
+                if let Err(e) = cx.plugins.unregister_pack(&id) {
                     self.plugin_import_error = Some(e);
                 } else {
                     self.plugin_import_error = None;
@@ -376,7 +375,7 @@ impl<'a> Page<'a> {
             );
         }
 
-        if let Some(reg) = self.s.plugins.as_ref() {
+        let reg = &self.cx.plugins;
             for class in [PluginClass::Safe, PluginClass::Privacy, PluginClass::Risky, PluginClass::Pack] {
                 let list = reg.list();
                 let items: Vec<_> = list.iter().filter(|m| m.class == class).collect();
@@ -432,16 +431,9 @@ impl<'a> Page<'a> {
                     );
                 }
             }
-        } else {
-            parts.push(text("No plugins loaded.").size(13).color(theme.muted).into());
-        }
-
         column(parts).spacing(8).into()
     }
 }
-
-
-
 
 #[cfg(target_os = "linux")]
 fn modifier_scancode(name: &str) -> u32 {

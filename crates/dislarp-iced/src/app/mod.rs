@@ -198,6 +198,9 @@ pub struct App {
     /// The keybinds' watcher, and whether the key being handled ends a
     /// push to talk keybind, which types nothing during a call.
     pub keybinds: crate::keybinds::Keybinds,
+    /// App-wide plugin registry (built-ins + imported packs), shared with
+    /// Settings and the message/composer/sidebar code.
+    pub plugins: dislarp_core::plugins::PluginRegistry,
     pub talk_pressed: bool,
     /// Where on the keyboard the key being handled is, while it's handled:
     /// a menu's quick reactions take the digits' keys whatever they type.
@@ -287,6 +290,7 @@ impl App {
         crate::themes::register_cue_handler();
         themes.apply_sounds(&theme.id);
         let (fitter, fitted) = crate::pictures::Fitter::new();
+        let plugins_storage = client.root().join("plugins.json");
         let mut client = client;
         for action in layout.actions() {
             client.dispatch(action);
@@ -383,6 +387,13 @@ impl App {
             quick: Default::default(),
             build: crate::build(),
             keybinds: Default::default(),
+            plugins: {
+                let mut r = dislarp_core::plugins::PluginRegistry::new(Some(plugins_storage.clone()));
+                dislarp_core::plugins::register_builtins(&mut r);
+                r.restore_packs();
+                r.dispatch(&dislarp_core::plugins::PluginEvent::Startup);
+                r
+            },
             talk_pressed: false,
             pressed_physical: None,
             viewer: Default::default(),

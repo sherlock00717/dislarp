@@ -43,6 +43,8 @@ pub struct Ctx<'a> {
     pub scale: f32,
     /// The keybinds' watcher and what it said of where they work.
     pub keybinds: &'a Keybinds,
+    /// App-wide plugin registry (built-ins + imported packs), read-only for views.
+    pub plugins: &'a dislarp_core::plugins::PluginRegistry,
     /// Dislarp draws the window's title bar itself.
     pub own_title_bar: bool,
     /// The desktop has a tray to close the window to.
@@ -258,6 +260,8 @@ pub struct Cx<'a> {
     pub modifiers: iced::keyboard::Modifiers,
     pub build: &'a Build,
     pub requests: &'a mut Vec<Request>,
+    /// App-wide plugin registry (built-ins + imported packs).
+    pub plugins: &'a mut dislarp_core::plugins::PluginRegistry,
     /// Something changed that the window shows: sync after the update.
     pub dirty: &'a mut bool,
 }
@@ -304,6 +308,7 @@ macro_rules! cx {
             build: &$app.build,
             requests: &mut $app.requests,
             dirty: &mut $app.dirty,
+            plugins: &mut $app.plugins,
         }
     }};
 }
