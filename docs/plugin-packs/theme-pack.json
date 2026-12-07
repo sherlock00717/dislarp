@@ -1,0 +1,25 @@
+{
+  "id": "dislarp-theme-pack",
+  "name": "Dislarp Theme Pack",
+  "version": "1.0.0",
+  "author": "Dislarp",
+  "description": "A sample data-only pack carrying UI tweaks (theme colors / chat names).",
+  "plugins": [
+    {
+      "id": "better-chat-names",
+      "name": "Better Chat Names",
+      "version": "1.0.0",
+      "class": "Safe",
+      "permissions": ["Ui"],
+      "enabled_by_default": true
+    },
+    {
+      "id": "staff-tag",
+      "name": "Staff Tag",
+      "version": "1.0.0",
+      "class": "Safe",
+      "permissions": ["Ui"],
+      "enabled_by_default": true
+    }
+  ]
+}

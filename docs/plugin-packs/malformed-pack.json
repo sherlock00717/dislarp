@@ -1,0 +1,1 @@
+{ "id": "bad", "name": "Bad", "version": "1.0.0", "plugins": [ { "id": "x", "name": "X", "version": "1.0.0", "class": "Safe", "permissions": ["Network"], "enabled_by_default": false } ] }
