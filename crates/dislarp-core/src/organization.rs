@@ -35,12 +35,25 @@ pub struct DmCategory {
     pub channel_ids: Vec<String>,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum SortMode {
+    #[default]
+    Recent,
+    Name,
+    Unread,
+    Manual,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 pub struct OrganizationState {
     pub folders: BTreeMap<String, ServerFolder>,
     pub dm_pins: BTreeMap<String, DmPin>,
     pub dm_categories: BTreeMap<String, DmCategory>,
     pub folder_order: Vec<String>,
+    #[serde(default)]
+    pub dm_sort: SortMode,
+    #[serde(default)]
+    pub server_sort: SortMode,
 }
 
 impl OrganizationState {
@@ -395,6 +408,32 @@ mod tests {
         assert!(!s.dm_pins.contains_key("chan2"));
         assert!(s.dm_pins.contains_key("chan1"));
         assert!(s.dm_categories["c1"].channel_ids.is_empty());
+    }
+
+    #[test]
+    fn pin_dm_persists() {
+        let path = tmp_path();
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = OrganizationState::new();
+            s.pin_dm("chan1".into(), None);
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert!(s.is_pinned("chan1"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn sort_mode_default_and_set() {
+        let s = OrganizationState::new();
+        assert_eq!(s.dm_sort, SortMode::Recent);
+        assert_eq!(s.server_sort, SortMode::Recent);
+        let mut s = OrganizationState::new();
+        s.dm_sort = SortMode::Name;
+        s.server_sort = SortMode::Unread;
+        assert_eq!(s.dm_sort, SortMode::Name);
+        assert_eq!(s.server_sort, SortMode::Unread);
     }
 
     #[test]
