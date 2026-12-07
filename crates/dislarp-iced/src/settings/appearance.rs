@@ -1087,7 +1087,6 @@ impl<'a> Page<'a> {
                 "The soft edge a theme puts round text. Off, text keeps its shadow and outline and takes less drawing.",
             )
             .view(self.cx.look),
-            self.background_image_section(),
             self.desktop_icons(),
             self.title_bar_switch(),
             self.menus(),
@@ -1755,6 +1754,17 @@ impl<'a> Page<'a> {
             );
         }
         form::group(rows)
+    }
+
+    pub(super) fn background_page(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
+        // Reuse the image section by delegating to the existing helper.
+        // We render the image section content inline by calling it.
+        let section = self.background_image_section();
+        // background_image_section returns a grouped element; just return it.
+        let _ = rows;
+        section
     }
 
     fn background_image_section(self) -> Element<'a, Message> {

@@ -111,6 +111,7 @@ pub enum Section {
     Keybinds,
     Plugins,
     Organization,
+    Background,
     About,
 }
 
@@ -140,6 +141,7 @@ impl Section {
             Section::Keybinds => "Keybinds",
             Section::Plugins => "Plugins",
             Section::Organization => "Folders & DMs",
+            Section::Background => "Background",
             Section::About => "About",
         }
     }
@@ -160,6 +162,7 @@ impl Section {
             Section::Keybinds => Icon::Keyboard,
             Section::Plugins => Icon::Folder,
             Section::Organization => Icon::Folder,
+            Section::Background => Icon::Image,
             Section::About => Icon::Help,
         }
     }
@@ -189,6 +192,7 @@ const GROUPS: [(&str, &[Section]); 3] = [
             Section::Keybinds,
             Section::Plugins,
             Section::Organization,
+            Section::Background,
             Section::Advanced,
             Section::About,
         ],
@@ -610,6 +614,7 @@ impl<'a> Page<'a> {
             Section::Keybinds => self.keybinds_page(),
             Section::Plugins => self.plugins_page(),
             Section::Organization => self.organization_page(),
+            Section::Background => self.background_page(),
             Section::About => self.about_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);

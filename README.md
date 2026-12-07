@@ -32,7 +32,13 @@
   <sub>A test account on a fake Discord server. Nobody in there said any of this, or endorses Dislarp (sadly).</sub>
 </p>
 
-## Why?
+## Warning
+
+Dislarp is an unofficial, third-party Discord client. Using it may violate
+Discord's Terms of Service (including the prohibition on self-bots and
+automated user accounts). Use at your own risk; the author is not responsible
+for any account action taken by Discord.
+
 
 Discord's desktop app is a whole ass Chromium running Discord's website, and it
 sits at about 720 MB of RAM doing nothing (insane, I know right?!?). That

@@ -322,7 +322,34 @@ impl<'a> Page<'a> {
                 parts.push(text(format!("Description: {}", d)).size(13).color(theme.text).into());
             }
             parts.push(text(format!("SHA-256: {}", sha)).size(12).color(theme.muted).into());
-            parts.push(text("Plugins:").size(13).color(theme.text).into());
+            // Show what a keybind pack changes and any skipped bindings.
+            if pack.kind == dislarp_core::plugins::PackKind::Keybinds {
+                if let Some(kb) = &pack.keybinds {
+                    let mut skipped = Vec::new();
+                    for (action, _) in kb {
+                        let known = crate::shortcuts::Shortcut::ALL.iter()
+                            .any(|sc| sc.label().eq_ignore_ascii_case(action) || format!("{:?}", sc).eq_ignore_ascii_case(action));
+                        if !known { skipped.push(action.clone()); }
+                    }
+                    parts.push(text("Keybinds:").size(13).color(theme.text).into());
+                    for (action, combo) in kb {
+                        parts.push(text(format!("  - {} -> {}", action, combo)).size(12).color(theme.muted).into());
+                    }
+                    if !skipped.is_empty() {
+                        parts.push(text(format!("Skipped bindings (unknown action): {}", skipped.join(", "))).size(12).color(theme.danger_text).into());
+                    }
+                }
+            }
+            // Show what a theme pack changes.
+            if pack.kind == dislarp_core::plugins::PackKind::Theme {
+                if let Some(t) = &pack.theme {
+                    parts.push(text(format!("Theme: {} (base {}, dark={})", t.name, t.base, t.dark.unwrap_or(false))).size(13).color(theme.text).into());
+                    parts.push(text(format!("  colours: {}", t.colours.keys().cloned().collect::<Vec<_>>().join(", "))).size(12).color(theme.muted).into());
+                }
+            }
+            if !pack.plugins.is_empty() {
+                parts.push(text("Plugins:").size(13).color(theme.text).into());
+            }
             for m in &pack.plugins {
                 let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
                 parts.push(
@@ -414,29 +441,86 @@ impl<'a> Page<'a> {
 }
 
 
+
+
+#[cfg(target_os = "linux")]
+fn modifier_scancode(name: &str) -> u32 {
+    match name {
+        "ctrl" => 29, "shift" => 42, "alt" => 56, "logo" => 125, _ => 0,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn modifier_scancode(name: &str) -> u32 {
+    match name {
+        "ctrl" => 29, "shift" => 42, "alt" => 56, "logo" => 91, _ => 0,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn modifier_scancode(_name: &str) -> u32 { 0 }
+
+#[cfg(target_os = "linux")]
+fn named_key_scancode(name: &str) -> Option<u32> {
+    match name {
+        "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
+        "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
+        "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
+        "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
+        "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
+        "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
+        "y" => Some(21), "z" => Some(44),
+        "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
+        "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
+        "8" => Some(9), "9" => Some(10),
+        "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
+        "esc" | "escape" => Some(1),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn named_key_scancode(name: &str) -> Option<u32> {
+    // Windows Set 1 scan codes (same as Linux for most letters/digits).
+    named_key_scancode_linux(name)
+}
+
+#[cfg(target_os = "windows")]
+fn named_key_scancode_linux(name: &str) -> Option<u32> {
+    match name {
+        "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
+        "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
+        "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
+        "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
+        "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
+        "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
+        "y" => Some(21), "z" => Some(44),
+        "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
+        "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
+        "8" => Some(9), "9" => Some(10),
+        "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
+        "esc" | "escape" => Some(1),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
+fn named_key_scancode(_name: &str) -> Option<u32> { None }
+
+
 fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::Shortcut> {
     // Linux evdev scancode map for common keys.
     fn scancode_for(name: &str) -> Option<u32> {
         let n = name.trim().to_lowercase();
+        // Modifiers
         match n.as_str() {
-            "ctrl" | "control" => Some(29),
-            "shift" => Some(42),
-            "alt" => Some(56),
-            "logo" | "super" | "meta" => Some(125),
-            "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
-            "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
-            "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
-            "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
-            "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
-            "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
-            "y" => Some(21), "z" => Some(44),
-            "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
-            "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
-            "8" => Some(9), "9" => Some(10),
-            "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
-            "esc" | "escape" => Some(1),
-            _ => None,
+            "ctrl" | "control" => return Some(modifier_scancode("ctrl")),
+            "shift" => return Some(modifier_scancode("shift")),
+            "alt" => return Some(modifier_scancode("alt")),
+            "logo" | "super" | "meta" | "win" => return Some(modifier_scancode("logo")),
+            _ => {}
         }
+        named_key_scancode(&n)
     }
     let mut keys = Vec::new();
     for part in combo.split('+') {
@@ -446,4 +530,22 @@ fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::S
     }
     if keys.is_empty() { return None; }
     dislarp_core::keybinds::Shortcut::new(keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_combo_to_core_shortcut;
+
+    #[test]
+    fn parses_valid_combo() {
+        let sc = parse_combo_to_core_shortcut("ctrl+shift+m").unwrap();
+        assert_eq!(sc.keys().len(), 3);
+    }
+
+    #[test]
+    fn rejects_invalid_key_name() {
+        assert!(parse_combo_to_core_shortcut("ctrl+notakey").is_none());
+        assert!(parse_combo_to_core_shortcut("").is_none());
+        assert!(parse_combo_to_core_shortcut("foo").is_none());
+    }
 }
