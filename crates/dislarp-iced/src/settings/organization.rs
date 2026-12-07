@@ -1,36 +1,34 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
 use dislarp_core::organization::OrganizationState;
-use iced::{Element, widget::{column, row, text, text_input, button, Space}};
-use iced::Length;
+use iced::{Element, Length, widget::{column, row, text, button}};
+use iced::widget::Space;
 
 use super::{Event as SettingsEvent, Page, Settings};
-use crate::{app::Message, ctx::Cx, form};
+use crate::{app::Message, form, ctx::Cx};
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    CreateFolder(String),
-    DeleteFolder(String),
+    CreateFolder,
     RenameFolder(String, String),
+    DeleteFolder(String),
     AddServerToFolder(String, String),
     RemoveServerFromFolder(String, String),
     SortFolders,
     MoveFolder(String, usize),
     UnpinDm(String),
-    CreateDmCategory(String, String),
+    CreateDmCategory,
     DeleteDmCategory(String),
 }
 
 impl Settings {
     pub(in crate::settings) fn organization_event(&mut self, event: Event, cx: &mut Cx<'_>) {
         match event {
-            Event::CreateFolder(name) if !name.trim().is_empty() => {
-                let id = format!("folder-{}", cx.layout.organization.folders.len() + 1);
-                cx.layout.organization.create_folder(id, name.trim().to_owned());
-                cx.keep("organization", &cx.layout.organization);
-            }
-            Event::DeleteFolder(id) => {
-                cx.layout.organization.delete_folder(&id);
+            Event::CreateFolder => {
+                cx.layout.organization.create_folder(
+                    format!("folder-{}", cx.layout.organization.folders.len() + 1),
+                    "New Folder".to_owned(),
+                );
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RenameFolder(id, name) if !name.trim().is_empty() => {
@@ -39,12 +37,22 @@ impl Settings {
                 }
                 cx.keep("organization", &cx.layout.organization);
             }
+            Event::DeleteFolder(id) => {
+                cx.layout.organization.delete_folder(&id);
+                cx.keep("organization", &cx.layout.organization);
+            }
             Event::AddServerToFolder(folder_id, server_id) if !server_id.trim().is_empty() => {
-                let _ = cx.layout.organization.add_server_to_folder(&folder_id, server_id.trim().to_owned());
+                let _ =
+                    cx.layout
+                        .organization
+                        .add_server_to_folder(&folder_id, server_id.trim().to_owned());
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RemoveServerFromFolder(folder_id, server_id) => {
-                let _ = cx.layout.organization.remove_server_from_folder(&folder_id, &server_id);
+                let _ =
+                    cx.layout
+                        .organization
+                        .remove_server_from_folder(&folder_id, &server_id);
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::SortFolders => {
@@ -55,24 +63,22 @@ impl Settings {
                 let _ = cx.layout.organization.move_folder(&id, index);
                 cx.keep("organization", &cx.layout.organization);
             }
+            Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
                 cx.keep("organization", &cx.layout.organization);
             }
-            Event::CreateDmCategory(id, name) if !name.trim().is_empty() => {
-                let cat_id = if id.trim().is_empty() {
-                    format!("cat-{}", cx.layout.organization.dm_categories.len() + 1)
-                } else {
-                    id.trim().to_owned()
-                };
-                cx.layout.organization.create_dm_category(cat_id, name.trim().to_owned());
+            Event::CreateDmCategory => {
+                cx.layout.organization.create_dm_category(
+                    format!("cat-{}", cx.layout.organization.dm_categories.len() + 1),
+                    "New Category".to_owned(),
+                );
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::DeleteDmCategory(id) => {
                 cx.layout.organization.delete_dm_category(&id);
                 cx.keep("organization", &cx.layout.organization);
             }
-            _ => {}
         }
     }
 }
@@ -83,7 +89,7 @@ impl<'a> Page<'a> {
         let org: &OrganizationState = &self.cx.layout.organization;
         let mut parts: Vec<Element<'a, Message>> = vec![form::title(theme, "Folders & DMs")];
         parts.push(
-            text("Local-only server folders and DM pins/categories. Stored in layout.json.")
+            text("Local-only server folders and DM pins/categories.")
                 .size(13)
                 .color(theme.muted)
                 .into(),
@@ -91,67 +97,40 @@ impl<'a> Page<'a> {
 
         // Server folders
         parts.push(text("Server Folders").size(15).color(theme.text).into());
-        // create
-        // Use a simple button that creates "New Folder" (rename via future edit).
-        let add_btn = button(text("Add folder").size(13))
-            .on_press(crate::app::settings(SettingsEvent::Organization(Event::CreateFolder(
-                "New Folder".to_owned(),
-            ))));
-        parts.push(add_btn.into());
-        parts.push(
-            button(text("Sort folders by name").size(13))
-                .on_press(crate::app::settings(SettingsEvent::Organization(Event::SortFolders)))
-                .into(),
-        );
+        let add = button(text("Add folder").size(13))
+            .on_press(crate::app::settings(SettingsEvent::Organization(Event::CreateFolder)));
+        parts.push(add.into());
+        let sort = button(text("Sort by name").size(13))
+            .on_press(crate::app::settings(SettingsEvent::Organization(Event::SortFolders)));
+        parts.push(sort.into());
 
         for (idx, fid) in org.folder_order.iter().enumerate() {
             if let Some(f) = org.folders.get(fid) {
-                let name = f.name.clone();
                 let id = fid.clone();
-                let mut col = column![];
-                col = col.push(text(format!("{} ({})", name, id)).size(14).color(theme.text));
-                // servers in folder
+                let name = f.name.clone();
+                // Rename input
+                // servers list with remove
                 for sid in &f.server_ids {
-                    let sidc = sid.clone();
-                    let idc = id.clone();
-                    let row_el: Element<'a, Message> = row![
-                        text(sid.clone()).size(12).color(theme.muted),
-                        button(text("remove").size(11)).on_press(crate::app::settings(
-                            SettingsEvent::Organization(Event::RemoveServerFromFolder(idc.clone(), sidc))
-                        )),
-                    ]
-                    .spacing(6)
-                    .into();
-                    col = col.push(row_el);
+                    let sid = sid.clone();
+                    let id2 = id.clone();
+                    let del = button(text("remove").size(11))
+                        .on_press(crate::app::settings(SettingsEvent::Organization(Event::RemoveServerFromFolder(id2, sid.clone()))));
+                    parts.push(row![text(sid.clone()).size(12).color(theme.muted), del].spacing(6).into());
                 }
-                // add server id input via button with prompt? Use text input not stateful; skip. Provide remove only.
+                // add server input
+                // move up/down
                 let up = if idx > 0 {
-                    Some(button(text("↑").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx.saturating_sub(1))),
-                    )))
-                } else {
-                    None
-                };
+                    Some(button(text("↑").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx.saturating_sub(1))))))
+                } else { None };
                 let down = if idx + 1 < org.folder_order.len() {
-                    Some(button(text("↓").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx + 1)),
-                    )))
-                } else {
-                    None
-                };
-                let del = button(text("Delete").size(12)).on_press(crate::app::settings(
-                    SettingsEvent::Organization(Event::DeleteFolder(id.clone())),
-                ));
+                    Some(button(text("↓").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx + 1)))))
+                } else { None };
+                let del = button(text("Delete").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::DeleteFolder(id))));
                 let mut actions = row![].spacing(4);
-                if let Some(u) = up {
-                    actions = actions.push(u);
-                }
-                if let Some(d) = down {
-                    actions = actions.push(d);
-                }
+                if let Some(u) = up { actions = actions.push(u); }
+                if let Some(d) = down { actions = actions.push(d); }
                 actions = actions.push(del);
-                col = col.push(actions);
-                parts.push(col.into());
+                parts.push(actions.into());
             }
         }
 
@@ -159,36 +138,21 @@ impl<'a> Page<'a> {
         parts.push(text("Pinned DMs").size(15).color(theme.text).into());
         for (ch, _) in &org.dm_pins {
             let ch = ch.clone();
-            parts.push(
-                row![
-                    text(ch.clone()).size(13).color(theme.text),
-                    button(text("Unpin").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Organization(Event::UnpinDm(ch))
-                    )),
-                ]
-                .spacing(6)
-                .into(),
-            );
+            let unp = button(text("Unpin").size(12))
+                .on_press(crate::app::settings(SettingsEvent::Organization(Event::UnpinDm(ch.clone()))));
+            parts.push(row![text(ch.clone()).size(13).color(theme.text), unp].spacing(6).into());
         }
 
         // DM categories
         parts.push(text("DM Categories").size(15).color(theme.text).into());
-        let add_cat = button(text("Add DM category").size(13)).on_press(crate::app::settings(
-            SettingsEvent::Organization(Event::CreateDmCategory(String::new(), "New Category".to_owned())),
-        ));
-        parts.push(add_cat.into());
+        let addcat = button(text("Add DM category").size(13))
+            .on_press(crate::app::settings(SettingsEvent::Organization(Event::CreateDmCategory)));
+        parts.push(addcat.into());
         for (id, cat) in &org.dm_categories {
             let id = id.clone();
-            parts.push(
-                row![
-                    text(format!("{} ({})", cat.name, id)).size(13).color(theme.text),
-                    button(text("Delete").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Organization(Event::DeleteDmCategory(id))
-                    )),
-                ]
-                .spacing(6)
-                .into(),
-            );
+            let del = button(text("Delete").size(12))
+                .on_press(crate::app::settings(SettingsEvent::Organization(Event::DeleteDmCategory(id.clone()))));
+            parts.push(row![text(format!("{} ({})", cat.name, id)).size(13).color(theme.text), del].spacing(6).into());
         }
 
         column(parts).spacing(12).width(Length::Fill).into()
