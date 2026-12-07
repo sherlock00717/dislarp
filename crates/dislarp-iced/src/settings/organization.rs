@@ -1,7 +1,7 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
 use dislarp_core::organization::OrganizationState;
-use iced::{Element, Length, widget::{column, row, text, button}};
+use iced::{Element, Length, widget::{column, row, text, button, text_input}};
 
 use super::{Event as SettingsEvent, Page, Settings};
 use crate::{app::Message, form, ctx::Cx};
@@ -62,7 +62,7 @@ impl Settings {
                 let _ = cx.layout.organization.move_folder(&id, index);
                 cx.keep("organization", &cx.layout.organization);
             }
-            // Not yet wired: the page has no rename or add-server input.
+            // Add-server input is still unwired: the page has no server-id source.
             Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
@@ -110,6 +110,13 @@ impl<'a> Page<'a> {
             if let Some(f) = org.folders.get(fid) {
                 let id = fid.clone();
                 parts.push(text(f.name.clone()).size(14).color(theme.text).into());
+                // A rename field: editing it renames the folder live.
+                let rid = id.clone();
+                let rename_input = text_input("Rename", &f.name)
+                    .on_input(move |text| crate::app::settings(crate::settings::Event::Organization(
+                        Event::RenameFolder(rid.clone(), text),
+                    )));
+                parts.push(row![rename_input].spacing(4).into());
                 // servers list with remove
                 for sid in &f.server_ids {
                     let sid = sid.clone();
