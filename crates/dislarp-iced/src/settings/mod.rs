@@ -19,6 +19,7 @@
 mod appearance;
 mod desktop_icons;
 mod plugins;
+mod organization;
 mod font;
 pub mod keybinds;
 mod pages;
@@ -109,6 +110,7 @@ pub enum Section {
     Games,
     Keybinds,
     Plugins,
+    Organization,
     About,
 }
 
@@ -137,6 +139,7 @@ impl Section {
             Section::Games => "Game Activity",
             Section::Keybinds => "Keybinds",
             Section::Plugins => "Plugins",
+            Section::Organization => "Folders & DMs",
             Section::About => "About",
         }
     }
@@ -156,6 +159,7 @@ impl Section {
             Section::Games => Icon::Play,
             Section::Keybinds => Icon::Keyboard,
             Section::Plugins => Icon::Folder,
+            Section::Organization => Icon::Folder,
             Section::About => Icon::Help,
         }
     }
@@ -184,6 +188,7 @@ const GROUPS: [(&str, &[Section]); 3] = [
             Section::Themes,
             Section::Keybinds,
             Section::Plugins,
+            Section::Organization,
             Section::Advanced,
             Section::About,
         ],
@@ -297,6 +302,7 @@ pub enum Event {
     Heard(keybinds::Heard),
     Keybind(keybinds::Event),
     Plugins(plugins::Event),
+    Organization(organization::Event),
     /// Advanced's Restart Dislarp, after the GPU setting changed.
     Restart,
     /// Tab, Shift+Tab, Enter or Space on Settings → Themes.
@@ -436,6 +442,7 @@ impl Settings {
             Event::Heard(heard) => self.heard(heard, cx),
             Event::Keybind(event) => self.keybind_event(event, cx),
             Event::Plugins(event) => self.plugins_event(event, cx),
+            Event::Organization(event) => self.organization_event(event, cx),
         }
         Task::none()
     }
@@ -593,6 +600,7 @@ impl<'a> Page<'a> {
             Section::Games => self.games_page(),
             Section::Keybinds => self.keybinds_page(),
             Section::Plugins => self.plugins_page(),
+            Section::Organization => self.organization_page(),
             Section::About => self.about_page(),
         };
         let line = bar(theme.line, Length::Fill, 1);

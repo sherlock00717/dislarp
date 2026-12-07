@@ -163,6 +163,9 @@ pub struct Layout {
     pub sticker_favorites: Vec<KeptSticker>,
     /// The Keybinds page's keybinds, in its order.
     pub keybinds: Vec<Binding>,
+    /// Server folders and DM pins/categories (local-only organization).
+    #[serde(default)]
+    pub organization: dislarp_core::organization::OrganizationState,
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,
