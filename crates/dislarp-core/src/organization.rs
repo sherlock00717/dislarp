@@ -184,6 +184,18 @@ impl OrganizationState {
         pinned
     }
 
+    /// Demo data: one folder with two servers, two pinned DMs and one DM
+    /// category, so the consumers can be exercised.
+    pub fn seed_demo(&mut self) {
+        self.create_folder("demo".into(), "Demo Folder".into());
+        let _ = self.add_server_to_folder("demo", "demo-srv-1".into());
+        let _ = self.add_server_to_folder("demo", "demo-srv-2".into());
+        self.pin_dm("demo-chan-1".into(), None);
+        self.pin_dm("demo-chan-2".into(), None);
+        self.create_dm_category("demo-cat".into(), "Demo".into());
+        let _ = self.add_channel_to_category("demo-cat", "demo-chan-1".into());
+    }
+
     // --- DM pins ---
     pub fn pin_dm(&mut self, channel_id: String, category: Option<String>) {
         self.dm_pins.insert(
@@ -330,6 +342,19 @@ mod tests {
             s.sorted_dm_category_ids(),
             vec!["a".to_string(), "z".to_string()]
         );
+    }
+
+    #[test]
+    fn seed_demo_populates() {
+        let mut s = OrganizationState::new();
+        s.seed_demo();
+        assert_eq!(s.folder_order, vec!["demo".to_string()]);
+        let f = &s.folders["demo"];
+        assert_eq!(f.name, "Demo Folder");
+        assert_eq!(f.server_ids, vec!["demo-srv-1".to_string(), "demo-srv-2".to_string()]);
+        assert_eq!(s.dm_pins.keys().cloned().collect::<Vec<_>>(), vec!["demo-chan-1".to_string(), "demo-chan-2".to_string()]);
+        assert_eq!(s.dm_categories["demo-cat"].name, "Demo");
+        assert_eq!(s.dm_categories["demo-cat"].channel_ids, vec!["demo-chan-1".to_string()]);
     }
 
     #[test]

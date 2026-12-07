@@ -9,6 +9,7 @@ use crate::{app::Message, form, ctx::Cx};
 #[derive(Clone, Debug)]
 pub enum Event {
     CreateFolder,
+    SeedDemo,
     RenameFolder(String, String),
     DeleteFolder(String),
     AddServerToFolder(String, String),
@@ -28,6 +29,10 @@ impl Settings {
                     format!("folder-{}", cx.layout.organization.folders.len() + 1),
                     "New Folder".to_owned(),
                 );
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::SeedDemo => {
+                cx.layout.organization.seed_demo();
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RenameFolder(id, name) if !name.trim().is_empty() => {
@@ -105,6 +110,9 @@ impl<'a> Page<'a> {
         let sort = button(text("Sort by name").size(13))
             .on_press(crate::app::settings(SettingsEvent::Organization(Event::SortFolders)));
         parts.push(sort.into());
+        let demo = button(text("Load demo data").size(13))
+            .on_press(crate::app::settings(SettingsEvent::Organization(Event::SeedDemo)));
+        parts.push(demo.into());
 
         for (idx, fid) in org.folder_order.iter().enumerate() {
             if let Some(f) = org.folders.get(fid) {
