@@ -95,12 +95,93 @@ impl Settings {
             }
             Event::PreviewConfirm => {
                 if let Some(pack) = self.plugin_preview.take() {
-                    if let Err(e) = reg.register_pack(pack) {
-                        self.plugin_import_error = Some(e);
-                    } else {
-                        self.plugin_import_error = None;
-                        self.plugin_paste.clear();
+                    // Validate kind-specific content before install.
+                    let mut apply_err: Option<String> = None;
+                    // Apply side effects based on kind.
+                    match pack.kind {
+                        dislarp_core::plugins::PackKind::Theme => {
+                            if let Some(t) = &pack.theme {
+                                // Build a Custom theme.
+                                let base = dislarp_core::theme::find(&t.base).unwrap_or(&dislarp_core::theme::YAP_BUILT_IN);
+                                let mut theme = base.theme;
+                                if let Some(dark) = t.dark { theme.dark = dark; }
+                                let mut parts = dislarp_core::theme::Parts::default();
+                                for (token, value) in &t.colours {
+                                    if let Some(colour) = dislarp_core::theme::parse(value) {
+                                        if let Some(idx) = dislarp_core::theme::token_index(token) {
+                                            if let Some(slot) = theme.colour_mut(idx) { *slot = colour; }
+                                        } else if let Some(slot) = parts.own_mut(
+                                            dislarp_core::theme::Parts::TOKENS.iter().position(|p| p == token).unwrap_or(usize::MAX)
+                                        ) {
+                                            *slot = Some(colour);
+                                        }
+                                    }
+                                }
+                                let id = dislarp_core::theme::new_id(&cx.themes.custom);
+                                cx.themes.custom.push(dislarp_core::theme::Custom {
+                                    id: id.clone(),
+                                    name: if t.name.trim().is_empty() { pack.name.clone() } else { t.name.clone() },
+                                    base: base.id,
+                                    theme,
+                                    parts,
+                                    creator: None,
+                                    folder: None,
+                                });
+                                cx.layout.custom_themes.clone_from(&cx.themes.custom);
+                                cx.keep("custom_themes", &cx.themes.custom);
+                                // contrast warning
+                                let last = cx.themes.custom.last().unwrap();
+                                if !dislarp_core::theme::contrast_ok(&last.theme) {
+                                    self.plugin_import_error = Some("Warning: imported theme may be unreadable (low contrast).".to_string());
+                                }
+                                reg.set_pack_installed_theme(&pack.id, Some(id));
+                            }
+                        }
+                        dislarp_core::plugins::PackKind::Keybinds => {
+                            if let Some(kb) = &pack.keybinds {
+                                let mut applied = Vec::new();
+                                // Conflict check against reserved shortcuts (warn only).
+                                let mut conflicts = Vec::new();
+                                for (action, combo) in kb {
+                                    // map action name to iced Shortcut
+                                    let shortcut = crate::shortcuts::Shortcut::ALL.iter()
+                                        .find(|s| s.label().eq_ignore_ascii_case(action) || format!("{:?}", s).eq_ignore_ascii_case(action));
+                                    if shortcut.is_none() {
+                                        conflicts.push(format!("unknown action '{}'", action));
+                                        continue;
+                                    }
+                                    let sc = shortcut.unwrap();
+                                    // parse combo into a core Shortcut (best-effort, Linux scancodes)
+                                    if let Some(core_sc) = parse_combo_to_core_shortcut(combo) {
+                                        cx.layout.prefs.default_shortcut_overrides.insert(*sc, core_sc);
+                                        applied.push(format!("{}={}", action, combo));
+                                    } else {
+                                        conflicts.push(format!("unparseable combo '{}'", combo));
+                                    }
+                                }
+                                if !conflicts.is_empty() {
+                                    self.plugin_import_error = Some(format!("Conflicts/warnings: {}", conflicts.join("; ")));
+                                }
+                                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                                crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+                                reg.set_pack_installed_keybinds(&pack.id, applied);
+                            }
+                        }
+                        dislarp_core::plugins::PackKind::Plugin => {}
                     }
+                    // Now register the pack (persists registry).
+                    match reg.register_pack(pack.clone()) {
+                        Ok(_) => {
+                            if self.plugin_import_error.is_none() {
+                                self.plugin_import_error = None;
+                            }
+                            self.plugin_paste.clear();
+                        }
+                        Err(e) => {
+                            self.plugin_import_error = Some(e);
+                        }
+                    }
+                    let _ = apply_err;
                 }
             }
             Event::PreviewCancel => {
@@ -108,6 +189,25 @@ impl Settings {
                 self.plugin_import_error = None;
             }
             Event::RemovePack(id) => {
+                // Unapply side effects first.
+                if let Some(p) = reg.packs().iter().find(|p| p.id == id).cloned() {
+                    if let Some(tid) = &p.installed_theme_id {
+                        cx.themes.custom.retain(|c| c.id != *tid);
+                        cx.layout.custom_themes.clone_from(&cx.themes.custom);
+                        cx.keep("custom_themes", &cx.themes.custom);
+                    }
+                    // Remove keybind overrides applied by this pack.
+                    for entry in &p.installed_keybinds {
+                        if let Some((action, _)) = entry.split_once('=') {
+                            if let Some(sc) = crate::shortcuts::Shortcut::ALL.iter()
+                                .find(|s| s.label().eq_ignore_ascii_case(action) || format!("{:?}", s).eq_ignore_ascii_case(action)) {
+                                cx.layout.prefs.default_shortcut_overrides.remove(sc);
+                            }
+                        }
+                    }
+                    cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                    crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+                }
                 if let Err(e) = reg.unregister_pack(&id) {
                     self.plugin_import_error = Some(e);
                 } else {
@@ -311,4 +411,39 @@ impl<'a> Page<'a> {
 
         column(parts).spacing(8).into()
     }
+}
+
+
+fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::Shortcut> {
+    // Linux evdev scancode map for common keys.
+    fn scancode_for(name: &str) -> Option<u32> {
+        let n = name.trim().to_lowercase();
+        match n.as_str() {
+            "ctrl" | "control" => Some(29),
+            "shift" => Some(42),
+            "alt" => Some(56),
+            "logo" | "super" | "meta" => Some(125),
+            "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
+            "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
+            "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
+            "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
+            "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
+            "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
+            "y" => Some(21), "z" => Some(44),
+            "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
+            "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
+            "8" => Some(9), "9" => Some(10),
+            "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
+            "esc" | "escape" => Some(1),
+            _ => None,
+        }
+    }
+    let mut keys = Vec::new();
+    for part in combo.split('+') {
+        let sc = scancode_for(part)?;
+        let name = part.trim().to_string();
+        keys.push(dislarp_core::keybinds::Key { scancode: sc, name, trigger: None });
+    }
+    if keys.is_empty() { return None; }
+    dislarp_core::keybinds::Shortcut::new(keys)
 }

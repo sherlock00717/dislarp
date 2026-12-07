@@ -1556,6 +1556,20 @@ impl Theme {
 }
 
 /// A colour written `#rgb`, `#rrggbb` or `#rrggbbaa`.
+/// Whether a theme's text is readable against its chat background.
+pub fn contrast_ok(theme: &Theme) -> bool {
+    fn lum(c: Colour) -> f32 {
+        let r = c.red() as f32 / 255.0;
+        let g = c.green() as f32 / 255.0;
+        let b = c.blue() as f32 / 255.0;
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    let l1 = lum(theme.text);
+    let l2 = lum(theme.chat);
+    let (hi, lo) = if l1 > l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05) >= 4.5
+}
+
 pub fn parse(text: &str) -> Option<Colour> {
     let digits = text.trim().strip_prefix('#')?;
     if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {

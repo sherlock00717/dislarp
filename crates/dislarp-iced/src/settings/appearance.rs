@@ -1803,6 +1803,7 @@ impl<'a> Page<'a> {
             )
             .into(),
         );
+        rows.push(form::note(theme, "Background video: coming soon."));
         form::group(rows)
     }
 }
