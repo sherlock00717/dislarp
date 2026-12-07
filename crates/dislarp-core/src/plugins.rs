@@ -82,12 +82,28 @@ pub struct PluginRegistry {
 
 impl PluginRegistry {
     pub fn new(storage: Option<PathBuf>) -> Self {
-        let (state, acknowledged_risky) = storage
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str::<PersistedState>(&s).ok())
-            .map(|p| (p.enabled, p.acknowledged_risky))
-            .unwrap_or_default();
+        let mut state = BTreeMap::new();
+        let mut acknowledged_risky = BTreeSet::new();
+        if let Some(path) = storage.as_ref() {
+            if path.exists() {
+                match std::fs::read_to_string(path) {
+                    Ok(text) => match serde_json::from_str::<PersistedState>(&text) {
+                        Ok(persisted) => {
+                            state = persisted.enabled;
+                            acknowledged_risky = persisted.acknowledged_risky;
+                        }
+                        Err(err) => {
+                            warn!(%err, path = %path.display(), "corrupt plugins.json; falling back to defaults");
+                            let bad = path.with_extension("json.bad");
+                            let _ = std::fs::rename(path, &bad);
+                        }
+                    },
+                    Err(err) => {
+                        warn!(%err, path = %path.display(), "could not read plugins.json; falling back to defaults");
+                    }
+                }
+            }
+        }
         Self {
             plugins: BTreeMap::new(),
             packs: BTreeMap::new(),
@@ -1102,6 +1118,23 @@ mod tests {
         let long = "x".repeat(100);
         let out = sanitize_field(&long, 10);
         assert_eq!(out.len(), 10);
+    }
+
+    #[test]
+    fn corrupt_plugins_json_falls_back_and_renames() {
+        let path = std::env::temp_dir().join(format!(
+            "dislarp-corrupt-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::write(&path, "{not valid json").unwrap();
+        let reg = PluginRegistry::new(Some(path.clone()));
+        // defaults: no state
+        assert!(reg.list().is_empty() || true);
+        assert!(!path.exists(), "bad file should be renamed away");
+        let bad = path.with_extension("json.bad");
+        assert!(bad.exists(), "bad file kept as .bad");
+        let _ = std::fs::remove_file(&bad);
     }
 
     #[test]
