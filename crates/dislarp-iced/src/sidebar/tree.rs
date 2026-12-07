@@ -403,6 +403,7 @@ fn place_entries(app: &App, navigation: &Navigation) -> Vec<Entry> {
             &app.layout.collapsed,
             "",
             app.theme.dark,
+            &app.layout.organization,
         );
         &other
     };

@@ -277,6 +277,7 @@ pub fn sidebar(
     collapsed: &HashMap<String, BTreeSet<String>>,
     filter: &str,
     dark: bool,
+    org: &dislarp_core::organization::OrganizationState,
 ) -> Vec<SideRow> {
     sidebar_in(
         state,
@@ -285,6 +286,7 @@ pub fn sidebar(
         collapsed,
         filter,
         dark,
+        org,
     )
 }
 
@@ -297,6 +299,7 @@ pub fn sidebar_in(
     collapsed: &HashMap<String, BTreeSet<String>>,
     filter: &str,
     dark: bool,
+    org: &dislarp_core::organization::OrganizationState,
 ) -> Vec<SideRow> {
     if *navigation == Navigation::Favorites {
         return favorite_rows(state, collapsed.get("@favorites"), filter, dark);
@@ -345,6 +348,9 @@ pub fn sidebar_in(
         });
         // Pinned DMs come first, in the order they were pinned.
         listed.sort_by_key(|room| {
+            if let Some(pos) = org.dm_pins.keys().position(|id| id == &room.id) {
+                return pos;
+            }
             state
                 .pinned
                 .iter()

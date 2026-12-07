@@ -164,6 +164,7 @@ impl App {
             &self.layout.collapsed,
             &self.sidebar.filter,
             self.theme.dark,
+            &self.layout.organization,
         );
         if self.sidebar.rows != side {
             self.sidebar.rows = side;
