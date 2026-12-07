@@ -246,6 +246,14 @@ pub struct Settings {
     pub keybind_warning: Option<String>,
     /// Plugins registry (built-ins + imported packs).
     pub plugins: Option<PluginRegistry>,
+    /// Pending imported pack preview (install not yet confirmed).
+    pub plugin_preview: Option<dislarp_core::plugins::PluginPackManifest>,
+    /// Last plugin import error message.
+    pub plugin_import_error: Option<String>,
+    /// Paste buffer for importing a pack from JSON.
+    pub plugin_paste: String,
+    /// File path buffer for importing a pack from disk.
+    pub plugin_path: String,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -322,6 +330,7 @@ impl Settings {
             plugins: {
                 let mut r = PluginRegistry::new(Some(cx.client.root().join("plugins.json")));
                 register_builtins(&mut r);
+                r.restore_packs();
                 Some(r)
             },
             ..Self::default()
@@ -441,7 +450,7 @@ impl Settings {
             Event::Record(target, on) => self.record(target, on),
             Event::Heard(heard) => self.heard(heard, cx),
             Event::Keybind(event) => self.keybind_event(event, cx),
-            Event::Plugins(event) => self.plugins_event(event, cx),
+            Event::Plugins(event) => return self.plugins_event(event, cx),
             Event::Organization(event) => self.organization_event(event, cx),
         }
         Task::none()
