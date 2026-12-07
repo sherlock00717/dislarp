@@ -196,6 +196,23 @@ impl OrganizationState {
         let _ = self.add_channel_to_category("demo-cat", "demo-chan-1".into());
     }
 
+    /// Drop server ids that are no longer known (e.g. the account left the
+    /// server) from every folder, so no ghost entries remain.
+    pub fn prune_unknown_servers(&mut self, known: &[String]) {
+        for f in self.folders.values_mut() {
+            f.server_ids.retain(|s| known.contains(s));
+        }
+    }
+
+    /// Drop pinned DMs and category channel ids that are no longer known,
+    /// so no ghost entries remain.
+    pub fn prune_unknown_dm_channels(&mut self, known: &[String]) {
+        self.dm_pins.retain(|id, _| known.contains(id));
+        for cat in self.dm_categories.values_mut() {
+            cat.channel_ids.retain(|id| known.contains(id));
+        }
+    }
+
     // --- DM pins ---
     pub fn pin_dm(&mut self, channel_id: String, category: Option<String>) {
         self.dm_pins.insert(
@@ -355,6 +372,29 @@ mod tests {
         assert_eq!(s.dm_pins.keys().cloned().collect::<Vec<_>>(), vec!["demo-chan-1".to_string(), "demo-chan-2".to_string()]);
         assert_eq!(s.dm_categories["demo-cat"].name, "Demo");
         assert_eq!(s.dm_categories["demo-cat"].channel_ids, vec!["demo-chan-1".to_string()]);
+    }
+
+    #[test]
+    fn prune_unknown_servers_removes_ghosts() {
+        let mut s = OrganizationState::new();
+        s.create_folder("f1".into(), "Work".into());
+        s.add_server_to_folder("f1", "srv1".into()).unwrap();
+        s.add_server_to_folder("f1", "srv2".into()).unwrap();
+        s.prune_unknown_servers(&["srv1".to_string()]);
+        assert_eq!(s.folders["f1"].server_ids, vec!["srv1".to_string()]);
+    }
+
+    #[test]
+    fn prune_unknown_dm_channels_removes_ghosts() {
+        let mut s = OrganizationState::new();
+        s.pin_dm("chan1".into(), None);
+        s.pin_dm("chan2".into(), None);
+        s.create_dm_category("c1".into(), "Cat".into());
+        s.add_channel_to_category("c1", "chan2".into()).unwrap();
+        s.prune_unknown_dm_channels(&["chan1".to_string()]);
+        assert!(!s.dm_pins.contains_key("chan2"));
+        assert!(s.dm_pins.contains_key("chan1"));
+        assert!(s.dm_categories["c1"].channel_ids.is_empty());
     }
 
     #[test]
