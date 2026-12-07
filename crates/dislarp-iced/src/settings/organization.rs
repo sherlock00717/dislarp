@@ -1,7 +1,7 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
 use dislarp_core::application::Action;
-use dislarp_core::organization::OrganizationState;
+use dislarp_core::organization::{OrganizationState, SortMode};
 use iced::{Element, Length, widget::{column, row, text, button, text_input}};
 
 use super::{Event as SettingsEvent, Page, Settings};
@@ -11,6 +11,9 @@ use crate::{app::Message, form, ctx::Cx};
 pub enum Event {
     CreateFolder,
     SeedDemo,
+    PinDm(String),
+    SetDmSort(SortMode),
+    SetServerSort(SortMode),
     RenameFolder(String, String),
     DeleteFolder(String),
     AddServerToFolder(String, String),
@@ -34,6 +37,18 @@ impl Settings {
             }
             Event::SeedDemo => {
                 cx.layout.organization.seed_demo();
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::PinDm(channel_id) => {
+                cx.layout.organization.pin_dm(channel_id, None);
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::SetDmSort(mode) => {
+                cx.layout.organization.dm_sort = mode;
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::SetServerSort(mode) => {
+                cx.layout.organization.server_sort = mode;
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RenameFolder(id, name) if !name.trim().is_empty() => {
@@ -115,6 +130,23 @@ impl<'a> Page<'a> {
                 .into(),
         );
 
+        // Sorting
+        parts.push(text("Sorting").size(15).color(theme.text).into());
+        parts.push(text("DM sort").size(12).color(theme.muted).into());
+        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread, SortMode::Manual] {
+            let label = format!("{:?}", mode);
+            let btn = button(text(label).size(11))
+                .on_press(crate::app::settings(SettingsEvent::Organization(Event::SetDmSort(mode))));
+            parts.push(btn.into());
+        }
+        parts.push(text("Server sort").size(12).color(theme.muted).into());
+        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread, SortMode::Manual] {
+            let label = format!("{:?}", mode);
+            let btn = button(text(label).size(11))
+                .on_press(crate::app::settings(SettingsEvent::Organization(Event::SetServerSort(mode))));
+            parts.push(btn.into());
+        }
+
         // Server folders
         parts.push(text("Server Folders").size(15).color(theme.text).into());
         let add = button(text("Add folder").size(13))
@@ -172,13 +204,20 @@ impl<'a> Page<'a> {
             }
         }
 
-        // DM pins
+        // DM pins: list real DMs with Pin/Unpin
         parts.push(text("Pinned DMs").size(15).color(theme.text).into());
-        for (ch, _) in &org.dm_pins {
-            let ch = ch.clone();
-            let unp = button(text("Unpin").size(12))
-                .on_press(crate::app::settings(SettingsEvent::Organization(Event::UnpinDm(ch.clone()))));
-            parts.push(row![text(ch.clone()).size(13).color(theme.text), unp].spacing(6).into());
+        for room in state.rooms.iter().filter(|r| r.direct) {
+            let ch = room.id.clone();
+            let name = room.name.clone();
+            let pinned = org.is_pinned(&ch);
+            let btn = if pinned {
+                button(text("Unpin").size(12))
+                    .on_press(crate::app::settings(SettingsEvent::Organization(Event::UnpinDm(ch.clone()))))
+            } else {
+                button(text("Pin").size(12))
+                    .on_press(crate::app::settings(SettingsEvent::Organization(Event::PinDm(ch.clone()))))
+            };
+            parts.push(row![text(format!("{} ({})", name, ch)).size(13).color(theme.text), btn].spacing(6).into());
         }
 
         // DM categories

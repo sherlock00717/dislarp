@@ -346,16 +346,35 @@ pub fn sidebar_in(
         listed.retain(|room| {
             !room.request && room.category != discord::REQUESTS && room.category != discord::SPAM
         });
-        // Pinned DMs come first, in the order they were pinned.
-        listed.sort_by_key(|room| {
-            if let Some(pos) = org.dm_pins.keys().position(|id| id == &room.id) {
-                return pos;
+        // Pinned DMs come first, in the order they were pinned; the rest
+        // follow the configured DM sort mode.
+        listed.sort_by(|a, b| {
+            let a_org = org.dm_pins.keys().position(|id| id == &a.id);
+            let b_org = org.dm_pins.keys().position(|id| id == &b.id);
+            match (a_org, b_org) {
+                (Some(x), Some(y)) => return x.cmp(&y),
+                (Some(_), None) => return std::cmp::Ordering::Less,
+                (None, Some(_)) => return std::cmp::Ordering::Greater,
+                (None, None) => {}
             }
-            state
-                .pinned
-                .iter()
-                .position(|id| *id == room.id)
-                .unwrap_or(usize::MAX)
+            let a_state = state.pinned.iter().position(|id| *id == a.id);
+            let b_state = state.pinned.iter().position(|id| *id == b.id);
+            match (a_state, b_state) {
+                (Some(x), Some(y)) => return x.cmp(&y),
+                (Some(_), None) => return std::cmp::Ordering::Less,
+                (None, Some(_)) => return std::cmp::Ordering::Greater,
+                (None, None) => {}
+            }
+            match org.dm_sort {
+                dislarp_core::organization::SortMode::Name => {
+                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
+                }
+                dislarp_core::organization::SortMode::Unread => b.unread.cmp(&a.unread),
+                dislarp_core::organization::SortMode::Recent
+                | dislarp_core::organization::SortMode::Manual => {
+                    std::cmp::Ordering::Equal
+                }
+            }
         });
     }
     let server = match navigation {

@@ -1116,6 +1116,13 @@ fn topbar_server_workspaces(
                     groups.push((key, vec![server]));
                 }
             }
+            if org.server_sort == dislarp_core::organization::SortMode::Name {
+                groups.sort_by(|a, b| {
+                    let la = org.folders.get(&a.0).map(|f| f.name.clone()).unwrap_or_else(|| a.1.last().expect("group").id.clone());
+                    let lb = org.folders.get(&b.0).map(|f| f.name.clone()).unwrap_or_else(|| b.1.last().expect("group").id.clone());
+                    la.to_lowercase().cmp(&lb.to_lowercase())
+                });
+            }
             for (key, group) in groups {
                 let label = org
                     .folders
