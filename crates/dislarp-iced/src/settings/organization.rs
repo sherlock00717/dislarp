@@ -1,8 +1,7 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
 use dislarp_core::organization::OrganizationState;
-use iced::{Element, Length, widget::{column, row, text, button, container, text_input}};
-use iced::widget::Space;
+use iced::{Element, Length, widget::{column, row, text, button}};
 
 use super::{Event as SettingsEvent, Page, Settings};
 use crate::{app::Message, form, ctx::Cx};
@@ -63,6 +62,7 @@ impl Settings {
                 let _ = cx.layout.organization.move_folder(&id, index);
                 cx.keep("organization", &cx.layout.organization);
             }
+            // Not yet wired: the page has no rename or add-server input.
             Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
@@ -109,7 +109,7 @@ impl<'a> Page<'a> {
         for (idx, fid) in org.folder_order.iter().enumerate() {
             if let Some(f) = org.folders.get(fid) {
                 let id = fid.clone();
-                let name = f.name.clone();
+                parts.push(text(f.name.clone()).size(14).color(theme.text).into());
                 // servers list with remove
                 for sid in &f.server_ids {
                     let sid = sid.clone();
