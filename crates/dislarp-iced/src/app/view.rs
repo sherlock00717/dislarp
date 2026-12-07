@@ -1037,7 +1037,7 @@ fn theme_topbar(app: &App) -> Option<Element<'_, Message>> {
             current,
         ));
     }
-    let spaces = topbar_server_workspaces(&state.servers, current_server, bar.from);
+    let spaces = topbar_server_workspaces(&state.servers, current_server, bar.from, &app.layout.organization);
     for (index, (server, selected)) in spaces.into_iter().take(bar.workspaces as usize).enumerate()
     {
         workspaces = workspaces.push(topbar_workspace(
@@ -1092,6 +1092,7 @@ fn topbar_server_workspaces(
     servers: &[std::sync::Arc<dislarp_core::chat::ChatServer>],
     current: Option<&str>,
     from: dislarp_core::themes::chrome::Workspaces,
+    org: &dislarp_core::organization::OrganizationState,
 ) -> Vec<(String, bool)> {
     let mut spaces = Vec::new();
     match from {
@@ -1103,26 +1104,47 @@ fn topbar_server_workspaces(
             );
         }
         dislarp_core::themes::chrome::Workspaces::Folders => {
-            let mut servers = servers.iter().peekable();
-            while let Some(server) = servers.next() {
-                let Some(folder) = &server.folder else {
-                    spaces.push((server.id.clone(), current == Some(server.id.as_str())));
-                    continue;
-                };
-                let mut target = server;
-                let mut selected = current == Some(server.id.as_str());
-                while let Some(next) = servers.next_if(|next| next.folder.as_ref() == Some(folder))
-                {
-                    if current == Some(next.id.as_str()) {
-                        target = next;
-                        selected = true;
-                    }
+            // Group by the local organization's folder when the server is
+            // in one, otherwise by the Discord folder.
+            let mut groups: Vec<(String, Vec<&std::sync::Arc<dislarp_core::chat::ChatServer>>)> =
+                Vec::new();
+            for server in servers {
+                let key = effective_folder_key(server, org);
+                if let Some((_, list)) = groups.iter_mut().find(|(k, _)| *k == key) {
+                    list.push(server);
+                } else {
+                    groups.push((key, vec![server]));
                 }
-                spaces.push((target.id.clone(), selected));
+            }
+            for (key, group) in groups {
+                let label = org
+                    .folders
+                    .get(&key)
+                    .map(|f| f.name.clone())
+                    .unwrap_or_else(|| group.last().expect("group").id.clone());
+                let selected = group.iter().any(|s| current == Some(s.id.as_str()));
+                spaces.push((label, selected));
             }
         }
     }
     spaces
+}
+
+/// The folder a server belongs to: the local organization's folder if the
+/// server is in one, otherwise the Discord folder.
+fn effective_folder_key(
+    server: &std::sync::Arc<dislarp_core::chat::ChatServer>,
+    org: &dislarp_core::organization::OrganizationState,
+) -> String {
+    let ids = org.folders_containing_server(&server.id);
+    if let Some(id) = ids.first() {
+        return id.clone();
+    }
+    server
+        .folder
+        .as_ref()
+        .map(|f| f.id.clone())
+        .unwrap_or_else(|| server.id.clone())
 }
 
 /// One top-bar workspace, with the current workspace's checked underline
@@ -1224,13 +1246,30 @@ mod chrome_tests {
             std::sync::Arc::new(server("b", Some(("folder", "Folder")))),
             std::sync::Arc::new(server("c", None)),
         ];
+        let org = dislarp_core::organization::OrganizationState::new();
         assert_eq!(
-            topbar_server_workspaces(&servers, Some("b"), Workspaces::Folders),
+            topbar_server_workspaces(&servers, Some("b"), Workspaces::Folders, &org),
             [("b".into(), true), ("c".into(), false)]
         );
         assert_eq!(
-            topbar_server_workspaces(&servers, Some("b"), Workspaces::Servers),
+            topbar_server_workspaces(&servers, Some("b"), Workspaces::Servers, &org),
             [("a".into(), false), ("b".into(), true), ("c".into(), false)]
+        );
+    }
+
+    #[test]
+    fn folder_workspaces_use_local_organization_folders() {
+        let mut org = dislarp_core::organization::OrganizationState::new();
+        org.create_folder("local".into(), "Local".into());
+        org.add_server_to_folder("local", "a".into()).unwrap();
+        let servers = [
+            std::sync::Arc::new(server("a", None)),
+            std::sync::Arc::new(server("b", Some(("folder", "Folder")))),
+            std::sync::Arc::new(server("c", None)),
+        ];
+        assert_eq!(
+            topbar_server_workspaces(&servers, None, Workspaces::Folders, &org),
+            [("Local".into(), false), ("b".into(), false), ("c".into(), false)]
         );
     }
 }
