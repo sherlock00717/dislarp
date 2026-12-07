@@ -12,11 +12,16 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use tracing::{error, info, warn};
 
+/// Maximum size (bytes) of a single imported plugin pack.
+pub const MAX_PACK_BYTES: usize = 256 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PluginClass {
     Safe,
     Privacy,
     Risky,
+    /// Data-only imported pack (app-assigned; never declared by the pack).
+    Pack,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +33,7 @@ pub enum PluginPermission {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginManifest {
     pub id: String,
     pub name: String,
@@ -62,6 +68,8 @@ struct PersistedState {
     enabled: BTreeMap<String, bool>,
     #[serde(default)]
     acknowledged_risky: BTreeSet<String>,
+    #[serde(default)]
+    packs: Vec<PluginPackManifest>,
 }
 
 pub struct PluginRegistry {
@@ -86,6 +94,21 @@ impl PluginRegistry {
             state,
             acknowledged_risky,
             storage,
+        }
+    }
+
+    /// Restore imported packs persisted in storage. Call after register_builtins
+    /// so built-ins take precedence and pack ids cannot shadow them.
+    pub fn restore_packs(&mut self) {
+        let packs = self
+            .storage
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|s| serde_json::from_str::<PersistedState>(&s).ok())
+            .map(|p| p.packs)
+            .unwrap_or_default();
+        for pack in packs {
+            let _ = self.register_pack(pack);
         }
     }
 
@@ -214,13 +237,18 @@ impl PluginRegistry {
             let data = PersistedState {
                 enabled: self.state.clone(),
                 acknowledged_risky: self.acknowledged_risky.clone(),
+                packs: self.packs.values().cloned().collect(),
             };
             if let Ok(json) = serde_json::to_string_pretty(&data) {
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                if let Err(e) = std::fs::write(path, json) {
-                    warn!("could not persist plugin state: {e}");
+                // Atomic write: temp file then rename.
+                let tmp = path.with_extension("json.tmp");
+                if std::fs::write(&tmp, &json).is_ok() {
+                    let _ = std::fs::rename(&tmp, path);
+                } else {
+                    let _ = std::fs::write(path, json);
                 }
             }
         }
@@ -237,9 +265,12 @@ impl PluginRegistry {
 
     /// Register a data-only plugin pack, adding each of its manifests as a
     /// built-in (manifest-driven) plugin.
-    pub fn register_pack(&mut self, pack: PluginPackManifest) -> Result<String, String> {
+    pub fn register_pack(&mut self, mut pack: PluginPackManifest) -> Result<String, String> {
         if pack.id.trim().is_empty() {
             return Err("plugin pack id must not be empty".to_string());
+        }
+        if pack.name.trim().is_empty() {
+            return Err("plugin pack name must not be empty".to_string());
         }
         if pack.plugins.is_empty() {
             return Err(format!("plugin pack {} has no plugins", pack.id));
@@ -247,27 +278,80 @@ impl PluginRegistry {
         if self.packs.contains_key(&pack.id) {
             return Err(format!("plugin pack already registered: {}", pack.id));
         }
+        // Reject duplicate plugin ids within the pack.
+        let mut seen = std::collections::BTreeSet::new();
         for plugin in &pack.plugins {
+            if !seen.insert(plugin.id.clone()) {
+                return Err(format!("duplicate plugin id in pack: {}", plugin.id));
+            }
             if self.plugins.contains_key(&plugin.id) {
                 return Err(format!("plugin already registered: {}", plugin.id));
             }
+            // v1 packs may only ship theme/keybind content: Ui permission only.
+            for perm in &plugin.permissions {
+                if !matches!(perm, PluginPermission::Ui) {
+                    return Err(format!(
+                        "v1 packs may only ship theme/keybind content (Ui permission); plugin '{}' requires {:?}",
+                        plugin.id, perm
+                    ));
+                }
+            }
+        }
+        // The app (not the pack) decides the risk class and default state.
+        for plugin in &mut pack.plugins {
+            plugin.class = PluginClass::Pack;
+            plugin.enabled_by_default = false;
         }
         for plugin in &pack.plugins {
             self.register(Box::new(SimplePlugin::new(plugin.clone())));
         }
         let id = pack.id.clone();
         self.packs.insert(id.clone(), pack);
+        self.persist();
         Ok(id)
+    }
+
+    /// Remove a previously imported pack (and its plugins). Built-ins are
+    /// never removable through this path.
+    pub fn unregister_pack(&mut self, id: &str) -> Result<(), String> {
+        let pack = self
+            .packs
+            .remove(id)
+            .ok_or_else(|| format!("unknown plugin pack {id}"))?;
+        for plugin in &pack.plugins {
+            self.plugins.remove(&plugin.id);
+            self.state.remove(&plugin.id);
+        }
+        self.persist();
+        Ok(())
     }
 
     /// Import a data-only plugin pack from a JSON string.
     pub fn import_pack_str(&mut self, json: &str) -> Result<String, String> {
-        let pack = parse_plugin_pack(json)?;
+        if json.len() > MAX_PACK_BYTES {
+            return Err(format!(
+                "plugin pack too large: {} bytes (max {})",
+                json.len(),
+                MAX_PACK_BYTES
+            ));
+        }
+        let pack = parse_plugin_pack_str(json)?;
+        // Sanitize text fields: cap length and strip control characters.
+        // (Done in parse? We'll sanitize here on the manifest.)
         self.register_pack(pack)
     }
 
     /// Import a data-only plugin pack from a file on disk.
     pub fn import_pack_file(&mut self, path: &Path) -> Result<String, String> {
+        let meta = std::fs::metadata(path)
+            .map_err(|e| format!("could not stat plugin pack {}: {e}", path.display()))?;
+        if meta.len() as usize > MAX_PACK_BYTES {
+            return Err(format!(
+                "plugin pack too large: {} bytes (max {})",
+                meta.len(),
+                MAX_PACK_BYTES
+            ));
+        }
         let json = std::fs::read_to_string(path)
             .map_err(|e| format!("could not read plugin pack {}: {e}", path.display()))?;
         self.import_pack_str(&json)
@@ -275,6 +359,13 @@ impl PluginRegistry {
 
     /// Import a data-only plugin pack from already-downloaded bytes.
     pub fn import_pack_bytes(&mut self, bytes: &[u8]) -> Result<String, String> {
+        if bytes.len() > MAX_PACK_BYTES {
+            return Err(format!(
+                "plugin pack too large: {} bytes (max {})",
+                bytes.len(),
+                MAX_PACK_BYTES
+            ));
+        }
         let json = std::str::from_utf8(bytes)
             .map_err(|e| format!("plugin pack is not valid UTF-8: {e}"))?;
         self.import_pack_str(json)
@@ -477,10 +568,13 @@ fn remaining_manifests() -> Vec<PluginManifest> {
 /// A data-only plugin pack: a manifest describing one or more plugins without
 /// any compiled native code.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PluginPackManifest {
     pub id: String,
     pub name: String,
     pub version: String,
+    #[serde(default)]
+    pub author: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
@@ -495,24 +589,54 @@ enum PluginPackInput {
     Bare(Vec<PluginManifest>),
 }
 
-fn parse_plugin_pack(json: &str) -> Result<PluginPackManifest, String> {
+pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
     let input: PluginPackInput =
         serde_json::from_str(json).map_err(|e| format!("invalid plugin pack JSON: {e}"))?;
-    match input {
-        PluginPackInput::Wrapped(pack) => Ok(pack),
+    let mut pack = match input {
+        PluginPackInput::Wrapped(pack) => pack,
         PluginPackInput::Bare(plugins) => {
             if plugins.is_empty() {
                 return Err("plugin pack must contain at least one plugin".to_string());
             }
-            Ok(PluginPackManifest {
+            PluginPackManifest {
                 id: "imported-pack".to_string(),
                 name: "Imported Pack".to_string(),
                 version: "1.0.0".to_string(),
+                author: None,
                 description: None,
                 sha256: None,
                 plugins,
-            })
+            }
         }
+    };
+    // Sanitize untrusted text fields: cap length and strip control chars.
+    pack.id = sanitize_field(&pack.id, 64);
+    pack.name = sanitize_field(&pack.name, 128);
+    pack.version = sanitize_field(&pack.version, 32);
+    pack.author = pack.author.map(|a| sanitize_field(&a, 128));
+    pack.description = pack.description.map(|d| sanitize_field(&d, 512));
+    for p in &mut pack.plugins {
+        p.id = sanitize_field(&p.id, 64);
+        p.name = sanitize_field(&p.name, 128);
+        p.version = sanitize_field(&p.version, 32);
+    }
+    if pack.id.trim().is_empty() || pack.name.trim().is_empty() {
+        return Err("plugin pack id/name must not be empty".to_string());
+    }
+    Ok(pack)
+}
+
+/// Sanitize an untrusted text field: strip control characters and cap length.
+pub fn sanitize_field(input: &str, max: usize) -> String {
+    let cleaned: String = input.chars().filter(|c| !c.is_control()).collect();
+    if cleaned.len() <= max {
+        cleaned
+    } else {
+        let mut end = max;
+        while !cleaned.is_char_boundary(end) && end > 0 {
+            end -= 1;
+        }
+        cleaned[..end].to_string()
     }
 }
 
@@ -779,5 +903,125 @@ mod tests {
         reg.import_pack_file(&path).unwrap();
         assert!(reg.list().iter().any(|m| m.id == "file-plugin"));
         let _ = std::fs::remove_file(&path);
+
+    #[test]
+    fn pack_size_limit_enforced() {
+        let mut reg = PluginRegistry::new(None);
+        let big = "a".repeat(MAX_PACK_BYTES + 1);
+        let json = format!(r#"{{"id":"big","name":"Big","version":"1.0.0","plugins":[{{"id":"p","name":"P","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}}]}}"#);
+        // size limit on import_pack_str via length of json not enough; test import_pack_bytes with oversized
+        let oversized = vec![b' '; MAX_PACK_BYTES + 1];
+        assert!(reg.import_pack_bytes(&oversized).is_err());
+        let _ = big;
+        let _ = json;
+    }
+
+    #[test]
+    fn pack_rejects_unknown_fields() {
+        let json = r#"{"id":"uf","name":"UF","version":"1.0.0","foo":"bar","plugins":[{"id":"p","name":"P","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        assert!(reg.import_pack_str(json).is_err());
+    }
+
+    #[test]
+    fn pack_rejects_duplicate_plugin_ids() {
+        let json = r#"{"id":"dup","name":"Dup","version":"1.0.0","plugins":[
+            {"id":"p","name":"P","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false},
+            {"id":"p","name":"P2","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}
+        ]}"#;
+        let mut reg = PluginRegistry::new(None);
+        assert!(reg.import_pack_str(json).is_err());
+    }
+
+    #[test]
+    fn pack_cannot_overwrite_builtin() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        let json = r#"{"id":"ow","name":"OW","version":"1.0.0","plugins":[{"id":"direct-file-download","name":"Dup","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+        assert!(reg.import_pack_str(json).is_err());
+    }
+
+    #[test]
+    fn pack_rejects_malformed() {
+        let mut reg = PluginRegistry::new(None);
+        assert!(reg.import_pack_str("{not json").is_err());
+        assert!(reg.import_pack_file(std::path::Path::new("/no/such/file.json")).is_err());
+    }
+
+    #[test]
+    fn pack_rejects_non_theme_keybind_content() {
+        let json = r#"{"id":"net","name":"Net","version":"1.0.0","plugins":[{"id":"n","name":"N","version":"1.0.0","class":"Safe","permissions":["Network"],"enabled_by_default":false}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        assert!(reg.import_pack_str(json).is_err());
+    }
+
+    #[test]
+    fn pack_import_twice_rejected() {
+        let json = r#"{"id":"twice","name":"Twice","version":"1.0.0","plugins":[{"id":"t","name":"T","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        reg.import_pack_str(json).unwrap();
+        assert!(reg.import_pack_str(json).is_err());
+    }
+
+    #[test]
+    fn remove_pack_works_packs_only() {
+        let json = r#"{"id":"rm","name":"Rm","version":"1.0.0","plugins":[{"id":"r","name":"R","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        reg.import_pack_str(json).unwrap();
+        assert!(reg.unregister_pack("rm").is_ok());
+        assert!(reg.packs().iter().all(|p| p.id != "rm"));
+        // built-in cannot be removed
+        let mut reg2 = PluginRegistry::new(None);
+        register_builtins(&mut reg2);
+        assert!(reg2.unregister_pack("direct-file-download").is_err());
+    }
+
+    #[test]
+    fn pack_normalizes_class_to_pack() {
+        let json = r#"{"id":"norm","name":"Norm","version":"1.0.0","plugins":[{"id":"np","name":"NP","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":true}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        reg.import_pack_str(json).unwrap();
+        let list = reg.list();
+        let m = list.iter().find(|m| m.id == "np").unwrap();
+        assert_eq!(m.class, PluginClass::Pack);
+        assert!(!reg.is_enabled("np"));
+    }
+
+    #[test]
+    fn sanitize_field_strips_control_and_caps() {
+        let s = sanitize_field("ab\x00c\n", 2);
+        assert_eq!(s, "ab");
+        let long = "x".repeat(100);
+        let out = sanitize_field(&long, 10);
+        assert_eq!(out.len(), 10);
+    }
+
+    #[test]
+    fn pack_persists_and_restores() {
+        let path = std::env::temp_dir().join(format!("dislarp-packs-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut reg = PluginRegistry::new(Some(path.clone()));
+            register_builtins(&mut reg);
+            let json = r#"{"id":"persist","name":"Persist","version":"1.0.0","plugins":[{"id":"pp","name":"PP","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+            reg.import_pack_str(json).unwrap();
+        }
+        let mut reg = PluginRegistry::new(Some(path.clone()));
+        register_builtins(&mut reg);
+        reg.restore_packs();
+        assert!(reg.packs().iter().any(|p| p.id == "persist"));
+        assert!(reg.list().iter().any(|m| m.id == "pp"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pack_import_twice_rejected_cleanly() {
+        let json = r#"{"id":"twice2","name":"Twice2","version":"1.0.0","plugins":[{"id":"t2","name":"T2","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}]}"#;
+        let mut reg = PluginRegistry::new(None);
+        assert!(reg.import_pack_str(json).is_ok());
+        let err = reg.import_pack_str(json).unwrap_err();
+        assert!(err.contains("already registered") || err.contains("already"));
+    }
+
     }
 }
