@@ -7,8 +7,7 @@
 //! permission) only.
 
 use dislarp_core::plugins::{
-    PluginClass, PluginRegistry, register_builtins, MAX_PACK_BYTES,
-    sanitize_field,
+    MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field,
 };
 use iced::{
     Element, Task,
@@ -46,14 +45,20 @@ impl Settings {
             register_builtins(&mut cx.plugins);
             cx.plugins.restore_packs();
         }
-        let reg = &mut cx.plugins;
         match event {
             Event::Toggle(id, on) => {
                 if on {
-                    if cx.plugins.list().iter().any(|m| m.id == id && m.class == PluginClass::Risky) {
+                    if cx
+                        .plugins
+                        .list()
+                        .iter()
+                        .any(|m| m.id == id && m.class == PluginClass::Risky)
+                    {
                         tracing::warn!(plugin = %id, "risky plugin blocked until Slice 9");
-                        self.plugin_import_error =
-                            Some(format!("'{}' is a Risky plugin and is disabled until Slice 9.", id));
+                        self.plugin_import_error = Some(format!(
+                            "'{}' is a Risky plugin and is disabled until Slice 9.",
+                            id
+                        ));
                     } else if let Err(e) = cx.plugins.enable(&id) {
                         tracing::warn!(%e, plugin = %id, "plugin enable failed");
                         self.plugin_import_error = Some(e);
@@ -71,9 +76,7 @@ impl Settings {
                             .await
                             .map(|f| f.path().to_string_lossy().into_owned())
                     },
-                    |path| {
-                        crate::app::settings(SettingsEvent::Plugins(Event::FileChosen(path)))
-                    },
+                    |path| crate::app::settings(SettingsEvent::Plugins(Event::FileChosen(path))),
                 );
             }
             Event::FileChosen(path) => {
@@ -95,22 +98,30 @@ impl Settings {
             Event::PreviewConfirm => {
                 if let Some(pack) = self.plugin_preview.take() {
                     // Validate kind-specific content before install.
-                    let mut apply_err: Option<String> = None;
+                    let apply_err: Option<String> = None;
                     // Apply side effects based on kind.
                     match pack.kind {
                         dislarp_core::plugins::PackKind::Theme => {
                             if let Some(t) = &pack.theme {
                                 // Build a Custom theme.
-                                let base = dislarp_core::theme::find(&t.base).unwrap_or(&dislarp_core::theme::YAP_BUILT_IN);
+                                let base = dislarp_core::theme::find(&t.base)
+                                    .unwrap_or(&dislarp_core::theme::YAP_BUILT_IN);
                                 let mut theme = base.theme;
-                                if let Some(dark) = t.dark { theme.dark = dark; }
+                                if let Some(dark) = t.dark {
+                                    theme.dark = dark;
+                                }
                                 let mut parts = dislarp_core::theme::Parts::default();
                                 for (token, value) in &t.colours {
                                     if let Some(colour) = dislarp_core::theme::parse(value) {
                                         if let Some(idx) = dislarp_core::theme::token_index(token) {
-                                            if let Some(slot) = theme.colour_mut(idx) { *slot = colour; }
+                                            if let Some(slot) = theme.colour_mut(idx) {
+                                                *slot = colour;
+                                            }
                                         } else if let Some(slot) = parts.own_mut(
-                                            dislarp_core::theme::Parts::TOKENS.iter().position(|p| p == token).unwrap_or(usize::MAX)
+                                            dislarp_core::theme::Parts::TOKENS
+                                                .iter()
+                                                .position(|p| p == token)
+                                                .unwrap_or(usize::MAX),
                                         ) {
                                             *slot = Some(colour);
                                         }
@@ -119,7 +130,11 @@ impl Settings {
                                 let id = dislarp_core::theme::new_id(&cx.themes.custom);
                                 cx.themes.custom.push(dislarp_core::theme::Custom {
                                     id: id.clone(),
-                                    name: if t.name.trim().is_empty() { pack.name.clone() } else { t.name.clone() },
+                                    name: if t.name.trim().is_empty() {
+                                        pack.name.clone()
+                                    } else {
+                                        t.name.clone()
+                                    },
                                     base: base.id,
                                     theme,
                                     parts,
@@ -131,7 +146,10 @@ impl Settings {
                                 // contrast warning
                                 let last = cx.themes.custom.last().unwrap();
                                 if !dislarp_core::theme::contrast_ok(&last.theme) {
-                                    self.plugin_import_error = Some("Warning: imported theme may be unreadable (low contrast).".to_string());
+                                    self.plugin_import_error = Some(
+                                        "Warning: imported theme may be unreadable (low contrast)."
+                                            .to_string(),
+                                    );
                                 }
                                 cx.plugins.set_pack_installed_theme(&pack.id, Some(id));
                             }
@@ -143,8 +161,11 @@ impl Settings {
                                 let mut conflicts = Vec::new();
                                 for (action, combo) in kb {
                                     // map action name to iced Shortcut
-                                    let shortcut = crate::shortcuts::Shortcut::ALL.iter()
-                                        .find(|s| s.label().eq_ignore_ascii_case(action) || format!("{:?}", s).eq_ignore_ascii_case(action));
+                                    let shortcut =
+                                        crate::shortcuts::Shortcut::ALL.iter().find(|s| {
+                                            s.label().eq_ignore_ascii_case(action)
+                                                || format!("{:?}", s).eq_ignore_ascii_case(action)
+                                        });
                                     if shortcut.is_none() {
                                         conflicts.push(format!("unknown action '{}'", action));
                                         continue;
@@ -152,17 +173,28 @@ impl Settings {
                                     let sc = shortcut.unwrap();
                                     // parse combo into a core Shortcut (best-effort, Linux scancodes)
                                     if let Some(core_sc) = parse_combo_to_core_shortcut(combo) {
-                                        cx.layout.prefs.default_shortcut_overrides.insert(*sc, core_sc);
+                                        cx.layout
+                                            .prefs
+                                            .default_shortcut_overrides
+                                            .insert(*sc, core_sc);
                                         applied.push(format!("{}={}", action, combo));
                                     } else {
                                         conflicts.push(format!("unparseable combo '{}'", combo));
                                     }
                                 }
                                 if !conflicts.is_empty() {
-                                    self.plugin_import_error = Some(format!("Conflicts/warnings: {}", conflicts.join("; ")));
+                                    self.plugin_import_error = Some(format!(
+                                        "Conflicts/warnings: {}",
+                                        conflicts.join("; ")
+                                    ));
                                 }
-                                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
-                                crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
+                                cx.keep(
+                                    "default_shortcut_overrides",
+                                    &cx.layout.prefs.default_shortcut_overrides,
+                                );
+                                crate::shortcuts::set_overrides(
+                                    &cx.layout.prefs.default_shortcut_overrides,
+                                );
                                 cx.plugins.set_pack_installed_keybinds(&pack.id, applied);
                             }
                         }
@@ -198,13 +230,18 @@ impl Settings {
                     // Remove keybind overrides applied by this pack.
                     for entry in &p.installed_keybinds {
                         if let Some((action, _)) = entry.split_once('=') {
-                            if let Some(sc) = crate::shortcuts::Shortcut::ALL.iter()
-                                .find(|s| s.label().eq_ignore_ascii_case(action) || format!("{:?}", s).eq_ignore_ascii_case(action)) {
+                            if let Some(sc) = crate::shortcuts::Shortcut::ALL.iter().find(|s| {
+                                s.label().eq_ignore_ascii_case(action)
+                                    || format!("{:?}", s).eq_ignore_ascii_case(action)
+                            }) {
                                 cx.layout.prefs.default_shortcut_overrides.remove(sc);
                             }
                         }
                     }
-                    cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                    cx.keep(
+                        "default_shortcut_overrides",
+                        &cx.layout.prefs.default_shortcut_overrides,
+                    );
                     crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
                 }
                 if let Err(e) = cx.plugins.unregister_pack(&id) {
@@ -278,13 +315,17 @@ impl<'a> Page<'a> {
         parts.push(text("Import a pack").size(14).color(theme.text).into());
         parts.push(
             row![
-                button(text("Choose file…").size(12))
-                    .on_press(crate::app::settings(SettingsEvent::Plugins(Event::ImportFile))),
+                button(text("Choose file…").size(12)).on_press(crate::app::settings(
+                    SettingsEvent::Plugins(Event::ImportFile)
+                )),
                 form::field(theme, "plugin-path", "File path", &self.s.plugin_path)
-                    .on_input(|v| crate::app::settings(SettingsEvent::Plugins(Event::ImportPath(v))))
+                    .on_input(
+                        |v| crate::app::settings(SettingsEvent::Plugins(Event::ImportPath(v)))
+                    )
                     .width(iced::Length::Fill),
-                button(text("Load").size(12))
-                    .on_press(crate::app::settings(SettingsEvent::Plugins(Event::LoadPath))),
+                button(text("Load").size(12)).on_press(crate::app::settings(
+                    SettingsEvent::Plugins(Event::LoadPath)
+                )),
             ]
             .spacing(6)
             .into(),
@@ -314,36 +355,99 @@ impl<'a> Page<'a> {
             let desc = pack.description.clone().map(|d| sanitize_field(&d, 512));
             let ver = sanitize_field(&pack.version, 32);
             let sha = pack.sha256.clone().unwrap_or_else(|| "—".to_string());
-            parts.push(text(format!("Name: {}", name)).size(13).color(theme.text).into());
-            parts.push(text(format!("Author: {}", author.unwrap_or_else(|| "—".to_string()))).size(13).color(theme.text).into());
-            parts.push(text(format!("Version: {}", ver)).size(13).color(theme.text).into());
+            parts.push(
+                text(format!("Name: {}", name))
+                    .size(13)
+                    .color(theme.text)
+                    .into(),
+            );
+            parts.push(
+                text(format!(
+                    "Author: {}",
+                    author.unwrap_or_else(|| "—".to_string())
+                ))
+                .size(13)
+                .color(theme.text)
+                .into(),
+            );
+            parts.push(
+                text(format!("Version: {}", ver))
+                    .size(13)
+                    .color(theme.text)
+                    .into(),
+            );
             if let Some(d) = desc {
-                parts.push(text(format!("Description: {}", d)).size(13).color(theme.text).into());
+                parts.push(
+                    text(format!("Description: {}", d))
+                        .size(13)
+                        .color(theme.text)
+                        .into(),
+                );
             }
-            parts.push(text(format!("SHA-256: {}", sha)).size(12).color(theme.muted).into());
+            parts.push(
+                text(format!("SHA-256: {}", sha))
+                    .size(12)
+                    .color(theme.muted)
+                    .into(),
+            );
             // Show what a keybind pack changes and any skipped bindings.
             if pack.kind == dislarp_core::plugins::PackKind::Keybinds {
                 if let Some(kb) = &pack.keybinds {
                     let mut skipped = Vec::new();
                     for (action, _) in kb {
-                        let known = crate::shortcuts::Shortcut::ALL.iter()
-                            .any(|sc| sc.label().eq_ignore_ascii_case(action) || format!("{:?}", sc).eq_ignore_ascii_case(action));
-                        if !known { skipped.push(action.clone()); }
+                        let known = crate::shortcuts::Shortcut::ALL.iter().any(|sc| {
+                            sc.label().eq_ignore_ascii_case(action)
+                                || format!("{:?}", sc).eq_ignore_ascii_case(action)
+                        });
+                        if !known {
+                            skipped.push(action.clone());
+                        }
                     }
                     parts.push(text("Keybinds:").size(13).color(theme.text).into());
                     for (action, combo) in kb {
-                        parts.push(text(format!("  - {} -> {}", action, combo)).size(12).color(theme.muted).into());
+                        parts.push(
+                            text(format!("  - {} -> {}", action, combo))
+                                .size(12)
+                                .color(theme.muted)
+                                .into(),
+                        );
                     }
                     if !skipped.is_empty() {
-                        parts.push(text(format!("Skipped bindings (unknown action): {}", skipped.join(", "))).size(12).color(theme.danger_text).into());
+                        parts.push(
+                            text(format!(
+                                "Skipped bindings (unknown action): {}",
+                                skipped.join(", ")
+                            ))
+                            .size(12)
+                            .color(theme.danger_text)
+                            .into(),
+                        );
                     }
                 }
             }
             // Show what a theme pack changes.
             if pack.kind == dislarp_core::plugins::PackKind::Theme {
                 if let Some(t) = &pack.theme {
-                    parts.push(text(format!("Theme: {} (base {}, dark={})", t.name, t.base, t.dark.unwrap_or(false))).size(13).color(theme.text).into());
-                    parts.push(text(format!("  colours: {}", t.colours.keys().cloned().collect::<Vec<_>>().join(", "))).size(12).color(theme.muted).into());
+                    parts.push(
+                        text(format!(
+                            "Theme: {} (base {}, dark={})",
+                            t.name,
+                            t.base,
+                            t.dark.unwrap_or(false)
+                        ))
+                        .size(13)
+                        .color(theme.text)
+                        .into(),
+                    );
+                    parts.push(
+                        text(format!(
+                            "  colours: {}",
+                            t.colours.keys().cloned().collect::<Vec<_>>().join(", ")
+                        ))
+                        .size(12)
+                        .color(theme.muted)
+                        .into(),
+                    );
                 }
             }
             if !pack.plugins.is_empty() {
@@ -356,7 +460,11 @@ impl<'a> Page<'a> {
                         "  - {} (v{}, Pack) permissions: {}",
                         sanitize_field(&m.name, 128),
                         sanitize_field(&m.version, 32),
-                        if perms.is_empty() { "none".to_string() } else { perms.join(", ") }
+                        if perms.is_empty() {
+                            "none".to_string()
+                        } else {
+                            perms.join(", ")
+                        }
                     ))
                     .size(12)
                     .color(theme.muted)
@@ -365,10 +473,12 @@ impl<'a> Page<'a> {
             }
             parts.push(
                 row![
-                    button(text("Install").size(12))
-                        .on_press(crate::app::settings(SettingsEvent::Plugins(Event::PreviewConfirm))),
-                    button(text("Cancel").size(12))
-                        .on_press(crate::app::settings(SettingsEvent::Plugins(Event::PreviewCancel))),
+                    button(text("Install").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Plugins(Event::PreviewConfirm)
+                    )),
+                    button(text("Cancel").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Plugins(Event::PreviewCancel)
+                    )),
                 ]
                 .spacing(6)
                 .into(),
@@ -376,61 +486,69 @@ impl<'a> Page<'a> {
         }
 
         let reg = &self.cx.plugins;
-            for class in [PluginClass::Safe, PluginClass::Privacy, PluginClass::Risky, PluginClass::Pack] {
-                let list = reg.list();
-                let items: Vec<_> = list.iter().filter(|m| m.class == class).collect();
-                if items.is_empty() {
-                    continue;
-                }
-                let heading = match class {
-                    PluginClass::Safe => "Safe",
-                    PluginClass::Privacy => "Privacy",
-                    PluginClass::Risky => "Risky",
-                    PluginClass::Pack => "Pack",
-                };
-                parts.push(text(heading).size(14).color(theme.text).into());
-                for m in items {
-                    let on = reg.is_enabled(&m.id);
-                    let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
-                    let desc = format!(
-                        "v{} · {} · permissions: {}",
-                        m.version,
-                        heading,
-                        if perms.is_empty() {
-                            "none".to_string()
-                        } else {
-                            perms.join(", ")
-                        }
-                    );
-                    parts.push(
-                        switch(
-                            m.name.clone(),
-                            on,
-                            Some(crate::app::settings(SettingsEvent::Plugins(Event::Toggle(
-                                m.id.clone(),
-                                !on,
-                            )))),
-                        )
-                        .description(desc)
-                        .view(self.cx.look),
-                    );
-                }
+        for class in [
+            PluginClass::Safe,
+            PluginClass::Privacy,
+            PluginClass::Risky,
+            PluginClass::Pack,
+        ] {
+            let list = reg.list();
+            let items: Vec<_> = list.iter().filter(|m| m.class == class).collect();
+            if items.is_empty() {
+                continue;
             }
-            let packs = reg.packs();
-            if !packs.is_empty() {
-                parts.push(text("Installed packs").size(14).color(theme.text).into());
-                for p in packs {
-                    parts.push(
-                        row![
-                            text(format!("{} v{} ({})", p.name, p.version, p.id)).size(13).color(theme.text),
-                            button(text("Remove").size(12))
-                                .on_press(crate::app::settings(SettingsEvent::Plugins(Event::RemovePack(p.id.clone())))),
-                        ]
-                        .spacing(6)
-                        .into(),
-                    );
-                }
+            let heading = match class {
+                PluginClass::Safe => "Safe",
+                PluginClass::Privacy => "Privacy",
+                PluginClass::Risky => "Risky",
+                PluginClass::Pack => "Pack",
+            };
+            parts.push(text(heading).size(14).color(theme.text).into());
+            for m in items {
+                let on = reg.is_enabled(&m.id);
+                let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
+                let desc = format!(
+                    "v{} · {} · permissions: {}",
+                    m.version,
+                    heading,
+                    if perms.is_empty() {
+                        "none".to_string()
+                    } else {
+                        perms.join(", ")
+                    }
+                );
+                parts.push(
+                    switch(
+                        m.name.clone(),
+                        on,
+                        Some(crate::app::settings(SettingsEvent::Plugins(Event::Toggle(
+                            m.id.clone(),
+                            !on,
+                        )))),
+                    )
+                    .description(desc)
+                    .view(self.cx.look),
+                );
             }
+        }
+        let packs = reg.packs();
+        if !packs.is_empty() {
+            parts.push(text("Installed packs").size(14).color(theme.text).into());
+            for p in packs {
+                parts.push(
+                    row![
+                        text(format!("{} v{} ({})", p.name, p.version, p.id))
+                            .size(13)
+                            .color(theme.text),
+                        button(text("Remove").size(12)).on_press(crate::app::settings(
+                            SettingsEvent::Plugins(Event::RemovePack(p.id.clone()))
+                        )),
+                    ]
+                    .spacing(6)
+                    .into(),
+                );
+            }
+        }
         column(parts).spacing(8).into()
     }
 }
@@ -438,34 +556,72 @@ impl<'a> Page<'a> {
 #[cfg(target_os = "linux")]
 fn modifier_scancode(name: &str) -> u32 {
     match name {
-        "ctrl" => 29, "shift" => 42, "alt" => 56, "logo" => 125, _ => 0,
+        "ctrl" => 29,
+        "shift" => 42,
+        "alt" => 56,
+        "logo" => 125,
+        _ => 0,
     }
 }
 
 #[cfg(target_os = "windows")]
 fn modifier_scancode(name: &str) -> u32 {
     match name {
-        "ctrl" => 29, "shift" => 42, "alt" => 56, "logo" => 91, _ => 0,
+        "ctrl" => 29,
+        "shift" => 42,
+        "alt" => 56,
+        "logo" => 91,
+        _ => 0,
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn modifier_scancode(_name: &str) -> u32 { 0 }
+fn modifier_scancode(_name: &str) -> u32 {
+    0
+}
 
 #[cfg(target_os = "linux")]
 fn named_key_scancode(name: &str) -> Option<u32> {
     match name {
-        "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
-        "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
-        "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
-        "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
-        "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
-        "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
-        "y" => Some(21), "z" => Some(44),
-        "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
-        "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
-        "8" => Some(9), "9" => Some(10),
-        "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
+        "a" => Some(30),
+        "b" => Some(48),
+        "c" => Some(46),
+        "d" => Some(32),
+        "e" => Some(18),
+        "f" => Some(33),
+        "g" => Some(34),
+        "h" => Some(35),
+        "i" => Some(23),
+        "j" => Some(36),
+        "k" => Some(37),
+        "l" => Some(38),
+        "m" => Some(50),
+        "n" => Some(49),
+        "o" => Some(24),
+        "p" => Some(25),
+        "q" => Some(16),
+        "r" => Some(19),
+        "s" => Some(31),
+        "t" => Some(20),
+        "u" => Some(22),
+        "v" => Some(47),
+        "w" => Some(17),
+        "x" => Some(45),
+        "y" => Some(21),
+        "z" => Some(44),
+        "0" => Some(11),
+        "1" => Some(2),
+        "2" => Some(3),
+        "3" => Some(4),
+        "4" => Some(5),
+        "5" => Some(6),
+        "6" => Some(7),
+        "7" => Some(8),
+        "8" => Some(9),
+        "9" => Some(10),
+        "space" => Some(57),
+        "enter" => Some(28),
+        "tab" => Some(15),
         "esc" | "escape" => Some(1),
         _ => None,
     }
@@ -480,25 +636,54 @@ fn named_key_scancode(name: &str) -> Option<u32> {
 #[cfg(target_os = "windows")]
 fn named_key_scancode_linux(name: &str) -> Option<u32> {
     match name {
-        "a" => Some(30), "b" => Some(48), "c" => Some(46), "d" => Some(32),
-        "e" => Some(18), "f" => Some(33), "g" => Some(34), "h" => Some(35),
-        "i" => Some(23), "j" => Some(36), "k" => Some(37), "l" => Some(38),
-        "m" => Some(50), "n" => Some(49), "o" => Some(24), "p" => Some(25),
-        "q" => Some(16), "r" => Some(19), "s" => Some(31), "t" => Some(20),
-        "u" => Some(22), "v" => Some(47), "w" => Some(17), "x" => Some(45),
-        "y" => Some(21), "z" => Some(44),
-        "0" => Some(11), "1" => Some(2), "2" => Some(3), "3" => Some(4),
-        "4" => Some(5), "5" => Some(6), "6" => Some(7), "7" => Some(8),
-        "8" => Some(9), "9" => Some(10),
-        "space" => Some(57), "enter" => Some(28), "tab" => Some(15),
+        "a" => Some(30),
+        "b" => Some(48),
+        "c" => Some(46),
+        "d" => Some(32),
+        "e" => Some(18),
+        "f" => Some(33),
+        "g" => Some(34),
+        "h" => Some(35),
+        "i" => Some(23),
+        "j" => Some(36),
+        "k" => Some(37),
+        "l" => Some(38),
+        "m" => Some(50),
+        "n" => Some(49),
+        "o" => Some(24),
+        "p" => Some(25),
+        "q" => Some(16),
+        "r" => Some(19),
+        "s" => Some(31),
+        "t" => Some(20),
+        "u" => Some(22),
+        "v" => Some(47),
+        "w" => Some(17),
+        "x" => Some(45),
+        "y" => Some(21),
+        "z" => Some(44),
+        "0" => Some(11),
+        "1" => Some(2),
+        "2" => Some(3),
+        "3" => Some(4),
+        "4" => Some(5),
+        "5" => Some(6),
+        "6" => Some(7),
+        "7" => Some(8),
+        "8" => Some(9),
+        "9" => Some(10),
+        "space" => Some(57),
+        "enter" => Some(28),
+        "tab" => Some(15),
         "esc" | "escape" => Some(1),
         _ => None,
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-fn named_key_scancode(_name: &str) -> Option<u32> { None }
-
+fn named_key_scancode(_name: &str) -> Option<u32> {
+    None
+}
 
 fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::Shortcut> {
     // Linux evdev scancode map for common keys.
@@ -518,9 +703,15 @@ fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::S
     for part in combo.split('+') {
         let sc = scancode_for(part)?;
         let name = part.trim().to_string();
-        keys.push(dislarp_core::keybinds::Key { scancode: sc, name, trigger: None });
+        keys.push(dislarp_core::keybinds::Key {
+            scancode: sc,
+            name,
+            trigger: None,
+        });
     }
-    if keys.is_empty() { return None; }
+    if keys.is_empty() {
+        return None;
+    }
     dislarp_core::keybinds::Shortcut::new(keys)
 }
 

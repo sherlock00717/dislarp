@@ -84,23 +84,23 @@ impl PluginRegistry {
     pub fn new(storage: Option<PathBuf>) -> Self {
         let mut state = BTreeMap::new();
         let mut acknowledged_risky = BTreeSet::new();
-        if let Some(path) = storage.as_ref() {
-            if path.exists() {
-                match std::fs::read_to_string(path) {
-                    Ok(text) => match serde_json::from_str::<PersistedState>(&text) {
-                        Ok(persisted) => {
-                            state = persisted.enabled;
-                            acknowledged_risky = persisted.acknowledged_risky;
-                        }
-                        Err(err) => {
-                            warn!(%err, path = %path.display(), "corrupt plugins.json; falling back to defaults");
-                            let bad = path.with_extension("json.bad");
-                            let _ = std::fs::rename(path, &bad);
-                        }
-                    },
-                    Err(err) => {
-                        warn!(%err, path = %path.display(), "could not read plugins.json; falling back to defaults");
+        if let Some(path) = storage.as_ref()
+            && path.exists()
+        {
+            match std::fs::read_to_string(path) {
+                Ok(text) => match serde_json::from_str::<PersistedState>(&text) {
+                    Ok(persisted) => {
+                        state = persisted.enabled;
+                        acknowledged_risky = persisted.acknowledged_risky;
                     }
+                    Err(err) => {
+                        warn!(%err, path = %path.display(), "corrupt plugins.json; falling back to defaults");
+                        let bad = path.with_extension("json.bad");
+                        let _ = std::fs::rename(path, &bad);
+                    }
+                },
+                Err(err) => {
+                    warn!(%err, path = %path.display(), "could not read plugins.json; falling back to defaults");
                 }
             }
         }
@@ -597,18 +597,13 @@ fn remaining_manifests() -> Vec<PluginManifest> {
 
 /// A data-only plugin pack: a manifest describing one or more plugins without
 /// any compiled native code.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PackKind {
+    #[default]
     Plugin,
     Theme,
     Keybinds,
-}
-
-impl Default for PackKind {
-    fn default() -> Self {
-        Self::Plugin
-    }
 }
 
 /// A theme carried by a theme pack: base built-in id + dark flag + colours
@@ -660,7 +655,7 @@ pub struct PluginPackManifest {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PluginPackInput {
-    Wrapped(PluginPackManifest),
+    Wrapped(Box<PluginPackManifest>),
     Bare(Vec<PluginManifest>),
 }
 
@@ -668,7 +663,7 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
     let input: PluginPackInput =
         serde_json::from_str(json).map_err(|e| format!("invalid plugin pack JSON: {e}"))?;
     let mut pack = match input {
-        PluginPackInput::Wrapped(pack) => pack,
+        PluginPackInput::Wrapped(pack) => *pack,
         PluginPackInput::Bare(plugins) => {
             if plugins.is_empty() {
                 return Err("plugin pack must contain at least one plugin".to_string());
@@ -711,7 +706,10 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
             }
         }
         PackKind::Theme => {
-            let t = pack.theme.as_ref().ok_or_else(|| "theme pack requires a theme".to_string())?;
+            let t = pack
+                .theme
+                .as_ref()
+                .ok_or_else(|| "theme pack requires a theme".to_string())?;
             if t.name.trim().is_empty() {
                 return Err("theme pack requires a theme name".to_string());
             }
@@ -729,7 +727,10 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
             }
         }
         PackKind::Keybinds => {
-            let kb = pack.keybinds.as_ref().ok_or_else(|| "keybind pack requires keybinds".to_string())?;
+            let kb = pack
+                .keybinds
+                .as_ref()
+                .ok_or_else(|| "keybind pack requires keybinds".to_string())?;
             if kb.is_empty() {
                 return Err("keybind pack requires at least one binding".to_string());
             }
@@ -744,7 +745,9 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
         }
     }
     // Length caps on text fields.
-    if pack.name.len() > 128 { pack.name = sanitize_field(&pack.name, 128); }
+    if pack.name.len() > 128 {
+        pack.name = sanitize_field(&pack.name, 128);
+    }
     Ok(pack)
 }
 
@@ -809,8 +812,15 @@ mod tests {
 
     fn temp_storage() -> PathBuf {
         use std::time::{SystemTime, UNIX_EPOCH};
-        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        std::env::temp_dir().join(format!("dislarp-plugins-{}-{}.json", std::process::id(), nanos))
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "dislarp-plugins-{}-{}.json",
+            std::process::id(),
+            nanos
+        ))
     }
 
     #[test]
@@ -1027,17 +1037,16 @@ mod tests {
         reg.import_pack_file(&path).unwrap();
         assert!(reg.list().iter().any(|m| m.id == "file-plugin"));
         let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn pack_size_limit_enforced() {
         let mut reg = PluginRegistry::new(None);
         let big = "a".repeat(MAX_PACK_BYTES + 1);
-        let json = format!(r#"{{"id":"big","name":"Big","version":"1.0.0","plugins":[{{"id":"p","name":"P","version":"1.0.0","class":"Safe","permissions":[],"enabled_by_default":false}}]}}"#);
         // size limit on import_pack_str via length of json not enough; test import_pack_bytes with oversized
         let oversized = vec![b' '; MAX_PACK_BYTES + 1];
         assert!(reg.import_pack_bytes(&oversized).is_err());
         let _ = big;
-        let _ = json;
     }
 
     #[test]
@@ -1069,7 +1078,10 @@ mod tests {
     fn pack_rejects_malformed() {
         let mut reg = PluginRegistry::new(None);
         assert!(reg.import_pack_str("{not json").is_err());
-        assert!(reg.import_pack_file(std::path::Path::new("/no/such/file.json")).is_err());
+        assert!(
+            reg.import_pack_file(std::path::Path::new("/no/such/file.json"))
+                .is_err()
+        );
     }
 
     #[test]
@@ -1125,7 +1137,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!(
             "dislarp-corrupt-{}-{}.json",
             std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
         ));
         std::fs::write(&path, "{not valid json").unwrap();
         let reg = PluginRegistry::new(Some(path.clone()));
@@ -1139,7 +1154,14 @@ mod tests {
 
     #[test]
     fn pack_persists_and_restores() {
-        let path = std::env::temp_dir().join(format!("dislarp-packs-{}-{}.json", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let path = std::env::temp_dir().join(format!(
+            "dislarp-packs-{}-{}.json",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
         let _ = std::fs::remove_file(&path);
         {
             let mut reg = PluginRegistry::new(Some(path.clone()));
@@ -1162,7 +1184,5 @@ mod tests {
         assert!(reg.import_pack_str(json).is_ok());
         let err = reg.import_pack_str(json).unwrap_err();
         assert!(err.contains("already registered") || err.contains("already"));
-    }
-
     }
 }

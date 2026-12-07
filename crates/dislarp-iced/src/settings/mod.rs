@@ -18,11 +18,11 @@
 
 mod appearance;
 mod desktop_icons;
-mod plugins;
-mod organization;
 mod font;
 pub mod keybinds;
+mod organization;
 mod pages;
+mod plugins;
 pub(crate) mod theme_creator;
 mod theme_keys;
 pub(crate) mod theme_marketplace;
@@ -36,7 +36,6 @@ pub mod voice;
 
 use crate::widgets::scroll_view;
 use dislarp_core::application::{Action, AppState};
-use dislarp_core::plugins::{PluginRegistry, register_builtins};
 use dislarp_core::new_tags::{self, Page as NewPage};
 use iced::{
     Alignment, Color, Element, Length, Task,
