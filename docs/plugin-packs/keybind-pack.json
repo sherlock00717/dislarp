@@ -2,16 +2,11 @@
   "id": "dislarp-keybind-pack",
   "name": "Dislarp Keybind Pack",
   "version": "1.0.0",
+  "kind": "keybinds",
   "author": "Dislarp",
-  "description": "A sample data-only pack carrying keybind/UI tweaks.",
-  "plugins": [
-    {
-      "id": "better-animations",
-      "name": "Better Animations",
-      "version": "1.0.0",
-      "class": "Safe",
-      "permissions": ["Ui"],
-      "enabled_by_default": true
-    }
-  ]
+  "description": "A sample keybind pack: rebinds Mute and Deafen.",
+  "keybinds": {
+    "Mute": "ctrl+shift+m",
+    "Deafen": "ctrl+shift+d"
+  }
 }

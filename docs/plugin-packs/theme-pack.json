@@ -2,24 +2,22 @@
   "id": "dislarp-theme-pack",
   "name": "Dislarp Theme Pack",
   "version": "1.0.0",
+  "kind": "theme",
   "author": "Dislarp",
-  "description": "A sample data-only pack carrying UI tweaks (theme colors / chat names).",
-  "plugins": [
-    {
-      "id": "better-chat-names",
-      "name": "Better Chat Names",
-      "version": "1.0.0",
-      "class": "Safe",
-      "permissions": ["Ui"],
-      "enabled_by_default": true
-    },
-    {
-      "id": "staff-tag",
-      "name": "Staff Tag",
-      "version": "1.0.0",
-      "class": "Safe",
-      "permissions": ["Ui"],
-      "enabled_by_default": true
+  "description": "A sample theme pack: deep purple chat with high-contrast text.",
+  "theme": {
+    "name": "Deep Purple",
+    "base": "yap",
+    "dark": true,
+    "colours": {
+      "chat": "#1a0a2e",
+      "sidebar": "#12061f",
+      "panel": "#24103a",
+      "text": "#f0e6ff",
+      "accent": "#a855f7",
+      "accent_hover": "#c084fc",
+      "muted": "#b8a0d8",
+      "line": "#3b1f5e"
     }
-  ]
+  }
 }

@@ -2,26 +2,29 @@
 
 Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Base builds.
 
-## Status (owner slices)
+## Status (owner slices) — checklist
 
-| Slice | Title | Status | Evidence |
-|---|---|---|---|
-| 1 | Icons and branding | Done | 1a-1f committed; 7 variants; icons approved 2026-12-06 | 1a: app icons; 1b: tray/in-app logo silhouette; 1c: in-app logo now uses full-color app icon (icon.svg) via own colors in rail home tile, signin and About; 1d: the in-app logo now follows the chosen application icon (rail home tile, signin and About use the application icon choice's artwork, built-in choices resolve); 1e: replaced the yapfast preset list in the Application/Tray Icon grids with the 7 Dislarp branding variants (neon-synthwave, sakura-pink, mocha, aurora-green, ocean, sunset, monochrome), each rendering its own icon.svg/simplified.svg, so names match icons and selection syncs to the app. 1f: removed the duplicate single-color assets/icons/ui/logo.svg; tray and Windows taskbar badge now render assets/icons/app/icon.svg (Default/Theme recolor; unread badge overlaid). |
-| 2 | Theme presets | Done | 7 built-in presets (2a+2b) |
-| 3 | Background image | Done | core model + UI + settings (ca8bdebf) |
-| 4 | Keybinds | Done | custom keybinds with overlap handling; built-in shortcuts rebindable with persisted overrides |
-| 5 | Server folders, pins, sorting | Done | org module ported (8 tests); topbar folder workspaces now group by local organization folders; DM list orders org-pinned DMs first; unpin from Settings removes the pin from the core pinned list; demo seed (folder + 2 servers, 2 DM pins, 1 DM category) with a Load demo data button; organization events now sync the core pinned list via Action::SetPinned; each folder lists servers not yet in it with an Add button | Pin/Unpin real DMs via Settings picker (Event::PinDm); SortMode (Recent/Name/Unread/Manual) for servers and DMs with selector; DM sort applied in sidebar, server sort in topbar | Pristine-upstream check: tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source also FAILS on clean upstream-v0.5.0 (worktree built and removed), so the failure is pre-existing, not introduced by this branch.
-| 6 | Plugin system v1 (data-only) | Done | plugins module ported (15 tests); Settings > Plugins page added (list + toggles) |
-| 7 | Built-in SAFE plugins | Done | included in plugins.rs (7 Safe) |
-| 8 | PRIVACY plugins | Done | included in plugins.rs (4 Privacy) |
-| 9 | RISKY plugins | Done (gated) | included in plugins.rs (3 Risky, ack-gated) |
-| 10 | Background video | Done (core) | core model ported (8 tests); playback pending |
+- [x] Slice 1: Icons and branding — Done
+- [x] Slice 2: Theme presets — Done
+- [x] Slice 3: Background image — Done
+- [x] Slice 4: Keybinds — Done
+- [x] Slice 5: Server folders, pins, sorting — Done
+- [x] Slice 6: Plugin system v1 (data-only) — Done
+- [x] Slice 7: Built-in SAFE plugins — Done
+- [x] Slice 8: PRIVACY plugins — Done
+- [x] Slice 9: RISKY plugins — Done (gated)
+- [x] Slice 10: Background video — Done (core)
 
 ## Notes
 - Pre-existing upstream test failure: `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` (also fails on unmodified upstream f899b469). Not touched.
 - Icons approved by user 2026-12-06; default variant neon-synthwave.
 - Slice 5 open items: Manual sort currently behaves like Recent (no reorder UI yet); implement later with simple up/down reorder or drag-and-drop. Context menus and drag-and-drop deferred to end of project.
 - Slice 6 open items: HTTPS fetch + plugin index + SHA-256 verification (reuses preview/confirm flow); app-wide plugin startup hook (PluginEvent::Startup dispatch) needed for Slice 7; theme/keybind pack application formats beyond Ui plugins.
+- HTTPS fetch (still open): needs index format (JSON list of {id,name,version,kind,url,sha256}), SHA-256 verify before preview, size limit (<=256 KiB), timeout (30s), redirect policy (follow up to 3, HTTPS only). Reuses the same preview+confirm install path.
+- stream_audio_can_change_while_sharing_without_picking_a_new_source: left as pre-existing upstream failure (also fails on clean upstream-v0.5.0); root cause not fixed (upstream test expects popup to stay open after choosing 'No audio', but app closes/changes state). Recorded in docs/PROGRESS.md and re-verified.
+- README warning and NOTICE verified: README credits NOTICE; NOTICE present crediting Yapfast (GPL-3.0-or-later). No changes needed.
+- Background page: image controls remain in Settings > Appearance (WINDOW BACKGROUND); 'Background video: coming soon.' note added. Separate page deferred.
+- Plugin tests now pass without --test-threads=1 (temp filenames made unique).
 ## Rebrand audit fixes (Part 1)
 - Item 1 (app ID): io.github.dislarp.Dislarp -> io.github.sherlock00717.dislarp everywhere (src/main.rs, desktop entry + metainfo renamed, .iss AppUserModelId, PKGBUILD, nix, scripts, src/desktop_entry.rs, session/store.rs, token.rs, docs). Note: SERVICE const change means existing OS keyring entries under the old name are orphaned -> users re-login once.
 
