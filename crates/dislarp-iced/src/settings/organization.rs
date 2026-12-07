@@ -105,6 +105,8 @@ impl<'a> Page<'a> {
     pub(in crate::settings) fn organization_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let org: &OrganizationState = &self.cx.layout.organization;
+        let state = self.cx.state;
+        let all_server_ids: Vec<String> = state.servers.iter().map(|s| s.id.clone()).collect();
         let mut parts: Vec<Element<'a, Message>> = vec![form::title(theme, "Folders & DMs")];
         parts.push(
             text("Local-only server folders and DM pins/categories.")
@@ -143,6 +145,16 @@ impl<'a> Page<'a> {
                     let del = button(text("remove").size(11))
                         .on_press(crate::app::settings(SettingsEvent::Organization(Event::RemoveServerFromFolder(id2, sid.clone()))));
                     parts.push(row![text(sid.clone()).size(12).color(theme.muted), del].spacing(6).into());
+                }
+                // servers not yet in the folder, each with an Add button
+                for sid in &all_server_ids {
+                    if !f.server_ids.contains(sid) {
+                        let sid = sid.clone();
+                        let fid = id.clone();
+                        let add = button(text("Add").size(11))
+                            .on_press(crate::app::settings(SettingsEvent::Organization(Event::AddServerToFolder(fid, sid.clone()))));
+                        parts.push(row![text(sid.clone()).size(12).color(theme.muted), add].spacing(6).into());
+                    }
                 }
                 // move up/down
                 let up = if idx > 0 {
