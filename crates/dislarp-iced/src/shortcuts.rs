@@ -124,9 +124,6 @@ pub fn set_shortcut_keybinds(list: &[(Shortcut, Option<dislarp_core::keybinds::S
     *SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()) = list.to_vec();
 }
 
-pub fn shortcut_keybinds() -> Vec<(Shortcut, Option<dislarp_core::keybinds::Shortcut>)> {
-    SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
 
 fn override_matches(
     shortcut: &dislarp_core::keybinds::Shortcut,
