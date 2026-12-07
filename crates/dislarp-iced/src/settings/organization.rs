@@ -1,5 +1,6 @@
 //! Settings > Folders & DMs: local-only server folders and DM pins/categories.
 
+use dislarp_core::application::Action;
 use dislarp_core::organization::OrganizationState;
 use iced::{Element, Length, widget::{column, row, text, button, text_input}};
 
@@ -71,9 +72,7 @@ impl Settings {
             Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
-                cx.layout.pinned.retain(|id| id != &channel_id);
                 cx.keep("organization", &cx.layout.organization);
-                crate::layout::store(cx.client.root(), "pinned", &cx.layout.pinned);
             }
             Event::CreateDmCategory => {
                 cx.layout.organization.create_dm_category(
@@ -86,6 +85,18 @@ impl Settings {
                 cx.layout.organization.delete_dm_category(&id);
                 cx.keep("organization", &cx.layout.organization);
             }
+        }
+        // The core's pinned DMs follow the organization's: the union of
+        // the layout's own pins and the organization's, dispatched when
+        // it changes so the pin icons and the DM list's order agree.
+        let mut pinned = cx.layout.pinned.clone();
+        for id in cx.layout.organization.dm_pins.keys() {
+            if !pinned.contains(id) {
+                pinned.push(id.clone());
+            }
+        }
+        if pinned != cx.client.state().pinned {
+            cx.dispatch(Action::SetPinned(pinned));
         }
     }
 }
