@@ -763,6 +763,18 @@ impl Voice {
 }
 
 impl Layout {
+    /// The pinned DMs: the layout's own pins, plus the local
+    /// organization's DM pins.
+    fn effective_pinned(&self) -> Vec<String> {
+        let mut pinned = self.pinned.clone();
+        for id in self.organization.dm_pins.keys() {
+            if !pinned.contains(id) {
+                pinned.push(id.clone());
+            }
+        }
+        pinned
+    }
+
     /// What the core is told of these as the window opens.
     pub fn actions(&self) -> Vec<dislarp_core::application::Action> {
         use dislarp_core::application::Action;
@@ -771,7 +783,7 @@ impl Layout {
             Action::HideBlocked(self.hide_blocked),
             Action::SkipCallPrompt(self.skip_call_prompt),
             Action::ActivityCardsHidden(self.activity_cards_hidden),
-            Action::SetPinned(self.pinned.clone()),
+            Action::SetPinned(self.effective_pinned()),
             Action::ShowHiddenChannels(self.prefs.show_hidden_channels),
             Action::SyncDiscordReads(self.prefs.sync_discord_reads.unwrap_or(true)),
             Action::ReplyPing(self.prefs.reply_ping.unwrap_or(true)),
