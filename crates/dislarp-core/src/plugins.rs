@@ -272,7 +272,7 @@ impl PluginRegistry {
         if pack.name.trim().is_empty() {
             return Err("plugin pack name must not be empty".to_string());
         }
-        if pack.plugins.is_empty() {
+        if pack.kind == PackKind::Plugin && pack.plugins.is_empty() {
             return Err(format!("plugin pack {} has no plugins", pack.id));
         }
         if self.packs.contains_key(&pack.id) {
@@ -309,6 +309,20 @@ impl PluginRegistry {
         self.packs.insert(id.clone(), pack);
         self.persist();
         Ok(id)
+    }
+
+    pub fn set_pack_installed_theme(&mut self, pack_id: &str, theme_id: Option<String>) {
+        if let Some(p) = self.packs.get_mut(pack_id) {
+            p.installed_theme_id = theme_id;
+        }
+        self.persist();
+    }
+
+    pub fn set_pack_installed_keybinds(&mut self, pack_id: &str, keys: Vec<String>) {
+        if let Some(p) = self.packs.get_mut(pack_id) {
+            p.installed_keybinds = keys;
+        }
+        self.persist();
     }
 
     /// Remove a previously imported pack (and its plugins). Built-ins are
@@ -567,6 +581,38 @@ fn remaining_manifests() -> Vec<PluginManifest> {
 
 /// A data-only plugin pack: a manifest describing one or more plugins without
 /// any compiled native code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackKind {
+    Plugin,
+    Theme,
+    Keybinds,
+}
+
+impl Default for PackKind {
+    fn default() -> Self {
+        Self::Plugin
+    }
+}
+
+/// A theme carried by a theme pack: base built-in id + dark flag + colours
+/// as hex strings (same tokens as a built-in preset).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PackTheme {
+    pub name: String,
+    #[serde(default = "default_base")]
+    pub base: String,
+    #[serde(default)]
+    pub dark: Option<bool>,
+    #[serde(default)]
+    pub colours: std::collections::BTreeMap<String, String>,
+}
+
+fn default_base() -> String {
+    "yap".to_string()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginPackManifest {
@@ -574,12 +620,25 @@ pub struct PluginPackManifest {
     pub name: String,
     pub version: String,
     #[serde(default)]
+    pub kind: PackKind,
+    #[serde(default)]
     pub author: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
     #[serde(default)]
     pub sha256: Option<String>,
+    #[serde(default)]
     pub plugins: Vec<PluginManifest>,
+    #[serde(default)]
+    pub theme: Option<PackTheme>,
+    #[serde(default)]
+    pub keybinds: Option<std::collections::BTreeMap<String, String>>,
+    /// Filled in by the app on install: id of the created custom theme.
+    #[serde(default)]
+    pub installed_theme_id: Option<String>,
+    /// Filled in by the app on install: list of (shortcut, key combo) applied.
+    #[serde(default)]
+    pub installed_keybinds: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -602,10 +661,15 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
                 id: "imported-pack".to_string(),
                 name: "Imported Pack".to_string(),
                 version: "1.0.0".to_string(),
+                kind: PackKind::Plugin,
                 author: None,
                 description: None,
                 sha256: None,
                 plugins,
+                theme: None,
+                keybinds: None,
+                installed_theme_id: None,
+                installed_keybinds: Vec::new(),
             }
         }
     };
@@ -623,6 +687,48 @@ pub fn parse_plugin_pack_str(json: &str) -> Result<PluginPackManifest, String> {
     if pack.id.trim().is_empty() || pack.name.trim().is_empty() {
         return Err("plugin pack id/name must not be empty".to_string());
     }
+    // Kind-specific validation.
+    match pack.kind {
+        PackKind::Plugin => {
+            if pack.plugins.is_empty() {
+                return Err("plugin pack must contain at least one plugin".to_string());
+            }
+        }
+        PackKind::Theme => {
+            let t = pack.theme.as_ref().ok_or_else(|| "theme pack requires a theme".to_string())?;
+            if t.name.trim().is_empty() {
+                return Err("theme pack requires a theme name".to_string());
+            }
+            if !crate::theme::find(&t.base).is_some() && t.base != "yap" {
+                // allow any known base; find handles default
+            }
+            // base validation: must resolve
+            if crate::theme::find(&t.base).is_none() {
+                return Err(format!("unknown theme base: {}", t.base));
+            }
+            for (token, value) in &t.colours {
+                if crate::theme::parse(value).is_none() {
+                    return Err(format!("invalid colour for '{}': {}", token, value));
+                }
+            }
+        }
+        PackKind::Keybinds => {
+            let kb = pack.keybinds.as_ref().ok_or_else(|| "keybind pack requires keybinds".to_string())?;
+            if kb.is_empty() {
+                return Err("keybind pack requires at least one binding".to_string());
+            }
+            for (action, combo) in kb {
+                if action.trim().is_empty() || combo.trim().is_empty() {
+                    return Err("keybind entries must not be empty".to_string());
+                }
+                if action.len() > 64 || combo.len() > 64 {
+                    return Err("keybind entry too long".to_string());
+                }
+            }
+        }
+    }
+    // Length caps on text fields.
+    if pack.name.len() > 128 { pack.name = sanitize_field(&pack.name, 128); }
     Ok(pack)
 }
 
@@ -686,7 +792,9 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_storage() -> PathBuf {
-        std::env::temp_dir().join(format!("dislarp-plugins-{}.json", std::process::id()))
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        std::env::temp_dir().join(format!("dislarp-plugins-{}-{}.json", std::process::id(), nanos))
     }
 
     #[test]
@@ -998,7 +1106,7 @@ mod tests {
 
     #[test]
     fn pack_persists_and_restores() {
-        let path = std::env::temp_dir().join(format!("dislarp-packs-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("dislarp-packs-{}-{}.json", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let _ = std::fs::remove_file(&path);
         {
             let mut reg = PluginRegistry::new(Some(path.clone()));
