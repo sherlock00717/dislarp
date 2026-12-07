@@ -66,7 +66,9 @@ impl Settings {
             Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
+                cx.layout.pinned.retain(|id| id != &channel_id);
                 cx.keep("organization", &cx.layout.organization);
+                crate::layout::store(cx.client.root(), "pinned", &cx.layout.pinned);
             }
             Event::CreateDmCategory => {
                 cx.layout.organization.create_dm_category(

@@ -10,7 +10,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 | 2 | Theme presets | Done | 7 built-in presets (2a+2b) |
 | 3 | Background image | Done | core model + UI + settings (ca8bdebf) |
 | 4 | Keybinds | Done | custom keybinds with overlap handling; built-in shortcuts rebindable with persisted overrides |
-| 5 | Server folders, pins, sorting | Done | org module ported (8 tests); topbar folder workspaces now group by local organization folders; DM list orders org-pinned DMs first |
+| 5 | Server folders, pins, sorting | Done | org module ported (8 tests); topbar folder workspaces now group by local organization folders; DM list orders org-pinned DMs first; unpin from Settings removes the pin from the core pinned list |
 | 6 | Plugin system v1 (data-only) | Done | plugins module ported (15 tests); Settings > Plugins page added (list + toggles) |
 | 7 | Built-in SAFE plugins | Done | included in plugins.rs (7 Safe) |
 | 8 | PRIVACY plugins | Done | included in plugins.rs (4 Privacy) |
