@@ -29,7 +29,7 @@ pub enum Event {
 }
 
 impl Settings {
-    pub(in crate::settings) fn organization_event(&mut self, event: Event, cx: &mut Cx<'_>) {
+    pub(in crate::settings) fn organization_event(&self, event: Event, cx: &mut Cx<'_>) {
         match event {
             Event::CreateFolder => {
                 cx.layout.organization.create_folder(
@@ -56,7 +56,7 @@ impl Settings {
             }
             Event::RenameFolder(id, name) if !name.trim().is_empty() => {
                 if let Some(f) = cx.layout.organization.folders.get_mut(&id) {
-                    f.name = name.trim().to_owned();
+                    name.trim().clone_into(&mut f.name);
                 }
                 cx.keep("organization", &cx.layout.organization);
             }
@@ -65,17 +65,21 @@ impl Settings {
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::AddServerToFolder(folder_id, server_id) if !server_id.trim().is_empty() => {
-                let _ = cx
-                    .layout
-                    .organization
-                    .add_server_to_folder(&folder_id, server_id.trim().to_owned());
+                // The folder model's own validation is ignored, as before.
+                drop(
+                    cx.layout
+                        .organization
+                        .add_server_to_folder(&folder_id, server_id.trim().to_owned()),
+                );
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RemoveServerFromFolder(folder_id, server_id) => {
-                let _ = cx
-                    .layout
-                    .organization
-                    .remove_server_from_folder(&folder_id, &server_id);
+                // The folder model's own validation is ignored, as before.
+                drop(
+                    cx.layout
+                        .organization
+                        .remove_server_from_folder(&folder_id, &server_id),
+                );
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::SortFolders => {
@@ -83,7 +87,8 @@ impl Settings {
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::MoveFolder(id, index) => {
-                let _ = cx.layout.organization.move_folder(&id, index);
+                // The folder model's own validation is ignored, as before.
+                drop(cx.layout.organization.move_folder(&id, index));
                 cx.keep("organization", &cx.layout.organization);
             }
             // Add-server input is still unwired: the page has no server-id source.
@@ -201,7 +206,7 @@ impl<'a> Page<'a> {
                         )),
                     ));
                     parts.push(
-                        row![text(sid.clone()).size(12).color(theme.muted), del]
+                        row![text(sid).size(12).color(theme.muted), del]
                             .spacing(6)
                             .into(),
                     );
@@ -215,7 +220,7 @@ impl<'a> Page<'a> {
                             SettingsEvent::Organization(Event::AddServerToFolder(fid, sid.clone())),
                         ));
                         parts.push(
-                            row![text(sid.clone()).size(12).color(theme.muted), add]
+                            row![text(sid).size(12).color(theme.muted), add]
                                 .spacing(6)
                                 .into(),
                         );

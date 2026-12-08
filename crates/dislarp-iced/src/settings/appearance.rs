@@ -1758,7 +1758,7 @@ impl<'a> Page<'a> {
 
     pub(super) fn background_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
+        let rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
         // Reuse the image section by delegating to the existing helper.
         // We render the image section content inline by calling it.
         let section = self.background_image_section();

@@ -112,13 +112,15 @@ static OVERRIDES: LazyLock<Mutex<HashMap<Shortcut, dislarp_core::keybinds::Short
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn set_overrides(overrides: &HashMap<Shortcut, dislarp_core::keybinds::Shortcut>) {
-    *OVERRIDES.lock().unwrap_or_else(|e| e.into_inner()) = overrides.clone();
+    (*OVERRIDES.lock().unwrap_or_else(|e| e.into_inner())).clone_from(overrides);
 }
 
+/// One built-in shortcut's assigned keys, if any.
+type ShortcutKeybind = (Shortcut, Option<dislarp_core::keybinds::Shortcut>);
+
 /// Built-in shortcut keybinds assigned in the keybinds page.
-static SHORTCUT_KEYBINDS: LazyLock<
-    Mutex<Vec<(Shortcut, Option<dislarp_core::keybinds::Shortcut>)>>,
-> = LazyLock::new(|| Mutex::new(Vec::new()));
+static SHORTCUT_KEYBINDS: LazyLock<Mutex<Vec<ShortcutKeybind>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
 
 pub fn set_shortcut_keybinds(list: &[(Shortcut, Option<dislarp_core::keybinds::Shortcut>)]) {
     *SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()) = list.to_vec();
@@ -293,10 +295,10 @@ pub fn pressed(key: &Key, physical: key::Physical, modifiers: Modifiers) -> Opti
         }
         let sk = SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner());
         for (action, shortcut) in sk.iter() {
-            if let Some(shortcut) = shortcut {
-                if override_matches(shortcut, code, modifiers) {
-                    return Some(*action);
-                }
+            if let Some(shortcut) = shortcut
+                && override_matches(shortcut, code, modifiers)
+            {
+                return Some(*action);
             }
         }
     }

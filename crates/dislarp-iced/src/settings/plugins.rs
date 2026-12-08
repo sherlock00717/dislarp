@@ -40,7 +40,7 @@ impl Settings {
     ) -> Task<Message> {
         // Ensure built-ins are registered on the shared registry (idempotent).
         if cx.plugins.list().is_empty() {
-            register_builtins(&mut cx.plugins);
+            register_builtins(cx.plugins);
             cx.plugins.restore_packs();
         }
         match event {
@@ -199,7 +199,7 @@ impl Settings {
                         dislarp_core::plugins::PackKind::Plugin => {}
                     }
                     // Now register the pack (persists registry).
-                    match cx.plugins.register_pack(pack.clone()) {
+                    match cx.plugins.register_pack(pack) {
                         Ok(_) => {
                             if self.plugin_import_error.is_none() {
                                 self.plugin_import_error = None;
@@ -227,13 +227,13 @@ impl Settings {
                     }
                     // Remove keybind overrides applied by this pack.
                     for entry in &p.installed_keybinds {
-                        if let Some((action, _)) = entry.split_once('=') {
-                            if let Some(sc) = crate::shortcuts::Shortcut::ALL.iter().find(|s| {
+                        if let Some((action, _)) = entry.split_once('=')
+                            && let Some(sc) = crate::shortcuts::Shortcut::ALL.iter().find(|s| {
                                 s.label().eq_ignore_ascii_case(action)
                                     || format!("{:?}", s).eq_ignore_ascii_case(action)
-                            }) {
-                                cx.layout.prefs.default_shortcut_overrides.remove(sc);
-                            }
+                            })
+                        {
+                            cx.layout.prefs.default_shortcut_overrides.remove(sc);
                         }
                     }
                     cx.keep(
@@ -389,64 +389,64 @@ impl<'a> Page<'a> {
                     .into(),
             );
             // Show what a keybind pack changes and any skipped bindings.
-            if pack.kind == dislarp_core::plugins::PackKind::Keybinds {
-                if let Some(kb) = &pack.keybinds {
-                    let mut skipped = Vec::new();
-                    for (action, _) in kb {
-                        let known = crate::shortcuts::Shortcut::ALL.iter().any(|sc| {
-                            sc.label().eq_ignore_ascii_case(action)
-                                || format!("{:?}", sc).eq_ignore_ascii_case(action)
-                        });
-                        if !known {
-                            skipped.push(action.clone());
-                        }
+            if pack.kind == dislarp_core::plugins::PackKind::Keybinds
+                && let Some(kb) = &pack.keybinds
+            {
+                let mut skipped = Vec::new();
+                for action in kb.keys() {
+                    let known = crate::shortcuts::Shortcut::ALL.iter().any(|sc| {
+                        sc.label().eq_ignore_ascii_case(action)
+                            || format!("{:?}", sc).eq_ignore_ascii_case(action)
+                    });
+                    if !known {
+                        skipped.push(action.clone());
                     }
-                    parts.push(text("Keybinds:").size(13).color(theme.text).into());
-                    for (action, combo) in kb {
-                        parts.push(
-                            text(format!("  - {} -> {}", action, combo))
-                                .size(12)
-                                .color(theme.muted)
-                                .into(),
-                        );
-                    }
-                    if !skipped.is_empty() {
-                        parts.push(
-                            text(format!(
-                                "Skipped bindings (unknown action): {}",
-                                skipped.join(", ")
-                            ))
+                }
+                parts.push(text("Keybinds:").size(13).color(theme.text).into());
+                for (action, combo) in kb {
+                    parts.push(
+                        text(format!("  - {} -> {}", action, combo))
                             .size(12)
-                            .color(theme.danger_text)
+                            .color(theme.muted)
                             .into(),
-                        );
-                    }
+                    );
+                }
+                if !skipped.is_empty() {
+                    parts.push(
+                        text(format!(
+                            "Skipped bindings (unknown action): {}",
+                            skipped.join(", ")
+                        ))
+                        .size(12)
+                        .color(theme.danger_text)
+                        .into(),
+                    );
                 }
             }
             // Show what a theme pack changes.
-            if pack.kind == dislarp_core::plugins::PackKind::Theme {
-                if let Some(t) = &pack.theme {
-                    parts.push(
-                        text(format!(
-                            "Theme: {} (base {}, dark={})",
-                            t.name,
-                            t.base,
-                            t.dark.unwrap_or(false)
-                        ))
-                        .size(13)
-                        .color(theme.text)
-                        .into(),
-                    );
-                    parts.push(
-                        text(format!(
-                            "  colours: {}",
-                            t.colours.keys().cloned().collect::<Vec<_>>().join(", ")
-                        ))
-                        .size(12)
-                        .color(theme.muted)
-                        .into(),
-                    );
-                }
+            if pack.kind == dislarp_core::plugins::PackKind::Theme
+                && let Some(t) = &pack.theme
+            {
+                parts.push(
+                    text(format!(
+                        "Theme: {} (base {}, dark={})",
+                        t.name,
+                        t.base,
+                        t.dark.unwrap_or(false)
+                    ))
+                    .size(13)
+                    .color(theme.text)
+                    .into(),
+                );
+                parts.push(
+                    text(format!(
+                        "  colours: {}",
+                        t.colours.keys().cloned().collect::<Vec<_>>().join(", ")
+                    ))
+                    .size(12)
+                    .color(theme.muted)
+                    .into(),
+                );
             }
             if !pack.plugins.is_empty() {
                 parts.push(text("Plugins:").size(13).color(theme.text).into());

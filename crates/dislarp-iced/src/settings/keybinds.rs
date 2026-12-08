@@ -182,7 +182,7 @@ impl Settings {
         if let Target::Default(action) = target {
             // overlap: unbind push-to-talk, custom keybinds, and other overrides
             let mut unbound = Vec::new();
-            let keys = recorded_keys.clone();
+            let keys = recorded_keys;
             if cx.layout.voice.push_to_talk_key.as_ref() == Some(&keys) {
                 cx.layout.voice.push_to_talk_key = None;
                 unbound.push("Push to Talk".to_owned());
@@ -230,7 +230,7 @@ impl Settings {
             return;
         }
         if let Target::ShortcutRow(row) = target {
-            let keys = recorded_keys.clone();
+            let keys = recorded_keys;
             // overlap: unbind push-to-talk, custom keybinds, overrides, and other shortcut rows
             let mut unbound = Vec::new();
             if cx.layout.voice.push_to_talk_key.as_ref() == Some(&keys) {
@@ -336,12 +336,12 @@ impl Settings {
                 }
             }
             Event::ShortcutAction(row, index) => {
-                if let Some((action, _)) = cx.layout.prefs.shortcut_keybinds.get_mut(row) {
-                    if let Some(new_action) = crate::shortcuts::Shortcut::ALL.get(index).copied() {
-                        *action = new_action;
-                        cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
-                        crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
-                    }
+                if let Some((action, _)) = cx.layout.prefs.shortcut_keybinds.get_mut(row)
+                    && let Some(new_action) = crate::shortcuts::Shortcut::ALL.get(index).copied()
+                {
+                    *action = new_action;
+                    cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
+                    crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
                 }
             }
             Event::ResetDefault(action) => {
