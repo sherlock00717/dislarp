@@ -97,6 +97,7 @@ mod pictures;
 use dislarp_iced_kit::piece;
 mod place_menus;
 mod playback;
+mod plugins;
 mod polls;
 use dislarp_iced_kit::popover;
 use dislarp_iced_kit::renderer;

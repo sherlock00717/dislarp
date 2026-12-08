@@ -57,8 +57,8 @@ pub fn take_edit(app: &mut App) -> Task<Message> {
 /// Enter in the edit, or the hint's save: the core saves it, or asks
 /// whether to delete a message emptied.
 pub fn save_edit(app: &mut App) -> Task<Message> {
-    app.client
-        .dispatch(Action::SetEditText(app.composer.edit.text()));
+    let text = crate::plugins::outgoing_text(&app.plugins, &app.composer.edit.text());
+    app.client.dispatch(Action::SetEditText(text));
     app.client.dispatch(Action::SaveEdit);
     app.composer.suggest.clear(&mut app.client);
     let focus = if app.client.state().confirm_delete.is_some() {

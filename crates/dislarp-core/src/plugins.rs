@@ -765,36 +765,29 @@ pub fn sanitize_field(input: &str, max: usize) -> String {
     }
 }
 
-/// ClearURLs: strip tracking parameters from a URL.
+/// ClearURLs: strip the tracking parameters from one URL, using the
+/// built-in static rule list.
 pub fn clear_url(input: &str) -> String {
-    // Minimal implementation: drop common tracking query params.
-    let tracking = [
-        "utm_source",
-        "utm_medium",
-        "utm_campaign",
-        "utm_term",
-        "utm_content",
-        "fbclid",
-        "gclid",
-        "ref",
-        "source",
-    ];
-    if let Some((base, query)) = input.split_once('?') {
-        let kept: Vec<&str> = query
-            .split('&')
-            .filter(|p| {
-                let key = p.split('=').next().unwrap_or("");
-                !tracking.contains(&key)
-            })
-            .collect();
-        if kept.is_empty() {
-            base.to_string()
-        } else {
-            format!("{}?{}", base, kept.join("&"))
-        }
-    } else {
-        input.to_string()
+    crate::links::untracked(input).unwrap_or_else(|| input.to_string())
+}
+
+/// ClearURLs: clean the http(s) URLs in a message text, leaving text
+/// without URLs, URLs inside code spans and code blocks, and malformed
+/// URLs untouched, and never panicking.
+pub fn clean_text(text: &str) -> String {
+    let urls = crate::links::urls_outside_code(text);
+    if urls.is_empty() {
+        return text.to_string();
     }
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in urls {
+        out.push_str(&text[copied..start]);
+        out.push_str(&clear_url(&text[start..end]));
+        copied = end;
+    }
+    out.push_str(&text[copied..]);
+    out
 }
 
 /// Register all built-in plugins into a registry.
@@ -897,7 +890,76 @@ mod tests {
             clear_url("https://example.com/x?fbclid=abc"),
             "https://example.com/x"
         );
+        assert_eq!(
+            clear_url("https://example.com/x?gclid=abc&dclid=abc"),
+            "https://example.com/x"
+        );
+        assert_eq!(
+            clear_url("https://example.com/x?mc_eid=abc&msclkid=abc&igshid=abc"),
+            "https://example.com/x"
+        );
+        // The built-in static rule list also has the click-id params.
+        assert_eq!(
+            clear_url("https://example.com/x?gbraid=abc&yclid=abc"),
+            "https://example.com/x"
+        );
         assert_eq!(clear_url("https://example.com/x"), "https://example.com/x");
+    }
+
+    #[test]
+    fn clear_url_keeps_normal_params() {
+        // Generic names like `ref` and `source` are not tracking.
+        assert_eq!(
+            clear_url("https://example.com/x?ref=1&source=2&id=5"),
+            "https://example.com/x?ref=1&source=2&id=5"
+        );
+    }
+
+    #[test]
+    fn clean_text_removes_tracking_params_from_urls() {
+        assert_eq!(
+            clean_text("See https://example.com/x?utm_source=foo&id=1 now"),
+            "See https://example.com/x?id=1 now"
+        );
+    }
+
+    #[test]
+    fn clean_text_keeps_text_without_urls() {
+        assert_eq!(clean_text("no urls here"), "no urls here");
+    }
+
+    #[test]
+    fn clean_text_leaves_urls_in_code_spans_alone() {
+        assert_eq!(
+            clean_text("Use `https://example.com/x?utm_source=foo&id=1` now"),
+            "Use `https://example.com/x?utm_source=foo&id=1` now"
+        );
+    }
+
+    #[test]
+    fn clean_text_leaves_urls_in_code_blocks_alone() {
+        assert_eq!(
+            clean_text("```\nhttps://example.com/x?utm_source=foo&id=1\n```"),
+            "```\nhttps://example.com/x?utm_source=foo&id=1\n```"
+        );
+    }
+
+    #[test]
+    fn clean_text_never_panics_on_malformed_urls() {
+        assert_eq!(clean_text("http://"), "http://");
+        assert_eq!(clean_text("https://"), "https://");
+        assert_eq!(
+            clean_text("see https:// example.com"),
+            "see https:// example.com"
+        );
+    }
+
+    #[test]
+    fn clean_text_keeps_trailing_punctuation() {
+        assert_eq!(
+            clean_text("See https://example.com/x?utm_source=foo."),
+            "See https://example.com/x."
+        );
     }
 
     #[test]

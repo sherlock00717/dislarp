@@ -12,20 +12,7 @@ pub const LEAVE: &str = "dislarp:leave/";
 /// Turns bare web addresses in Markdown into links, leaving code, existing
 /// links and HTML alone.
 pub fn linkify(markdown: &str) -> String {
-    let mut skipped: Vec<Range<usize>> = Vec::new();
-    for (event, range) in
-        Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
-    {
-        match event {
-            Event::Start(
-                Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock,
-            )
-            | Event::Code(_)
-            | Event::Html(_)
-            | Event::InlineHtml(_) => skipped.push(range),
-            _ => {}
-        }
-    }
+    let skipped = code_ranges(markdown);
     let mut linked = String::with_capacity(markdown.len() + 16);
     let mut copied = 0;
     for url in addresses(markdown) {
@@ -43,6 +30,41 @@ pub fn linkify(markdown: &str) -> String {
     }
     linked.push_str(&markdown[copied..]);
     linked
+}
+
+/// The ranges of `text` that are code: inline code spans and code blocks,
+/// HTML. URLs inside them are left alone by callers that skip code.
+fn code_ranges(text: &str) -> Vec<Range<usize>> {
+    let mut skipped: Vec<Range<usize>> = Vec::new();
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_STRIKETHROUGH).into_offset_iter() {
+        match event {
+            Event::Start(
+                Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock,
+            )
+            | Event::Code(_)
+            | Event::Html(_)
+            | Event::InlineHtml(_) => skipped.push(range),
+            _ => {}
+        }
+    }
+    skipped
+}
+
+/// The http(s) URL ranges in `text`, as `(start, end)`, that are not inside
+/// code spans or code blocks.
+pub fn urls_outside_code(text: &str) -> Vec<(usize, usize)> {
+    let skipped = code_ranges(text);
+    addresses(text)
+        .into_iter()
+        .filter(|url| {
+            let start = url.start;
+            let end = url.end;
+            !skipped
+                .iter()
+                .any(|skip| skip.start < end && start < skip.end)
+        })
+        .map(|url| (url.start, url.end))
+        .collect()
 }
 
 /// Markdown with the HTML in it escaped, so it shows as typed rather than
@@ -273,7 +295,7 @@ pub fn without_tracking(text: &str) -> Cow<'_, str> {
 }
 
 /// `link` without its tracking parameters, or `None` when it has none.
-fn untracked(link: &str) -> Option<String> {
+pub fn untracked(link: &str) -> Option<String> {
     let (address, fragment) = match link.split_once('#') {
         Some((address, fragment)) => (address, Some(fragment)),
         None => (link, None),
