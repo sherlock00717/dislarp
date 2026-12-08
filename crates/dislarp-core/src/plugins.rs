@@ -32,6 +32,10 @@ pub enum PluginPermission {
     Clipboard,
 }
 
+fn default_implemented() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginManifest {
@@ -41,6 +45,8 @@ pub struct PluginManifest {
     pub class: PluginClass,
     pub permissions: Vec<PluginPermission>,
     pub enabled_by_default: bool,
+    #[serde(default = "default_implemented")]
+    pub implemented: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -467,7 +473,8 @@ impl DirectFileDownloadPlugin {
                 version: "1.0.0".to_string(),
                 class: PluginClass::Safe,
                 permissions: vec![PluginPermission::Network, PluginPermission::Storage],
-                enabled_by_default: true,
+                enabled_by_default: false,
+                implemented: false,
             },
         }
     }
@@ -499,6 +506,9 @@ impl Plugin for SimplePlugin {
     fn manifest(&self) -> &PluginManifest {
         &self.manifest
     }
+    fn implemented(&self) -> bool {
+        self.manifest.implemented
+    }
 }
 
 /// Manifests for the remaining Phase 6 plugin pack.
@@ -512,7 +522,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Privacy,
             permissions: vec![Network],
-            enabled_by_default: false,
+            enabled_by_default: true,
+            implemented: true,
         },
         PluginManifest {
             id: "translator".into(),
@@ -521,6 +532,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Privacy,
             permissions: vec![Network],
             enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "send-stickers-as-links".into(),
@@ -529,6 +541,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Risky,
             permissions: vec![Network, Storage],
             enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "voice-messages".into(),
@@ -537,6 +550,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Privacy,
             permissions: vec![Network, Storage],
             enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "message-logger".into(),
@@ -545,6 +559,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Privacy,
             permissions: vec![Storage],
             enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "embed-more-images".into(),
@@ -552,7 +567,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Network],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "gif-provider-switcher".into(),
@@ -560,7 +576,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Network],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "read-all-notifications".into(),
@@ -568,7 +585,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Ui],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "better-chat-names".into(),
@@ -576,7 +594,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Ui],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "staff-tag".into(),
@@ -584,7 +603,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Ui],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "better-animations".into(),
@@ -592,7 +612,8 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Ui],
-            enabled_by_default: true,
+            enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "fake-nitro".into(),
@@ -601,6 +622,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Risky,
             permissions: vec![Ui, Network],
             enabled_by_default: false,
+            implemented: false,
         },
         PluginManifest {
             id: "fake-profile-themes".into(),
@@ -609,6 +631,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Risky,
             permissions: vec![Ui, Network],
             enabled_by_default: false,
+            implemented: false,
         },
     ]
 }
@@ -850,6 +873,8 @@ mod tests {
         {
             let mut reg = PluginRegistry::new(Some(path.clone()));
             register_builtins(&mut reg);
+            assert!(!reg.is_enabled("direct-file-download"));
+            reg.enable("direct-file-download").unwrap();
             assert!(reg.is_enabled("direct-file-download"));
             reg.disable("direct-file-download").unwrap();
             assert!(!reg.is_enabled("direct-file-download"));
@@ -892,6 +917,7 @@ mod tests {
                 class: PluginClass::Safe,
                 permissions: vec![],
                 enabled_by_default: false,
+                implemented: false,
             },
         }));
         assert!(reg.enable("bad").is_err());
@@ -988,8 +1014,17 @@ mod tests {
         assert!(!reg.is_enabled("fake-nitro"));
         assert!(!reg.is_enabled("fake-profile-themes"));
         assert!(!reg.is_enabled("send-stickers-as-links"));
-        assert!(reg.is_enabled("embed-more-images"));
-        assert!(reg.is_enabled("gif-provider-switcher"));
+        assert!(!reg.is_enabled("embed-more-images"));
+        assert!(!reg.is_enabled("gif-provider-switcher"));
+        assert!(!reg.is_enabled("translator"));
+        assert!(!reg.is_enabled("voice-messages"));
+        assert!(!reg.is_enabled("message-logger"));
+        assert!(!reg.is_enabled("read-all-notifications"));
+        assert!(!reg.is_enabled("better-chat-names"));
+        assert!(!reg.is_enabled("better-animations"));
+        assert!(!reg.is_enabled("staff-tag"));
+        assert!(!reg.is_enabled("direct-file-download"));
+        assert!(reg.is_enabled("clear-urls"));
     }
 
     #[test]
@@ -1017,6 +1052,7 @@ mod tests {
                 class: PluginClass::Safe,
                 permissions: vec![],
                 enabled_by_default: false,
+                implemented: false,
             },
         }));
         reg.dispatch(&PluginEvent::Startup);

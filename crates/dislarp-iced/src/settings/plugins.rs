@@ -45,6 +45,9 @@ impl Settings {
         }
         match event {
             Event::Toggle(id, on) => {
+                if id == "clear-urls" {
+                    cx.dispatch(dislarp_core::application::Action::StripTracking(on));
+                }
                 if on {
                     if cx
                         .plugins
@@ -502,6 +505,9 @@ impl<'a> Page<'a> {
                 PluginClass::Pack => "Pack",
             };
             parts.push(text(heading).size(14).color(theme.text).into());
+            // Implemented plugins first, then the "Coming soon" ones.
+            let mut items = items;
+            items.sort_by_key(|m| !reg.is_implemented(&m.id));
             for m in items {
                 let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
                 let desc = format!(
@@ -519,7 +525,7 @@ impl<'a> Page<'a> {
                     // working toggle so the page does not mislead users.
                     parts.push(
                         row![
-                            text(format!("{} (Not implemented)", m.name))
+                            text(format!("{} (Coming soon)", m.name))
                                 .size(13)
                                 .color(theme.text),
                             text(desc).size(11).color(theme.text),

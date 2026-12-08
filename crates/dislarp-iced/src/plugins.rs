@@ -5,6 +5,7 @@
 
 /// The outgoing message text at a send path: when the ClearURLs plugin is
 /// enabled, clean its http(s) URLs; otherwise the text is unchanged.
+#[allow(dead_code, reason = "kept for tests and future reuse")]
 pub fn outgoing_text(plugins: &dislarp_core::plugins::PluginRegistry, text: &str) -> String {
     if plugins.is_enabled("clear-urls") {
         dislarp_core::plugins::clean_text(text)
@@ -25,8 +26,9 @@ mod tests {
 
     #[test]
     fn outgoing_text_off_when_clear_urls_disabled() {
-        // clear-urls is off by default.
-        let reg = registry();
+        // clear-urls is now on by default; disable it to test the off path.
+        let mut reg = registry();
+        reg.disable("clear-urls").unwrap();
         assert!(!reg.is_enabled("clear-urls"));
         let text = "See https://example.com/x?utm_source=1 now";
         assert_eq!(outgoing_text(&reg, text), text);

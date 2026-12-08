@@ -88,12 +88,10 @@ impl<'a> Page<'a> {
                 prefs.reply_ping.unwrap_or(true),
                 Pref::ReplyPing,
             ),
-            self.flip(
-                "Remove tracking from links you send",
-                "Takes out tags like utm_source and fbclid, and share ids from YouTube, Spotify and X. The links still go to the same page.",
-                prefs.strip_tracking.unwrap_or(true),
-                Pref::StripTracking,
-            ),
+            text("Tracking removal is controlled by the ClearURLs plugin in Settings > Plugins.")
+                .size(13)
+                .color(theme.muted)
+                .into(),
             self.flip(
                 "Peek at channels",
                 "Hold Alt over a channel or DM in the list to see its newest messages without opening it or marking it read.",

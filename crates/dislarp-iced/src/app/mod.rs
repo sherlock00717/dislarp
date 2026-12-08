@@ -417,6 +417,12 @@ impl App {
             accounts: Default::default(),
         };
         crate::window_bar::fit_window(&mut app);
+        // ClearURLs is the single control for URL cleaning: apply its saved
+        // state to the core so the two cannot drift after a restart.
+        app.client
+            .dispatch(dislarp_core::application::Action::StripTracking(
+                app.plugins.is_enabled("clear-urls"),
+            ));
         app.follow_protected();
         app.sync_cues();
         app.follow_popups();

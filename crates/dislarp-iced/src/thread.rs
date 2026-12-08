@@ -617,8 +617,8 @@ pub fn aside_rows_in_view(app: &App) -> std::ops::Range<usize> {
 }
 
 fn send_aside(app: &mut App) -> Task<Message> {
-    let text = crate::plugins::outgoing_text(&app.plugins, &app.drafts.aside.text());
-    app.client.dispatch(Action::SetAsideDraft(text));
+    app.client
+        .dispatch(Action::SetAsideDraft(app.drafts.aside.text()));
     app.client.dispatch(Action::SendAside);
     app.composer.suggest.clear(&mut app.client);
     let to_end = operation::scroll_to(

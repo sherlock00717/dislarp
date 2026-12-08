@@ -279,7 +279,8 @@ fn escape(text: &str, out: &mut String) {
 pub fn without_tracking(text: &str) -> Cow<'_, str> {
     let mut clean = String::new();
     let mut copied = 0;
-    for range in addresses(text) {
+    for (start, end) in urls_outside_code(text) {
+        let range = start..end;
         let Some(link) = untracked(&text[range.clone()]) else {
             continue;
         };

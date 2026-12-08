@@ -648,3 +648,39 @@ fn an_edit_leaves_a_name_two_mentioned_people_share_as_text() {
     let (_, body) = edit_command(app.dispatch(Action::SaveEdit));
     assert_eq!(body, "@Discord user and @Discord user!");
 }
+
+#[test]
+fn strip_tracking_driven_by_clear_urls_plugin_state() {
+    // When URL cleaning is off, tracking params survive the send path.
+    let mut app = connected();
+    app.dispatch(Action::StripTracking(false));
+    app.dispatch(Action::SetDraft(
+        "see https://example.com/x?utm_source=x&id=2".into(),
+    ));
+    let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
+        panic!("expected Send");
+    };
+    assert_eq!(body, "see https://example.com/x?utm_source=x&id=2");
+
+    // When URL cleaning is on, tracking params are stripped (code-span exempt).
+    let mut app = connected();
+    app.dispatch(Action::StripTracking(true));
+    app.dispatch(Action::SetDraft(
+        "see https://example.com/x?utm_source=x&id=2".into(),
+    ));
+    let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
+        panic!("expected Send");
+    };
+    assert_eq!(body, "see https://example.com/x?id=2");
+
+    // Code spans are left untouched even when cleaning is on.
+    let mut app = connected();
+    app.dispatch(Action::StripTracking(true));
+    app.dispatch(Action::SetDraft(
+        "see `https://example.com/x?utm_source=x&id=2`".into(),
+    ));
+    let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
+        panic!("expected Send");
+    };
+    assert_eq!(body, "see `https://example.com/x?utm_source=x&id=2`");
+}

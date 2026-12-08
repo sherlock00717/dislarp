@@ -618,8 +618,8 @@ fn send(app: &mut App) -> Task<Message> {
     }
     let commanding = app.client.state().command_draft().is_some();
     if !commanding {
-        let text = crate::plugins::outgoing_text(&app.plugins, &app.composer.draft.text());
-        app.client.dispatch(Action::SetDraft(text));
+        app.client
+            .dispatch(Action::SetDraft(app.composer.draft.text()));
     }
     // Sending goes to the newest message, as Discord does, so the sent
     // one shows; from a window of older messages, once the newest have
