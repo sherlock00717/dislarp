@@ -152,7 +152,10 @@ impl PluginRegistry {
     /// Whether the plugin with `id` is actually implemented (does something
     /// when enabled). Unknown ids report `true` (assume implemented).
     pub fn is_implemented(&self, id: &str) -> bool {
-        self.plugins.get(id).map(|p| p.implemented()).unwrap_or(true)
+        self.plugins
+            .get(id)
+            .map(|p| p.implemented())
+            .unwrap_or(true)
     }
 
     pub fn enable(&mut self, id: &str) -> Result<(), String> {

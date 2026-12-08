@@ -519,7 +519,9 @@ impl<'a> Page<'a> {
                     // working toggle so the page does not mislead users.
                     parts.push(
                         row![
-                            text(format!("{} (Not implemented)", m.name)).size(13).color(theme.text),
+                            text(format!("{} (Not implemented)", m.name))
+                                .size(13)
+                                .color(theme.text),
                             text(desc).size(11).color(theme.text),
                         ]
                         .spacing(6)
