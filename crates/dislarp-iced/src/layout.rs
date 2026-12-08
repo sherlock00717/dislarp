@@ -308,10 +308,14 @@ pub struct Prefs {
     pub background_video: Option<dislarp_core::background_video::BackgroundVideo>,
     /// Rebindable overrides for the built-in (default) shortcuts.
     #[serde(default)]
-    pub default_shortcut_overrides: HashMap<crate::shortcuts::Shortcut, dislarp_core::keybinds::Shortcut>,
+    pub default_shortcut_overrides:
+        HashMap<crate::shortcuts::Shortcut, dislarp_core::keybinds::Shortcut>,
     /// Built-in shortcut keybinds assigned in the keybinds page.
     #[serde(default)]
-    pub shortcut_keybinds: Vec<(crate::shortcuts::Shortcut, Option<dislarp_core::keybinds::Shortcut>)>,
+    pub shortcut_keybinds: Vec<(
+        crate::shortcuts::Shortcut,
+        Option<dislarp_core::keybinds::Shortcut>,
+    )>,
     pub tray_icon: Option<crate::desktop::IconChoice>,
     pub tray_uses_application_icon: Option<bool>,
     /// The font files Appearance's Font chose to draw the window in, in the

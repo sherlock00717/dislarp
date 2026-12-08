@@ -371,9 +371,7 @@ pub fn sidebar_in(
                 }
                 dislarp_core::organization::SortMode::Unread => b.unread.cmp(&a.unread),
                 dislarp_core::organization::SortMode::Recent
-                | dislarp_core::organization::SortMode::Manual => {
-                    std::cmp::Ordering::Equal
-                }
+                | dislarp_core::organization::SortMode::Manual => std::cmp::Ordering::Equal,
             }
         });
     }

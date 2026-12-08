@@ -124,7 +124,6 @@ pub fn set_shortcut_keybinds(list: &[(Shortcut, Option<dislarp_core::keybinds::S
     *SHORTCUT_KEYBINDS.lock().unwrap_or_else(|e| e.into_inner()) = list.to_vec();
 }
 
-
 fn override_matches(
     shortcut: &dislarp_core::keybinds::Shortcut,
     code: u32,
@@ -150,8 +149,11 @@ fn override_matches(
             }
         }
     }
-    has_key && ctrl == modifiers.control() && shift == modifiers.shift()
-        && alt == modifiers.alt() && logo == modifiers.logo()
+    has_key
+        && ctrl == modifiers.control()
+        && shift == modifiers.shift()
+        && alt == modifiers.alt()
+        && logo == modifiers.logo()
 }
 
 #[derive(Deserialize)]

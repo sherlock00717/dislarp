@@ -848,7 +848,8 @@ impl App {
     /// looks at it.
     pub fn quit(&mut self) -> Task<Message> {
         // Best-effort Shutdown dispatch to enabled plugins.
-        self.plugins.dispatch(&dislarp_core::plugins::PluginEvent::Shutdown);
+        self.plugins
+            .dispatch(&dislarp_core::plugins::PluginEvent::Shutdown);
         self.shell.tray = None;
         iced::exit()
     }

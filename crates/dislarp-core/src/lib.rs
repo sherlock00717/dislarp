@@ -70,12 +70,12 @@ pub mod mention;
 pub mod meter;
 pub mod network;
 pub mod new_tags;
-pub mod organization;
 pub mod noise;
+pub mod organization;
 pub mod picture;
-pub mod plugins;
 #[cfg(feature = "discord")]
 pub mod playback;
+pub mod plugins;
 pub mod push_to_talk;
 #[cfg(feature = "discord")]
 pub mod ring;

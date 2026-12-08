@@ -1037,7 +1037,12 @@ fn theme_topbar(app: &App) -> Option<Element<'_, Message>> {
             current,
         ));
     }
-    let spaces = topbar_server_workspaces(&state.servers, current_server, bar.from, &app.layout.organization);
+    let spaces = topbar_server_workspaces(
+        &state.servers,
+        current_server,
+        bar.from,
+        &app.layout.organization,
+    );
     for (index, (server, selected)) in spaces.into_iter().take(bar.workspaces as usize).enumerate()
     {
         workspaces = workspaces.push(topbar_workspace(
@@ -1118,8 +1123,16 @@ fn topbar_server_workspaces(
             }
             if org.server_sort == dislarp_core::organization::SortMode::Name {
                 groups.sort_by(|a, b| {
-                    let la = org.folders.get(&a.0).map(|f| f.name.clone()).unwrap_or_else(|| a.1.last().expect("group").id.clone());
-                    let lb = org.folders.get(&b.0).map(|f| f.name.clone()).unwrap_or_else(|| b.1.last().expect("group").id.clone());
+                    let la = org
+                        .folders
+                        .get(&a.0)
+                        .map(|f| f.name.clone())
+                        .unwrap_or_else(|| a.1.last().expect("group").id.clone());
+                    let lb = org
+                        .folders
+                        .get(&b.0)
+                        .map(|f| f.name.clone())
+                        .unwrap_or_else(|| b.1.last().expect("group").id.clone());
                     la.to_lowercase().cmp(&lb.to_lowercase())
                 });
             }
@@ -1276,7 +1289,11 @@ mod chrome_tests {
         ];
         assert_eq!(
             topbar_server_workspaces(&servers, None, Workspaces::Folders, &org),
-            [("Local".into(), false), ("b".into(), false), ("c".into(), false)]
+            [
+                ("Local".into(), false),
+                ("b".into(), false),
+                ("c".into(), false)
+            ]
         );
     }
 }

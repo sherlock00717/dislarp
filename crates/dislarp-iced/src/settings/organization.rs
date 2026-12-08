@@ -2,10 +2,13 @@
 
 use dislarp_core::application::Action;
 use dislarp_core::organization::{OrganizationState, SortMode};
-use iced::{Element, Length, widget::{column, row, text, button, text_input}};
+use iced::{
+    Element, Length,
+    widget::{button, column, row, text, text_input},
+};
 
 use super::{Event as SettingsEvent, Page, Settings};
-use crate::{app::Message, form, ctx::Cx};
+use crate::{app::Message, ctx::Cx, form};
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -62,17 +65,17 @@ impl Settings {
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::AddServerToFolder(folder_id, server_id) if !server_id.trim().is_empty() => {
-                let _ =
-                    cx.layout
-                        .organization
-                        .add_server_to_folder(&folder_id, server_id.trim().to_owned());
+                let _ = cx
+                    .layout
+                    .organization
+                    .add_server_to_folder(&folder_id, server_id.trim().to_owned());
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::RemoveServerFromFolder(folder_id, server_id) => {
-                let _ =
-                    cx.layout
-                        .organization
-                        .remove_server_from_folder(&folder_id, &server_id);
+                let _ = cx
+                    .layout
+                    .organization
+                    .remove_server_from_folder(&folder_id, &server_id);
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::SortFolders => {
@@ -133,30 +136,45 @@ impl<'a> Page<'a> {
         // Sorting
         parts.push(text("Sorting").size(15).color(theme.text).into());
         parts.push(text("DM sort").size(12).color(theme.muted).into());
-        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread, SortMode::Manual] {
+        for mode in [
+            SortMode::Recent,
+            SortMode::Name,
+            SortMode::Unread,
+            SortMode::Manual,
+        ] {
             let label = format!("{:?}", mode);
-            let btn = button(text(label).size(11))
-                .on_press(crate::app::settings(SettingsEvent::Organization(Event::SetDmSort(mode))));
+            let btn = button(text(label).size(11)).on_press(crate::app::settings(
+                SettingsEvent::Organization(Event::SetDmSort(mode)),
+            ));
             parts.push(btn.into());
         }
         parts.push(text("Server sort").size(12).color(theme.muted).into());
-        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread, SortMode::Manual] {
+        for mode in [
+            SortMode::Recent,
+            SortMode::Name,
+            SortMode::Unread,
+            SortMode::Manual,
+        ] {
             let label = format!("{:?}", mode);
-            let btn = button(text(label).size(11))
-                .on_press(crate::app::settings(SettingsEvent::Organization(Event::SetServerSort(mode))));
+            let btn = button(text(label).size(11)).on_press(crate::app::settings(
+                SettingsEvent::Organization(Event::SetServerSort(mode)),
+            ));
             parts.push(btn.into());
         }
 
         // Server folders
         parts.push(text("Server Folders").size(15).color(theme.text).into());
-        let add = button(text("Add folder").size(13))
-            .on_press(crate::app::settings(SettingsEvent::Organization(Event::CreateFolder)));
+        let add = button(text("Add folder").size(13)).on_press(crate::app::settings(
+            SettingsEvent::Organization(Event::CreateFolder),
+        ));
         parts.push(add.into());
-        let sort = button(text("Sort by name").size(13))
-            .on_press(crate::app::settings(SettingsEvent::Organization(Event::SortFolders)));
+        let sort = button(text("Sort by name").size(13)).on_press(crate::app::settings(
+            SettingsEvent::Organization(Event::SortFolders),
+        ));
         parts.push(sort.into());
-        let demo = button(text("Load demo data").size(13))
-            .on_press(crate::app::settings(SettingsEvent::Organization(Event::SeedDemo)));
+        let demo = button(text("Load demo data").size(13)).on_press(crate::app::settings(
+            SettingsEvent::Organization(Event::SeedDemo),
+        ));
         parts.push(demo.into());
 
         for (idx, fid) in org.folder_order.iter().enumerate() {
@@ -165,40 +183,72 @@ impl<'a> Page<'a> {
                 parts.push(text(f.name.clone()).size(14).color(theme.text).into());
                 // A rename field: editing it renames the folder live.
                 let rid = id.clone();
-                let rename_input = text_input("Rename", &f.name)
-                    .on_input(move |text| crate::app::settings(crate::settings::Event::Organization(
-                        Event::RenameFolder(rid.clone(), text),
-                    )));
+                let rename_input = text_input("Rename", &f.name).on_input(move |text| {
+                    crate::app::settings(crate::settings::Event::Organization(Event::RenameFolder(
+                        rid.clone(),
+                        text,
+                    )))
+                });
                 parts.push(row![rename_input].spacing(4).into());
                 // servers list with remove
                 for sid in &f.server_ids {
                     let sid = sid.clone();
                     let id2 = id.clone();
-                    let del = button(text("remove").size(11))
-                        .on_press(crate::app::settings(SettingsEvent::Organization(Event::RemoveServerFromFolder(id2, sid.clone()))));
-                    parts.push(row![text(sid.clone()).size(12).color(theme.muted), del].spacing(6).into());
+                    let del = button(text("remove").size(11)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::RemoveServerFromFolder(
+                            id2,
+                            sid.clone(),
+                        )),
+                    ));
+                    parts.push(
+                        row![text(sid.clone()).size(12).color(theme.muted), del]
+                            .spacing(6)
+                            .into(),
+                    );
                 }
                 // servers not yet in the folder, each with an Add button
                 for sid in &all_server_ids {
                     if !f.server_ids.contains(sid) {
                         let sid = sid.clone();
                         let fid = id.clone();
-                        let add = button(text("Add").size(11))
-                            .on_press(crate::app::settings(SettingsEvent::Organization(Event::AddServerToFolder(fid, sid.clone()))));
-                        parts.push(row![text(sid.clone()).size(12).color(theme.muted), add].spacing(6).into());
+                        let add = button(text("Add").size(11)).on_press(crate::app::settings(
+                            SettingsEvent::Organization(Event::AddServerToFolder(fid, sid.clone())),
+                        ));
+                        parts.push(
+                            row![text(sid.clone()).size(12).color(theme.muted), add]
+                                .spacing(6)
+                                .into(),
+                        );
                     }
                 }
                 // move up/down
                 let up = if idx > 0 {
-                    Some(button(text("↑").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx.saturating_sub(1))))))
-                } else { None };
+                    Some(button(text("↑").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveFolder(
+                            id.clone(),
+                            idx.saturating_sub(1),
+                        )),
+                    )))
+                } else {
+                    None
+                };
                 let down = if idx + 1 < org.folder_order.len() {
-                    Some(button(text("↓").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx + 1)))))
-                } else { None };
-                let del = button(text("Delete").size(12)).on_press(crate::app::settings(SettingsEvent::Organization(Event::DeleteFolder(id))));
+                    Some(button(text("↓").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx + 1)),
+                    )))
+                } else {
+                    None
+                };
+                let del = button(text("Delete").size(12)).on_press(crate::app::settings(
+                    SettingsEvent::Organization(Event::DeleteFolder(id)),
+                ));
                 let mut actions = row![].spacing(4);
-                if let Some(u) = up { actions = actions.push(u); }
-                if let Some(d) = down { actions = actions.push(d); }
+                if let Some(u) = up {
+                    actions = actions.push(u);
+                }
+                if let Some(d) = down {
+                    actions = actions.push(d);
+                }
                 actions = actions.push(del);
                 parts.push(actions.into());
             }
@@ -211,25 +261,47 @@ impl<'a> Page<'a> {
             let name = room.name.clone();
             let pinned = org.is_pinned(&ch);
             let btn = if pinned {
-                button(text("Unpin").size(12))
-                    .on_press(crate::app::settings(SettingsEvent::Organization(Event::UnpinDm(ch.clone()))))
+                button(text("Unpin").size(12)).on_press(crate::app::settings(
+                    SettingsEvent::Organization(Event::UnpinDm(ch.clone())),
+                ))
             } else {
-                button(text("Pin").size(12))
-                    .on_press(crate::app::settings(SettingsEvent::Organization(Event::PinDm(ch.clone()))))
+                button(text("Pin").size(12)).on_press(crate::app::settings(
+                    SettingsEvent::Organization(Event::PinDm(ch.clone())),
+                ))
             };
-            parts.push(row![text(format!("{} ({})", name, ch)).size(13).color(theme.text), btn].spacing(6).into());
+            parts.push(
+                row![
+                    text(format!("{} ({})", name, ch))
+                        .size(13)
+                        .color(theme.text),
+                    btn
+                ]
+                .spacing(6)
+                .into(),
+            );
         }
 
         // DM categories
         parts.push(text("DM Categories").size(15).color(theme.text).into());
-        let addcat = button(text("Add DM category").size(13))
-            .on_press(crate::app::settings(SettingsEvent::Organization(Event::CreateDmCategory)));
+        let addcat = button(text("Add DM category").size(13)).on_press(crate::app::settings(
+            SettingsEvent::Organization(Event::CreateDmCategory),
+        ));
         parts.push(addcat.into());
         for (id, cat) in &org.dm_categories {
             let id = id.clone();
-            let del = button(text("Delete").size(12))
-                .on_press(crate::app::settings(SettingsEvent::Organization(Event::DeleteDmCategory(id.clone()))));
-            parts.push(row![text(format!("{} ({})", cat.name, id)).size(13).color(theme.text), del].spacing(6).into());
+            let del = button(text("Delete").size(12)).on_press(crate::app::settings(
+                SettingsEvent::Organization(Event::DeleteDmCategory(id.clone())),
+            ));
+            parts.push(
+                row![
+                    text(format!("{} ({})", cat.name, id))
+                        .size(13)
+                        .color(theme.text),
+                    del
+                ]
+                .spacing(6)
+                .into(),
+            );
         }
 
         column(parts).spacing(12).width(Length::Fill).into()

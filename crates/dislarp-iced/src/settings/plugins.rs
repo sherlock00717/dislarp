@@ -6,9 +6,7 @@
 //! step before install, and are limited to theme/keybind content (Ui
 //! permission) only.
 
-use dislarp_core::plugins::{
-    MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field,
-};
+use dislarp_core::plugins::{MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field};
 use iced::{
     Element, Task,
     widget::{button, column, row, text, text_input},

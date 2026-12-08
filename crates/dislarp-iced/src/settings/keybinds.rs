@@ -208,8 +208,14 @@ impl Settings {
                 cx.layout.prefs.default_shortcut_overrides.remove(a);
                 unbound.push(format!("{:?}", a));
             }
-            cx.layout.prefs.default_shortcut_overrides.insert(action, keys.clone());
-            cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+            cx.layout
+                .prefs
+                .default_shortcut_overrides
+                .insert(action, keys.clone());
+            cx.keep(
+                "default_shortcut_overrides",
+                &cx.layout.prefs.default_shortcut_overrides,
+            );
             crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
             if !unbound.is_empty() {
                 self.keybind_warning = Some(format!(
@@ -252,7 +258,10 @@ impl Settings {
                 cx.layout.prefs.default_shortcut_overrides.remove(a);
             }
             if !to_remove.is_empty() {
-                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                cx.keep(
+                    "default_shortcut_overrides",
+                    &cx.layout.prefs.default_shortcut_overrides,
+                );
                 crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
             }
             // other shortcut rows
@@ -312,7 +321,9 @@ impl Settings {
                 self.open = None;
             }
             Event::ShortcutAdd => {
-                cx.layout.prefs.shortcut_keybinds
+                cx.layout
+                    .prefs
+                    .shortcut_keybinds
                     .push((crate::shortcuts::Shortcut::Help, None));
                 cx.keep("shortcut_keybinds", &cx.layout.prefs.shortcut_keybinds);
                 crate::shortcuts::set_shortcut_keybinds(&cx.layout.prefs.shortcut_keybinds);
@@ -335,7 +346,10 @@ impl Settings {
             }
             Event::ResetDefault(action) => {
                 cx.layout.prefs.default_shortcut_overrides.remove(&action);
-                cx.keep("default_shortcut_overrides", &cx.layout.prefs.default_shortcut_overrides);
+                cx.keep(
+                    "default_shortcut_overrides",
+                    &cx.layout.prefs.default_shortcut_overrides,
+                );
                 crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
                 self.keybind_warning = None;
             }
@@ -427,7 +441,8 @@ impl<'a> Page<'a> {
             }
         }
         if !seen.is_empty() {
-            let mut section = column![form::title(theme, "Rebindable Default Shortcuts")].spacing(8);
+            let mut section =
+                column![form::title(theme, "Rebindable Default Shortcuts")].spacing(8);
             section = section.push(form::note(
                 theme,
                 "Override a built-in shortcut's keys. Reset restores the default.",
@@ -444,16 +459,23 @@ impl<'a> Page<'a> {
             "Assign built-in actions (Help, Mute, …) to keys, including combos like Win + R.",
         ));
         for (row, (action, keys)) in self.cx.layout.prefs.shortcut_keybinds.iter().enumerate() {
-            shortcut_section = shortcut_section.push(self.shortcut_keybind_row(row, *action, keys.clone()));
+            shortcut_section =
+                shortcut_section.push(self.shortcut_keybind_row(row, *action, keys.clone()));
         }
         let add = button(
-            container(text("Add a shortcut keybind").size(13).font(crate::fonts::MEDIUM))
-                .height(Length::Fill)
-                .align_y(Alignment::Center),
+            container(
+                text("Add a shortcut keybind")
+                    .size(13)
+                    .font(crate::fonts::MEDIUM),
+            )
+            .height(Length::Fill)
+            .align_y(Alignment::Center),
         )
         .height(28)
         .padding([0, 12])
-        .on_press(crate::app::settings(SettingsEvent::Keybind(Event::ShortcutAdd)))
+        .on_press(crate::app::settings(SettingsEvent::Keybind(
+            Event::ShortcutAdd,
+        )))
         .style(move |_, status| button::Style {
             background: Some(
                 if matches!(status, button::Status::Hovered | button::Status::Pressed) {
@@ -531,8 +553,7 @@ impl<'a> Page<'a> {
                 .size(15)
                 .color(theme.text)
                 .width(Length::FillPortion(1)),
-            container(text(shown).size(14).color(theme.text))
-                .width(Length::FillPortion(1)),
+            container(text(shown).size(14).color(theme.text)).width(Length::FillPortion(1)),
             record,
         ]
         .spacing(8)
@@ -583,7 +604,10 @@ impl<'a> Page<'a> {
         let shown = match recorded {
             Some(k) if k.is_empty() => "Press a key...".to_owned(),
             Some(k) => k,
-            None => keys.as_ref().map(dislarp_core::keybinds::Shortcut::name).unwrap_or_else(|| "No Keybind Set".to_owned()),
+            None => keys
+                .as_ref()
+                .map(dislarp_core::keybinds::Shortcut::name)
+                .unwrap_or_else(|| "No Keybind Set".to_owned()),
         };
         // action dropdown
         let names: Vec<String> = crate::shortcuts::Shortcut::ALL
@@ -614,7 +638,9 @@ impl<'a> Page<'a> {
         )
         .height(28)
         .padding([0, 12])
-        .on_press(crate::app::settings(SettingsEvent::Record(target, !recording)))
+        .on_press(crate::app::settings(SettingsEvent::Record(
+            target, !recording,
+        )))
         .style(move |_, status| button::Style {
             background: Some(
                 if matches!(status, button::Status::Hovered | button::Status::Pressed) {
@@ -638,7 +664,9 @@ impl<'a> Page<'a> {
         )
         .height(28)
         .padding([0, 12])
-        .on_press(crate::app::settings(SettingsEvent::Keybind(Event::ShortcutRemove(row))))
+        .on_press(crate::app::settings(SettingsEvent::Keybind(
+            Event::ShortcutRemove(row),
+        )))
         .style(move |_, status| button::Style {
             background: Some(
                 if matches!(status, button::Status::Hovered | button::Status::Pressed) {

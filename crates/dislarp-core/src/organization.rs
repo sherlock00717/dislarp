@@ -381,10 +381,19 @@ mod tests {
         assert_eq!(s.folder_order, vec!["demo".to_string()]);
         let f = &s.folders["demo"];
         assert_eq!(f.name, "Demo Folder");
-        assert_eq!(f.server_ids, vec!["demo-srv-1".to_string(), "demo-srv-2".to_string()]);
-        assert_eq!(s.dm_pins.keys().cloned().collect::<Vec<_>>(), vec!["demo-chan-1".to_string(), "demo-chan-2".to_string()]);
+        assert_eq!(
+            f.server_ids,
+            vec!["demo-srv-1".to_string(), "demo-srv-2".to_string()]
+        );
+        assert_eq!(
+            s.dm_pins.keys().cloned().collect::<Vec<_>>(),
+            vec!["demo-chan-1".to_string(), "demo-chan-2".to_string()]
+        );
         assert_eq!(s.dm_categories["demo-cat"].name, "Demo");
-        assert_eq!(s.dm_categories["demo-cat"].channel_ids, vec!["demo-chan-1".to_string()]);
+        assert_eq!(
+            s.dm_categories["demo-cat"].channel_ids,
+            vec!["demo-chan-1".to_string()]
+        );
     }
 
     #[test]

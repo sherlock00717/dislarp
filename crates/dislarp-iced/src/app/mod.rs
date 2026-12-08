@@ -388,8 +388,7 @@ impl App {
             build: crate::build(),
             keybinds: Default::default(),
             plugins: {
-                let mut r =
-                    dislarp_core::plugins::PluginRegistry::new(Some(plugins_storage));
+                let mut r = dislarp_core::plugins::PluginRegistry::new(Some(plugins_storage));
                 dislarp_core::plugins::register_builtins(&mut r);
                 r.restore_packs();
                 r.dispatch(&dislarp_core::plugins::PluginEvent::Startup);
