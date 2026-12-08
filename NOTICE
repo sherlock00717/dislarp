@@ -16,4 +16,5 @@ notices, which are preserved in those directories and in assets/licenses/.
 
 Plugin concepts credited to Vencord (https://vencord.dev) and BetterDiscord
 (https://betterdiscord.app) plugin authors; re-implemented natively in Rust.
+ClearURLs is credited to adryd and thororen.
 See README.md for details.

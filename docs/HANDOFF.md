@@ -21,15 +21,15 @@
 - Baseline cleanup done: `chore: cargo fmt` (54ebfaa2), `chore: clippy` (732520b6). fmt and clippy now pass.
 - Last full checks (2026-12-08): `scripts/check` fmt 0, doc-links 0, clippy 0, test 101 (only the known failure), build 0, smoke 0. Same with `--fast`.
 
-## Batch A render hooks (planned, awaiting OK)
+## Batch A hook map (updated 2026-12-08)
 - Message row frame: `timeline/view.rs::timeline_row`. No Batch A plugin needs this.
-- Author name and tags: `message/mod.rs::author_line`. BetterChatNames (name) and StaffTag (chip after bot/OP).
+- Author name and tags: `message/mod.rs::author_line`. BetterChatNames (name) and StaffTag (chip after bot/OP). StaffTag DEFERRED until role data is in the app state (ChatMessage has no role ids; AppState.members has role ids but the timeline has no role->permission map).
 - Attachments: `message/mod.rs::message_content` -> `message/attachments.rs::gallery`/`file_card`/`stickers`. No Batch A plugin.
 - Embeds: `message/mod.rs::message_content` embed loop -> `message/embed.rs::embed`. Embed More Images.
-- Composer send: `composer.rs::send`, reached from `composer.rs::update` on `field::Event::Send`. Before-send text hook; no Batch A plugin uses it yet.
+- ClearURLs (done): one helper `crates/dislarp-iced/src/plugins.rs::outgoing_text(plugins, text)`, gated on `plugins.is_enabled("clear-urls")` (off by default), applies `dislarp_core::plugins::clean_text`. Applied at: main composer send (`composer.rs::send`, before the `Action::SetDraft` dispatch), thread/aside send (`thread.rs::send_aside`, before the `Action::SetAsideDraft` dispatch), edit save (`edit.rs::save_edit`, before the `Action::SetEditText` dispatch). Replies and new-thread post bodies route through those drafts.
 - Display plugins need render-time hooks: `PluginEvent` (Startup/Shutdown/SettingsChanged) only reports lifecycle, it cannot change what is drawn.
-- Open question: StaffTag needs role data. `ChatMessage` has no role ids; `AppState.members` has role ids but the timeline has no role->permission map (roles arrive only through Server Settings' `ServerRoles`). Decide between a small core role accessor, a configured staff-role list, or deferring StaffTag.
-- Size: 4 code files, about 120-135 lines: new `crates/dislarp-iced/src/plugins.rs` (~95), `lib.rs` (+1), `message/mod.rs` (~20), `composer.rs` (~5).
+- GifProviderSwitcher DEFERRED to the PRIVACY slice (needs api.tenor.com / api.giphy.com search endpoints; dislarp does not use them).
+- DirectFileDownload: findings only for now; awaiting owner OK (no code).
 
 ## Shutdown dispatch
 - Location: `App::quit()` in `crates/dislarp-iced/src/shell.rs`. Best-effort.
