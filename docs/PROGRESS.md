@@ -45,3 +45,11 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - Slice 2a (themes): added 4 built-in presets (neon-synthwave, sakura-pink, mocha, aurora-green) in crates/dislarp-core/src/theme.rs. Pending 2b (ocean, sunset, monochrome) + contrast pass.
 - Slice 2b (themes): added Ocean, Sunset, Monochrome; all 7 Dislarp presets now present. Contrast pass done.
 - Slice 3 (background image): ported core model (background_image.rs) with tests; persisted in layout prefs; rendered behind window content; added WINDOW BACKGROUND section in Settings → Appearance (choose/enable/opacity/clear).
+
+## Baseline cleanup 2026-12-08 (before Batch A)
+- `chore: cargo fmt` (54ebfaa2): formatted the 11 files rustfmt had drifted on; no vendor/ or Cargo.lock change. `cargo fmt --all -- --check` rc=0.
+- `chore: clippy` (732520b6): cleared all 20 `-D warnings` lints in `dislarp-iced` across 5 files, with no behaviour change. `cargo clippy --locked --all-targets --workspace -- -D warnings` rc=0.
+- `cargo test --workspace` before and after each commit: 2249 passed, 1 failed — only the known `stream_audio` failure below.
+- Debug-profile `scripts/check` step rcs: fmt 0, doc-links 0, clippy 0, test 101 (only `stream_audio`), build 0, smoke 0.
+- `--fast` verified 2026-12-08: `cargo build --profile fast --workspace` rc=0; `scripts/check --fast` rcs fmt 0, doc-links 0, clippy 0, test 101 (only `stream_audio`), build 0, smoke 0. The earlier missing-`webrtc.ninja` failure did not reproduce once the fast profile rebuilt libwebrtc; nothing was changed to fix it.
+- Batch A (Slice 7) code not started: hook plan and open StaffTag data question are in `docs/HANDOFF.md`, awaiting owner OK.
