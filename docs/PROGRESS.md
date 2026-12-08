@@ -80,3 +80,25 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - All other built-in plugins are data-only `SimplePlugin` toggles with no behavior: translator, send-stickers-as-links, voice-messages, message-logger, embed-more-images, read-all-notifications, better-chat-names, better-animations, fake-nitro, fake-profile-themes, plus the deferred direct-file-download, gif-provider-switcher, staff-tag.
 - Proposed (not yet done): hide or label these "Coming soon" so Settings > Plugins does not mislead users. Awaiting owner decision.
 - Mechanism added for "Not implemented": `Plugin::implemented()` (default true) overridden to false by `DirectFileDownloadPlugin`; `PluginRegistry::is_implemented(id)`; settings UI renders a disabled "(Not implemented)" label instead of a switch.
+
+## Batch A follow-up 2 (2026-12-08) — Option A + plugin status
+
+### ClearURLs Option A (single control)
+- clear-urls is now enabled_by_default = true and is the single control for URL cleaning.
+- Settings > Messages: the "Remove tracking from links you send" switch was replaced with a short note pointing to Settings > Plugins.
+- The plugin toggle drives Action::StripTracking (settings/plugins.rs Event::Toggle); startup (app/mod.rs) applies `app.plugins.is_enabled("clear-urls")` to the core so the two cannot drift after a restart.
+- `links::without_tracking` now skips code spans/blocks (via urls_outside_code), so the core path keeps the code-span exemption.
+- The iced `outgoing_text` hook calls were removed; only the core path (`application::compose::outgoing_body` -> `links::without_tracking`) does the work. No double cleaning. The helper is retained (allow dead_code) with its tests.
+- New test: `application::tests::composer::strip_tracking_driven_by_clear_urls_plugin_state` (off leaves params; on strips; code span untouched).
+- Click path: Settings > Plugins -> ClearURLs toggle. With it on, a sent `https://example.com/?utm_source=x&id=5` arrives as `https://example.com/?id=5`; with it off (and core strip tracking off) the URL is unchanged. Note the composer field now shows the original URL while typing; cleaning happens at send time.
+
+### Plugin status
+- PluginManifest gains `implemented: bool` (serde default true) + SimplePlugin::implemented().
+- The 12 no-behavior built-ins (translator, send-stickers-as-links, voice-messages, message-logger, embed-more-images, read-all-notifications, better-chat-names, better-animations, fake-nitro, fake-profile-themes, gif-provider-switcher, staff-tag) plus direct-file-download are now implemented=false and enabled_by_default=false.
+- Settings > Plugins renders unimplemented plugins as "<name> (Coming soon)" with no toggle, sorted after implemented ones. clear-urls is the only "implemented" built-in.
+- Registry tests updated: `all_phase6_plugins_registered` now asserts all no-behavior plugins (incl. direct-file-download) are disabled and clear-urls is enabled; `enable_disable_persists` updated for the new default.
+
+### Batch B upstream overlap (research only, no code)
+- ReadAllNotificationsButton: ALREADY COVERED. The app already has "Mark All as Read" in the Inbox (Unreads tab) via `crates/dislarp-iced/src/window_bar.rs::mark_all_read` (with confirmation dialog in `unreads.rs` ~663) plus per-place "Mark as read" in `place_menus.rs` (MenuChoice::MarkRead -> Action::MarkRead) and per-message "Mark Unread" in `menus.rs`. Recommend: drop.
+- BetterChatNames: NOT COVERED. Plugin capitalizes chat/channel names and removes dashes/underscores. The app has name styles for user display names (`profile/name_style.rs`, settings/appearance.rs Cosmetic::NameStyles, layout.prefs.name_styles) but channel names are shown as-is (`timeline/rows.rs:364 room.name`). Recommend: defer (cosmetic, low value).
+- Embed More Images: PARTLY COVERED. Plugin adds embed support for sequenced WebP, APNG, AVIF, BMP, ICO, CUR, jfif. The app embeds via `message/embed.rs::embed` and `message/attachments.rs`; decoding uses the `image` crate for Png/Jpeg/Gif (`discord_text/expressions.rs`); no explicit handling of the extra formats in the iced media path. Recommend: defer (niche; depends on image crate features).
