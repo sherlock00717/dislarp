@@ -421,7 +421,7 @@ impl App {
         // state to the core so the two cannot drift after a restart.
         app.client
             .dispatch(dislarp_core::application::Action::StripTracking(
-                app.plugins.is_enabled("clear-urls"),
+                crate::plugins::strip_tracking_from_plugins(&app.plugins),
             ));
         app.follow_protected();
         app.sync_cues();

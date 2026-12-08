@@ -487,55 +487,28 @@ impl<'a> Page<'a> {
         }
 
         let reg = &self.cx.plugins;
-        for class in [
-            PluginClass::Safe,
-            PluginClass::Privacy,
-            PluginClass::Risky,
-            PluginClass::Pack,
-        ] {
-            let list = reg.list();
-            let items: Vec<_> = list.iter().filter(|m| m.class == class).collect();
-            if items.is_empty() {
-                continue;
-            }
-            let heading = match class {
-                PluginClass::Safe => "Safe",
-                PluginClass::Privacy => "Privacy",
-                PluginClass::Risky => "Risky",
-                PluginClass::Pack => "Pack",
-            };
-            parts.push(text(heading).size(14).color(theme.text).into());
-            // Implemented plugins first, then the "Coming soon" ones.
-            let mut items = items;
-            items.sort_by_key(|m| !reg.is_implemented(&m.id));
-            for m in items {
+        // Working (implemented) plugins first, as toggles. DirectFileDownload is
+        // hidden entirely (dropped as redundant with the attachment Save button).
+        let working: Vec<_> = reg
+            .list()
+            .iter()
+            .filter(|m| reg.is_implemented(&m.id) && m.id != "direct-file-download")
+            .cloned()
+            .collect();
+        if !working.is_empty() {
+            parts.push(text("Available").size(14).color(theme.text).into());
+            for m in &working {
+                let on = reg.is_enabled(&m.id);
                 let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
                 let desc = format!(
-                    "v{} · {} · permissions: {}",
+                    "v{} · permissions: {}",
                     m.version,
-                    heading,
                     if perms.is_empty() {
                         "none".to_string()
                     } else {
                         perms.join(", ")
                     }
                 );
-                if !reg.is_implemented(&m.id) {
-                    // Not yet implemented: show a disabled label instead of a
-                    // working toggle so the page does not mislead users.
-                    parts.push(
-                        row![
-                            text(format!("{} (Coming soon)", m.name))
-                                .size(13)
-                                .color(theme.text),
-                            text(desc).size(11).color(theme.text),
-                        ]
-                        .spacing(6)
-                        .into(),
-                    );
-                    continue;
-                }
-                let on = reg.is_enabled(&m.id);
                 parts.push(
                     switch(
                         m.name.clone(),
@@ -548,6 +521,19 @@ impl<'a> Page<'a> {
                     .description(desc)
                     .view(self.cx.look),
                 );
+            }
+        }
+        // Planned (not-yet-implemented) plugins: names only, no toggles.
+        let planned: Vec<_> = reg
+            .list()
+            .iter()
+            .filter(|m| !reg.is_implemented(&m.id) && m.id != "direct-file-download")
+            .map(|m| m.name.clone())
+            .collect();
+        if !planned.is_empty() {
+            parts.push(text("Planned").size(14).color(theme.text).into());
+            for name in &planned {
+                parts.push(text(name.clone()).size(13).color(theme.muted).into());
             }
         }
         let packs = reg.packs();
