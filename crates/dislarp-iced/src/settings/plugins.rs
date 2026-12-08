@@ -503,7 +503,6 @@ impl<'a> Page<'a> {
             };
             parts.push(text(heading).size(14).color(theme.text).into());
             for m in items {
-                let on = reg.is_enabled(&m.id);
                 let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
                 let desc = format!(
                     "v{} · {} · permissions: {}",
@@ -515,6 +514,20 @@ impl<'a> Page<'a> {
                         perms.join(", ")
                     }
                 );
+                if !reg.is_implemented(&m.id) {
+                    // Not yet implemented: show a disabled label instead of a
+                    // working toggle so the page does not mislead users.
+                    parts.push(
+                        row![
+                            text(format!("{} (Not implemented)", m.name)).size(13).color(theme.text),
+                            text(desc).size(11).color(theme.text),
+                        ]
+                        .spacing(6)
+                        .into(),
+                    );
+                    continue;
+                }
+                let on = reg.is_enabled(&m.id);
                 parts.push(
                     switch(
                         m.name.clone(),

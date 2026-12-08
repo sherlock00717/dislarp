@@ -29,7 +29,7 @@
 - ClearURLs (done): one helper `crates/dislarp-iced/src/plugins.rs::outgoing_text(plugins, text)`, gated on `plugins.is_enabled("clear-urls")` (off by default), applies `dislarp_core::plugins::clean_text`. Applied at: main composer send (`composer.rs::send`, before the `Action::SetDraft` dispatch), thread/aside send (`thread.rs::send_aside`, before the `Action::SetAsideDraft` dispatch), edit save (`edit.rs::save_edit`, before the `Action::SetEditText` dispatch). Replies and new-thread post bodies route through those drafts.
 - Display plugins need render-time hooks: `PluginEvent` (Startup/Shutdown/SettingsChanged) only reports lifecycle, it cannot change what is drawn.
 - GifProviderSwitcher DEFERRED to the PRIVACY slice (needs api.tenor.com / api.giphy.com search endpoints; dislarp does not use them).
-- DirectFileDownload: findings only for now; awaiting owner OK (no code).
+- DirectFileDownload: DEFERRED as redundant (Save button covers attachments; clicking a CDN link already opens the browser). Plugin entry marked "Not implemented" in Settings > Plugins (Plugin::implemented() returns false; UI shows a disabled label, no toggle). No downloader code written. Awaiting owner OK before any revival.
 
 ## Shutdown dispatch
 - Location: `App::quit()` in `crates/dislarp-iced/src/shell.rs`. Best-effort.
@@ -50,3 +50,8 @@ nix develop path:./nix --command cargo test --workspace
 - `crates/dislarp-iced/src/settings/plugins.rs`
 - `crates/dislarp-iced/src/shell.rs`
 - `docs/PROGRESS.md`
+
+## Batch A follow-up (2026-12-08)
+- ClearURLs vs "Strip tracking": both clean tracking params on send. Core setting (`crates/dislarp-core/src/application/compose.rs::outgoing_body`, state.strip_tracking, default true) cleans ALL URLs incl. code spans; toggle in Settings > Messages. ClearURLs plugin (off by default) exempts code spans. Two overlapping switches. Recommendation to owner: Option A — consolidate: plugin toggle becomes the single control (hide the Messages toggle, plugin toggle dispatches Action::StripTracking, flip clear-urls enabled_by_default to true). Effort small-medium. Option B — drop the plugin entry, keep upstream setting (smaller, loses code-span exemption). Awaiting decision; nothing changed.
+- DirectFileDownload: DEFERRED as redundant. Plugin entry marked "Not implemented" (Plugin::implemented() false; UI label instead of toggle).
+- Built-in plugin status audit: only clear-urls has behavior. Other 13 built-ins are data-only toggles. Proposed (not done): hide or label "Coming soon". Awaiting decision.

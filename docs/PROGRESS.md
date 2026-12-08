@@ -61,4 +61,22 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - Tests: tracking params removed (utm_*, fbclid, gclid, dclid, mc_eid, msclkid, igshid, gbraid, yclid), normal params kept (ref, source, id), no-URL text untouched, URL in code span/code block untouched, malformed URL no crash, trailing punctuation kept, plugin disabled = unchanged.
 - StaffTag DEFERRED until role data is in the app state (ChatMessage has no role ids; AppState.members has role ids but the timeline has no role->permission map).
 - GifProviderSwitcher DEFERRED to the PRIVACY slice (needs api.tenor.com / api.giphy.com search endpoints; dislarp does not use them).
-- DirectFileDownload: findings only for now; awaiting owner OK (no code).
+- DirectFileDownload: DEFERRED as redundant. Reasons: clicking a cdn.discordapp.com / media.discordapp.net link already opens it in the default browser (links.rs::follow_link -> crate::browser::open); the attachment Save button (image_viewer.rs::save -> rfd "Save attachment" dialog -> Action::SaveAttachment) already covers saving a message's own attachments to a user-chosen path. A downloader would only add convenience for bare CDN links and would overlap the Save button. Its plugin entry is now marked "Not implemented" in Settings > Plugins (trait method Plugin::implemented() returns false for DirectFileDownloadPlugin; UI renders a disabled label instead of a toggle). No downloader code written.
+
+## Batch A follow-up (2026-12-08) — ClearURLs vs "Strip tracking", DirectFileDownload deferred, plugin status
+
+### ClearURLs vs the existing "Strip tracking" setting
+- Core setting: `crates/dislarp-core/src/application/compose.rs::outgoing_body` (around the `let text = if self.state.strip_tracking { crate::links::without_tracking(text) }` block). `self.state.strip_tracking` is `Option<bool>`, default true via `unwrap_or(true)`.
+- Toggle location: Settings > Messages page (`crates/dislarp-iced/src/settings/pages/messages.rs`, the "Remove tracking from links you send" flip) -> `Pref::StripTracking(on)` in `crates/dislarp-iced/src/settings/pages/mod.rs` -> sets `prefs.strip_tracking = Some(on)`, keeps it, dispatches `Action::StripTracking(on)`; layout.rs:795 applies it to `self.prefs.strip_tracking`.
+- Does NOT skip code spans: `links::without_tracking` (links.rs ~279) iterates over `addresses(text)` (all http(s) URL ranges) and cleans every one, including URLs inside code spans and code blocks. The ClearURLs plugin's `clean_text` (links.rs::urls_outside_code) is the only path that exempts code spans/blocks.
+- Overlap: both clean the same tracking params on send. Core is on by default and cleans code spans; plugin is off by default and exempts code spans. Two overlapping switches.
+- Recommendation given to owner: Option A (consolidate): make the ClearURLs plugin toggle the single control — hide the Messages-page "Remove tracking from links you send" toggle, have the plugin toggle dispatch `Action::StripTracking(on)` so the core path stays consistent, and flip `enabled_by_default` for clear-urls to true to preserve the current default-on cleaning. Effort: small-medium (~half a day). Option B (remove the plugin entry, keep upstream setting) is smaller effort but loses the code-span exemption. Awaiting owner decision; nothing changed yet.
+
+### DirectFileDownload
+- DEFERRED as redundant. Reasons recorded above. Plugin entry marked "Not implemented" in Settings > Plugins (no working toggle). No downloader code written.
+
+### Built-in plugin status audit
+- Only `clear-urls` has a real behavior hook (`crates/dislarp-iced/src/plugins.rs::outgoing_text`, wired at composer.rs::send, thread.rs::send_aside, edit.rs::save_edit).
+- All other built-in plugins are data-only `SimplePlugin` toggles with no behavior: translator, send-stickers-as-links, voice-messages, message-logger, embed-more-images, read-all-notifications, better-chat-names, better-animations, fake-nitro, fake-profile-themes, plus the deferred direct-file-download, gif-provider-switcher, staff-tag.
+- Proposed (not yet done): hide or label these "Coming soon" so Settings > Plugins does not mislead users. Awaiting owner decision.
+- Mechanism added for "Not implemented": `Plugin::implemented()` (default true) overridden to false by `DirectFileDownloadPlugin`; `PluginRegistry::is_implemented(id)`; settings UI renders a disabled "(Not implemented)" label instead of a switch.

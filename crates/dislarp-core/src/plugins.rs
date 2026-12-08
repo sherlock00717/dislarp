@@ -52,6 +52,12 @@ pub enum PluginEvent {
 
 pub trait Plugin: Send + Sync {
     fn manifest(&self) -> &PluginManifest;
+    /// Whether this plugin actually does anything when enabled. Plugins that
+    /// are registered but not yet implemented report `false` so the settings UI
+    /// can show them as "Not implemented" instead of a working toggle.
+    fn implemented(&self) -> bool {
+        true
+    }
     fn on_enable(&self) -> Result<(), String> {
         Ok(())
     }
@@ -141,6 +147,12 @@ impl PluginRegistry {
 
     pub fn is_enabled(&self, id: &str) -> bool {
         self.state.get(id).copied().unwrap_or(false)
+    }
+
+    /// Whether the plugin with `id` is actually implemented (does something
+    /// when enabled). Unknown ids report `true` (assume implemented).
+    pub fn is_implemented(&self, id: &str) -> bool {
+        self.plugins.get(id).map(|p| p.implemented()).unwrap_or(true)
     }
 
     pub fn enable(&mut self, id: &str) -> Result<(), String> {
@@ -461,6 +473,9 @@ impl DirectFileDownloadPlugin {
 impl Plugin for DirectFileDownloadPlugin {
     fn manifest(&self) -> &PluginManifest {
         &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        false
     }
 }
 
