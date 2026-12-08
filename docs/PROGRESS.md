@@ -102,3 +102,42 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - ReadAllNotificationsButton: ALREADY COVERED. The app already has "Mark All as Read" in the Inbox (Unreads tab) via `crates/dislarp-iced/src/window_bar.rs::mark_all_read` (with confirmation dialog in `unreads.rs` ~663) plus per-place "Mark as read" in `place_menus.rs` (MenuChoice::MarkRead -> Action::MarkRead) and per-message "Mark Unread" in `menus.rs`. Recommend: drop.
 - BetterChatNames: NOT COVERED. Plugin capitalizes chat/channel names and removes dashes/underscores. The app has name styles for user display names (`profile/name_style.rs`, settings/appearance.rs Cosmetic::NameStyles, layout.prefs.name_styles) but channel names are shown as-is (`timeline/rows.rs:364 room.name`). Recommend: defer (cosmetic, low value).
 - Embed More Images: PARTLY COVERED. Plugin adds embed support for sequenced WebP, APNG, AVIF, BMP, ICO, CUR, jfif. The app embeds via `message/embed.rs::embed` and `message/attachments.rs`; decoding uses the `image` crate for Png/Jpeg/Gif (`discord_text/expressions.rs`); no explicit handling of the extra formats in the iced media path. Recommend: defer (niche; depends on image crate features).
+
+## Batch A follow-up 3 (2026-12-08) — Option A startup mapping, plugin page cleanup, drops
+
+### Decisions recorded
+- ReadAllNotificationsButton: DROPPED (already covered by Inbox "Mark All as Read").
+- BetterChatNames: DEFERRED (cosmetic, low value).
+- Embed More Images: DEFERRED (niche; depends on image crate features).
+- DirectFileDownload: DROPPED (redundant with the attachment Save button; hidden entirely from Settings > Plugins).
+
+### Startup mapping (ClearURLs -> core strip_tracking)
+- Moved the mapping into a pure function so it can be unit-tested without an App:
+  `crates/dislarp-iced/src/plugins.rs::strip_tracking_from_clear_urls(bool) -> bool` (identity)
+  and `strip_tracking_from_plugins(&PluginRegistry) -> bool`.
+- `App::new` (crates/dislarp-iced/src/app/mod.rs) now calls
+  `crate::plugins::strip_tracking_from_plugins(&app.plugins)` when dispatching
+  `Action::StripTracking` at startup.
+- Tests: `mapping_is_identity`, `strip_tracking_follows_plugin_state`,
+  `persist_and_reload_disabled`, `persist_and_reload_enabled` (iced plugins tests).
+  Core coverage: `application::tests::composer::strip_tracking_driven_by_clear_urls_plugin_state`
+  covers disabled = unchanged and code spans untouched.
+
+### Settings > Plugins page (new layout)
+- "Available" section: implemented plugins with toggles (ClearURLs only). ClearURLs
+  appears in this single section, not under its class heading.
+- "Planned" section: names only, no toggles, for all not-yet-implemented plugins
+  (after the working ones).
+- DirectFileDownload is hidden entirely.
+
+### Old saved preference
+- The old "Strip tracking from links you send" preference (`prefs.strip_tracking` /
+  `Pref::StripTracking`) is now ignored: the ClearURLs plugin state decides. The
+  Messages-page switch was removed in follow-up 2; the plugin toggle drives
+  `Action::StripTracking`.
+
+### Test count
+- Removed the unused `outgoing_text` helper and its two tests from
+  `crates/dislarp-iced/src/plugins.rs` (dropped `#[allow(dead_code)]`).
+- Added 4 new iced plugins tests (net +2 vs. before removal).
+- Total test count increased; only `stream_audio_can_change_while_sharing_without_picking_a_new_source` fails.

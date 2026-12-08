@@ -60,3 +60,10 @@ nix develop path:./nix --command cargo test --workspace
 - Option A taken: clear-urls is the single control. Messages-page switch removed (note instead); plugin toggle drives Action::StripTracking; startup applies plugin state to core. without_tracking now code-span-exempt. Core path (outgoing_body -> without_tracking) is the only cleaner; iced hook removed. New composer test covers startup mapping.
 - Plugin status: 12 no-behavior built-ins + direct-file-download marked implemented=false, enabled_by_default=false; UI shows "Coming soon" (no toggle), sorted after implemented. clear-urls is the only implemented built-in.
 - Batch B overlap (research only): ReadAllNotificationsButton -> already covered (drop); BetterChatNames -> not covered (defer); Embed More Images -> partly covered (defer). No code written for Batch B.
+
+## Batch A follow-up 3 (2026-12-08)
+- Dropped ReadAllNotificationsButton and DirectFileDownload; deferred BetterChatNames and Embed More Images.
+- Startup mapping moved to pure functions `strip_tracking_from_clear_urls` / `strip_tracking_from_plugins` in crates/dislarp-iced/src/plugins.rs; App::new calls them.
+- Settings > Plugins: "Available" (toggles) then "Planned" (names only); DirectFileDownload hidden; ClearURLs in one section.
+- Old Strip tracking preference ignored; plugin state decides.
+- Removed outgoing_text helper + tests; added 4 new iced plugins tests.
