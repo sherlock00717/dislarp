@@ -141,6 +141,7 @@ mod unreads;
 mod updates;
 mod uploads;
 mod video;
+pub mod voice_recorder;
 use dislarp_iced_kit::viewer;
 use dislarp_iced_kit::widgets;
 mod window_bar;
