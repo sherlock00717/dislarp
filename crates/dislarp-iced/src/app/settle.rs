@@ -234,7 +234,9 @@ impl App {
                     Request::DiscordBar(on) => crate::window_bar::show_discord_bar(self, on),
                     Request::SeeThrough => tasks.push(self.see_through_changed()),
                     Request::LookForUpdates(announce) => {
-                        crate::updates::look_for_updates(self, announce);
+                        if crate::updates::update_checks_allowed() {
+                            crate::updates::look_for_updates(self, announce);
+                        }
                     }
                     Request::Ask => tasks.push(self.ask()),
                     Request::KeepEmoji { near, first } => {

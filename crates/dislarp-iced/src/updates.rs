@@ -34,6 +34,24 @@ pub enum Event {
     View,
 }
 
+/// Whether a build with this channel looks for updates. Only a development
+/// build does; a release build is told so, as its releases are for another
+/// version.
+pub fn update_checks_allowed_for(channel: &str) -> bool {
+    channel == "Development build"
+}
+
+/// Whether this build looks for updates.
+pub fn update_checks_allowed() -> bool {
+    update_checks_allowed_for(&crate::build().channel)
+}
+
+/// Whether an unasked-for look happens: the person left the check on and
+/// this build may look at all.
+pub fn should_look_for_updates(check_for_updates: bool, channel: &str) -> bool {
+    check_for_updates && update_checks_allowed_for(channel)
+}
+
 /// What the person chose of updates: nightlies or not, and the release
 /// skipped.
 pub fn choices(layout: &Layout) -> UpdateChoices {
@@ -119,11 +137,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     let choices = update_choices(app);
     match event {
         Event::Due => {
-            if app.layout.prefs.check_for_updates {
+            if should_look_for_updates(app.layout.prefs.check_for_updates, &crate::build().channel)
+            {
                 look_for_updates(app, true);
             }
         }
-        Event::CheckNow => look_for_updates(app, false),
+        Event::CheckNow => {
+            if update_checks_allowed() {
+                look_for_updates(app, false);
+            }
+        }
         Event::Install => updates.install(&choices),
         Event::Cancel => updates.cancel(),
         Event::Skip => {
@@ -152,4 +175,32 @@ pub fn updates_installing(app: &App) -> bool {
 /// Settings on About, as the release's notification opens it.
 pub fn open_about(app: &mut App) -> Task<Message> {
     app.open_settings(Section::About)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look() {
+        assert!(should_look_for_updates(true, "Development build"));
+        assert!(!should_look_for_updates(false, "Development build"));
+        for channel in ["Stable", "Nightly", "Pre-release"] {
+            assert!(
+                !should_look_for_updates(true, channel),
+                "{channel} must not look even with the setting on"
+            );
+        }
+    }
+
+    #[test]
+    fn update_checks_are_allowed_only_for_a_development_build() {
+        for channel in ["Stable", "Nightly", "Pre-release"] {
+            assert!(
+                !update_checks_allowed_for(channel),
+                "{channel} is a release build"
+            );
+        }
+        assert!(update_checks_allowed_for("Development build"));
+    }
 }

@@ -183,10 +183,11 @@ impl App {
             tray.show(
                 self.desktop_unread() > 0,
                 self.client.state().voice.active(),
+                crate::updates::update_checks_allowed(),
             );
         }
         // Once at start with the check on.
-        if self.layout.prefs.check_for_updates {
+        if self.layout.prefs.check_for_updates && crate::updates::update_checks_allowed() {
             crate::updates::look_for_updates(self, true);
         }
         let heard = Task::run(
@@ -479,7 +480,9 @@ impl App {
             // About isn't open to show what the look finds, so a newer
             // release is told of in a notification, as a timed look does.
             Heard::Tray(TrayChoice::CheckForUpdates) => {
-                crate::updates::look_for_updates(self, true);
+                if crate::updates::update_checks_allowed() {
+                    crate::updates::look_for_updates(self, true);
+                }
                 Task::none()
             }
             Heard::Tray(TrayChoice::Restart) => self.restart(),
@@ -882,7 +885,11 @@ impl App {
             0
         };
         if let Some(tray) = &self.shell.tray {
-            tray.show(unread > 0, self.client.state().voice.active());
+            tray.show(
+                unread > 0,
+                self.client.state().voice.active(),
+                crate::updates::update_checks_allowed(),
+            );
         }
         let mut tasks = Vec::new();
         #[cfg(windows)]

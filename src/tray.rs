@@ -42,12 +42,26 @@ pub enum Choice {
 }
 
 /// What the icon and its menu show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown {
     /// A mention or a DM waits unread: the icon has a dot.
     pub unread: bool,
     /// In a call: the menu offers Disconnect.
     pub call: bool,
+    /// This build may look for updates: the menu offers it.
+    pub updates: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self {
+            unread: false,
+            call: false,
+            // Matches what the app sends before it says otherwise: a
+            // development build's menu has the item.
+            updates: true,
+        }
+    }
 }
 
 /// Where the tray's choices go. It runs off the window's event loop, so it
@@ -306,7 +320,9 @@ mod linux {
                 menu.push(item("Disconnect", Choice::Disconnect));
             }
             menu.push(MenuItem::Separator);
-            menu.push(item("Check for updates", Choice::CheckForUpdates));
+            if self.shown.updates {
+                menu.push(item("Check for updates", Choice::CheckForUpdates));
+            }
             menu.push(item("Restart Dislarp", Choice::Restart));
             menu.push(MenuItem::Separator);
             menu.push(item("Quit", Choice::Quit));
@@ -554,7 +570,11 @@ mod windows {
 
     /// The icon's menu, at the pointer.
     fn menu(window: HWND) {
-        let call = ICON.with_borrow(|icon| icon.as_ref().is_some_and(|icon| icon.shown.call));
+        let (call, updates) = ICON.with_borrow(|icon| {
+            icon.as_ref()
+                .map(|icon| (icon.shown.call, icon.shown.updates))
+                .unwrap_or((false, true))
+        });
         // SAFETY: the menu is made, shown and destroyed here, for a window of
         // this thread.
         let picked = unsafe {
@@ -576,7 +596,9 @@ mod windows {
                 AppendMenuW(menu, MF_STRING, DISCONNECT, w!("Disconnect"));
             }
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-            AppendMenuW(menu, MF_STRING, CHECK_FOR_UPDATES, w!("Check for updates"));
+            if updates {
+                AppendMenuW(menu, MF_STRING, CHECK_FOR_UPDATES, w!("Check for updates"));
+            }
             AppendMenuW(menu, MF_STRING, RESTART, w!("Restart Dislarp"));
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, QUIT, w!("Quit"));

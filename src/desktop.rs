@@ -141,8 +141,12 @@ impl dislarp_iced::Tray for Tray {
         self.0.available()
     }
 
-    fn show(&self, unread: bool, call: bool) {
-        self.0.show(crate::tray::Shown { unread, call });
+    fn show(&self, unread: bool, call: bool, updates: bool) {
+        self.0.show(crate::tray::Shown {
+            unread,
+            call,
+            updates,
+        });
     }
 
     fn set_icon(&self, root: &Path, source: IconTarget, choice: &IconChoice) {

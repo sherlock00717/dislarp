@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// About's links.
-pub(super) const WEBSITE: &str = "https://dislarp.com";
+pub(super) const WEBSITE: &str = "https://github.com/sherlock00717/dislarp";
 
 pub(super) const GITHUB: &str = "https://github.com/sherlock00717/dislarp";
 
@@ -68,28 +68,37 @@ impl<'a> Page<'a> {
         );
         let mut parts = vec![form::title(theme, "About"), card];
         parts.extend(self.updates_part());
-        parts.push(
-            switch(
-                "Check for updates",
-                prefs.check_for_updates,
-                Some(pref(Pref::CheckUpdates(!prefs.check_for_updates))),
-            )
-            .description("Checks for new versions every 6 hours.")
-            .fresh(self.fresh("check-updates"))
-            .view(self.cx.look),
-        );
-        parts.push(
-            switch(
-                "Include nightly builds",
-                prefs.update_nightlies,
-                prefs
-                    .check_for_updates
-                    .then(|| pref(Pref::Nightlies(!prefs.update_nightlies))),
-            )
-            .description("Get the newest features before release. Expect some bugs.")
-            .fresh(self.fresh("update-nightlies"))
-            .view(self.cx.look),
-        );
+        if crate::updates::update_checks_allowed() {
+            parts.push(
+                switch(
+                    "Check for updates",
+                    prefs.check_for_updates,
+                    Some(pref(Pref::CheckUpdates(!prefs.check_for_updates))),
+                )
+                .description("Checks for new versions every 6 hours.")
+                .fresh(self.fresh("check-updates"))
+                .view(self.cx.look),
+            );
+            parts.push(
+                switch(
+                    "Include nightly builds",
+                    prefs.update_nightlies,
+                    prefs
+                        .check_for_updates
+                        .then(|| pref(Pref::Nightlies(!prefs.update_nightlies))),
+                )
+                .description("Get the newest features before release. Expect some bugs.")
+                .fresh(self.fresh("update-nightlies"))
+                .view(self.cx.look),
+            );
+        } else {
+            parts.push(
+                text("Update checks are disabled for this build.".to_owned())
+                    .size(14)
+                    .color(theme.muted)
+                    .into(),
+            );
+        }
         parts.push(
             switch("Install updates automatically", false, None)
                 .description("Not available yet.")
