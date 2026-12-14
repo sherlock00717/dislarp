@@ -304,7 +304,6 @@ pub struct Prefs {
     pub background_image: Option<dislarp_core::background_image::BackgroundImage>,
     /// Window background video (Phase 9).
     #[serde(default)]
-    #[allow(dead_code, reason = "playback pending")]
     pub background_video: Option<dislarp_core::background_video::BackgroundVideo>,
     /// Rebindable overrides for the built-in (default) shortcuts.
     #[serde(default)]
@@ -438,6 +437,50 @@ impl Layout {
 pub const SCROLL_SPEEDS: [u16; 5] = [50, 100, 150, 200, 300];
 
 #[test]
+fn sanitize_background_turns_off_a_stored_image_that_cannot_be_drawn() {
+    let mut prefs: Prefs = serde_json::from_str(
+        r#"{"background_image":{"source":"/gone.png","fit":"Cover","opacity":0.5,"blur":0.0,"enabled":true}}"#,
+    )
+    .expect("valid prefs");
+    assert!(
+        prefs
+            .background_image
+            .as_ref()
+            .expect("stored image")
+            .enabled
+    );
+    prefs.sanitize_background();
+    let img = prefs
+        .background_image
+        .as_ref()
+        .expect("the stored image is kept for Settings");
+    assert!(!img.enabled);
+    assert_eq!(img.source, "/gone.png");
+}
+
+#[test]
+fn sanitize_background_turns_off_a_stored_video_that_cannot_be_drawn() {
+    let mut prefs: Prefs = serde_json::from_str(
+        r#"{"background_video":{"source":"/gone.mp4","fit":"Cover","volume":0.0,"muted":true,"looping":true,"opacity":0.4,"enabled":true}}"#,
+    )
+    .expect("valid prefs");
+    assert!(
+        prefs
+            .background_video
+            .as_ref()
+            .expect("stored video")
+            .enabled
+    );
+    prefs.sanitize_background();
+    let video = prefs
+        .background_video
+        .as_ref()
+        .expect("the stored video is kept for Settings");
+    assert!(!video.enabled);
+    assert_eq!(video.source, "/gone.mp4");
+}
+
+#[test]
 fn font_smoothing_reads_existing_layouts() {
     for (json, expected) in [
         (r#"{}"#, FontSmoothing::Grayscale),
@@ -454,6 +497,25 @@ fn font_smoothing_reads_existing_layouts() {
 }
 
 impl Prefs {
+    /// Turn off a stored background image this start can't draw (a file
+    /// deleted since, or a path another version stored), keeping its source
+    /// so Settings still names it. New choices are checked as they're picked.
+    pub fn sanitize_background(&mut self) {
+        if let Some(img) = &mut self.background_image {
+            img.normalize();
+            if img.enabled && dislarp_core::background_image::check_source(&img.source).is_err() {
+                img.enabled = false;
+            }
+        }
+        if let Some(video) = &mut self.background_video {
+            video.normalize();
+            if video.enabled && dislarp_core::background_video::check_source(&video.source).is_err()
+            {
+                video.enabled = false;
+            }
+        }
+    }
+
     pub fn font_smoothing(&self) -> FontSmoothing {
         self.font_smoothing.unwrap_or(match self.font_antialiasing {
             Some(false) => FontSmoothing::None,
@@ -888,13 +950,15 @@ impl Layout {
                 return Self::default();
             }
         };
-        match Self::deserialize(&value) {
+        let mut layout = match Self::deserialize(&value) {
             Ok(layout) => layout,
             Err(error) => {
                 tracing::warn!(%error, "layout.json has keys this window can't read");
                 Self::lenient(value)
             }
-        }
+        };
+        layout.prefs.sanitize_background();
+        layout
     }
 
     /// The layout of every key of `value` that reads, one at a time.

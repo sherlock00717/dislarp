@@ -706,6 +706,44 @@ impl App {
                     .height(Length::Fill),
             );
         }
+        // Window background video (Phase 9), behind everything.
+        if let Some(bg) = &self.layout.prefs.background_video
+            && bg.is_usable()
+        {
+            // Load the video's picture at the window's size and play it
+            // like an animated picture, so it shows and loops while the
+            // window redraws.
+            let size = self.window;
+            if let Some(mut picture) = dislarp_core::chat::decode_picture_at(
+                std::path::Path::new(&bg.source),
+                size.width.max(0.0) as u32,
+                size.height.max(0.0) as u32,
+            ) {
+                // A looping video plays its frames again after the
+                // decoded window; one that doesn't stops after a pass.
+                if let Some(animation) = picture.animation.as_mut() {
+                    animation.plays = bg.loop_plays();
+                }
+                let picture = std::sync::Arc::new(picture);
+                // Cover scales the picture to the window; Contain does not.
+                let cover = matches!(
+                    bg.fit,
+                    dislarp_core::background_video::BackgroundVideoFit::Cover
+                );
+                let animated = self
+                    .win
+                    .pictures
+                    .animated(
+                        &picture,
+                        size,
+                        iced::Rectangle::with_size(size),
+                        cover,
+                        crate::pictures::MediaLook::default(),
+                    )
+                    .opacity(bg.opacity);
+                layers = layers.push(animated);
+            }
+        }
         layers = layers.push(crate::widgets::Below::new(
             content,
             crate::window_bar::bar_height(self),

@@ -244,6 +244,15 @@ pub enum Event {
     BackgroundImageClear,
     BackgroundImageEnabled(bool),
     BackgroundImageOpacity(f32),
+    /// Background video (Phase 9).
+    BackgroundVideoChoose,
+    BackgroundVideoChosen(std::path::PathBuf),
+    BackgroundVideoClear,
+    BackgroundVideoEnabled(bool),
+    BackgroundVideoOpacity(f32),
+    BackgroundVideoVolume(f32),
+    BackgroundVideoMuted(bool),
+    BackgroundVideoLooping(bool),
     /// Lists people's connections on the floating profile card, or leaves
     /// them to the full profile.
     CardConnections(bool),
@@ -367,17 +376,29 @@ impl Settings {
                 );
             }
             Event::BackgroundImageChosen(path) => {
-                let mut img = dislarp_core::background_image::BackgroundImage::new(
-                    path.to_string_lossy().to_string(),
-                );
-                img.normalize();
-                cx.layout.prefs.background_image = Some(img);
-                cx.keep("background_image", &cx.layout.prefs.background_image);
-                cx.request(Request::Changed(Shown::Theme));
+                let source = path.to_string_lossy().to_string();
+                // Refuse what the window can't draw now, rather than storing
+                // a path that silently paints nothing at the next start.
+                match dislarp_core::background_image::check_source(&source) {
+                    Ok(()) => {
+                        let mut img = dislarp_core::background_image::BackgroundImage::new(source);
+                        img.normalize();
+                        cx.layout.prefs.background_image = Some(img);
+                        cx.keep("background_image", &cx.layout.prefs.background_image);
+                        self.background_error = None;
+                        cx.request(Request::Changed(Shown::Theme));
+                    }
+                    Err(e) => {
+                        tracing::warn!(%e, "background image refused");
+                        self.background_error = Some(e);
+                        cx.touch();
+                    }
+                }
             }
             Event::BackgroundImageClear => {
                 cx.layout.prefs.background_image = None;
                 cx.keep("background_image", &cx.layout.prefs.background_image);
+                self.background_error = None;
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundImageEnabled(on) => {
@@ -394,6 +415,91 @@ impl Settings {
                     img.normalize();
                 }
                 cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoChoose => {
+                self.open = None;
+                return iced::Task::perform(
+                    async {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Choose background video")
+                            .add_filter("Video", &["mp4", "webm", "mov", "mkv", "avi"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_owned())
+                    },
+                    |path| match path {
+                        Some(path) => theme_message(Event::BackgroundVideoChosen(path)),
+                        None => Message::Nothing,
+                    },
+                );
+            }
+            Event::BackgroundVideoChosen(path) => {
+                let source = path.to_string_lossy().to_string();
+                // Refuse what the window can't decode now, rather than
+                // storing a path that silently plays nothing at the next
+                // start.
+                match dislarp_core::background_video::check_source(&source) {
+                    Ok(()) => {
+                        let mut video =
+                            dislarp_core::background_video::BackgroundVideo::new(source);
+                        video.normalize();
+                        cx.layout.prefs.background_video = Some(video);
+                        cx.keep("background_video", &cx.layout.prefs.background_video);
+                        self.background_video_error = None;
+                        cx.request(Request::Changed(Shown::Theme));
+                    }
+                    Err(e) => {
+                        tracing::warn!(%e, "background video refused");
+                        self.background_video_error = Some(e);
+                        cx.touch();
+                    }
+                }
+            }
+            Event::BackgroundVideoClear => {
+                cx.layout.prefs.background_video = None;
+                cx.keep("background_video", &cx.layout.prefs.background_video);
+                self.background_video_error = None;
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoEnabled(on) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.enabled = on;
+                    video.normalize();
+                }
+                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoOpacity(value) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.opacity = value;
+                    video.normalize();
+                }
+                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoVolume(value) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.volume = value;
+                    video.normalize();
+                }
+                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoMuted(muted) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.muted = muted;
+                    video.normalize();
+                }
+                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::BackgroundVideoLooping(looping) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.looping = looping;
+                    video.normalize();
+                }
+                cx.keep("background_video", &cx.layout.prefs.background_video);
                 cx.request(Request::Changed(Shown::Theme));
             }
             // The window's alone: the card reads it as it's drawn, and the
@@ -1804,6 +1910,9 @@ impl<'a> Page<'a> {
         } else {
             rows.push(form::note(theme, "No background image chosen."));
         }
+        if let Some(error) = &self.s.background_error {
+            rows.push(text(error.clone()).size(12).color(theme.danger_text).into());
+        }
         rows.push(
             action(
                 theme,
@@ -1813,7 +1922,77 @@ impl<'a> Page<'a> {
             )
             .into(),
         );
-        rows.push(form::note(theme, "Background video: coming soon."));
+        // Background video (Phase 9).
+        let video = &self.cx.layout.prefs.background_video;
+        if let Some(video) = video {
+            if video.is_usable() {
+                rows.push(form::note(theme, format!("Using: {}", video.source)));
+            } else {
+                rows.push(form::note(theme, "No video chosen, or disabled."));
+            }
+            rows.push(
+                switch(
+                    "Enable",
+                    video.enabled,
+                    Some(theme_message(Event::BackgroundVideoEnabled(!video.enabled))),
+                )
+                .view(self.cx.look),
+            );
+            rows.push(
+                controls::slider("Opacity", (video.opacity * 100.0) as u32, 100, |at| {
+                    theme_message(Event::BackgroundVideoOpacity(at as f32 / 100.0))
+                })
+                .shown(format!("{}%", (video.opacity * 100.0) as u32))
+                .view(theme),
+            );
+            rows.push(
+                switch(
+                    "Mute",
+                    video.muted,
+                    Some(theme_message(Event::BackgroundVideoMuted(!video.muted))),
+                )
+                .view(self.cx.look),
+            );
+            let volume = if video.muted { 0.0 } else { video.volume };
+            rows.push(
+                controls::slider("Volume", (volume * 100.0) as u32, 100, |at| {
+                    theme_message(Event::BackgroundVideoVolume(at as f32 / 100.0))
+                })
+                .shown(format!("{}%", (volume * 100.0) as u32))
+                .view(theme),
+            );
+            rows.push(
+                switch(
+                    "Loop",
+                    video.looping,
+                    Some(theme_message(Event::BackgroundVideoLooping(!video.looping))),
+                )
+                .view(self.cx.look),
+            );
+            rows.push(
+                action(
+                    theme,
+                    "Clear",
+                    Kind::Danger,
+                    Some(theme_message(Event::BackgroundVideoClear)),
+                )
+                .into(),
+            );
+        } else {
+            rows.push(form::note(theme, "No background video chosen."));
+        }
+        if let Some(error) = &self.s.background_video_error {
+            rows.push(text(error.clone()).size(12).color(theme.danger_text).into());
+        }
+        rows.push(
+            action(
+                theme,
+                "Choose video…",
+                Kind::Plain,
+                Some(theme_message(Event::BackgroundVideoChoose)),
+            )
+            .into(),
+        );
         form::group(rows)
     }
 }

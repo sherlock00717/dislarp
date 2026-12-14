@@ -245,6 +245,12 @@ pub struct Settings {
     pub font_note: Option<String>,
     /// Game Activity's draft of a game.
     pub game: pages::GameDraft,
+    /// Why the last chosen background image was refused, until the next
+    /// choice or a clear.
+    pub background_error: Option<String>,
+    /// Why the last chosen background video was refused, until the next
+    /// choice or a clear.
+    pub background_video_error: Option<String>,
     /// Last keybind overlap warning, if any.
     pub keybind_warning: Option<String>,
     /// Pending imported pack preview (install not yet confirmed).
@@ -1078,7 +1084,7 @@ fn build_tint(theme: &crate::theme::Theme, tone: i32) -> Color {
 }
 
 /// Which build this is, as the root crate's `build_info` words it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Build {
     pub headline: String,
     /// Stable, Nightly, Pre-release or Development build.
@@ -1091,4 +1097,19 @@ pub struct Build {
     pub summary: String,
     /// Its version, such as `0.4.1` or `0.5.0-nightly.20261107.12`.
     pub version: String,
+}
+
+impl Default for Build {
+    fn default() -> Self {
+        // An unset build is a development build: tests and other code that
+        // read the build before `run` sets it.
+        Self {
+            channel: "Development build".to_owned(),
+            tone: 2,
+            headline: String::new(),
+            details: String::new(),
+            summary: String::new(),
+            version: String::new(),
+        }
+    }
 }

@@ -43,6 +43,46 @@ impl Default for BackgroundVideo {
     }
 }
 
+/// The largest background video file.
+pub const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Checks a background video's source: a local file that exists and looks
+/// like a video.
+pub fn check_source(source: &str) -> Result<(), String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err("No video was chosen.".to_string());
+    }
+    if source.starts_with("http://") || source.starts_with("https://") {
+        return Err("Background videos must be a local file.".to_string());
+    }
+    let path = Path::new(source);
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} isn't a file.", path.display()));
+    }
+    if meta.len() > MAX_BACKGROUND_BYTES {
+        return Err(format!(
+            "{} is {} MiB; the most is {} MiB.",
+            path.display(),
+            meta.len() >> 20,
+            MAX_BACKGROUND_BYTES >> 20
+        ));
+    }
+    let mut head = [0u8; 12];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    if !crate::video::is_video(&head[..read]) {
+        return Err(format!(
+            "{} isn't a video file (MP4, WebM, MOV).",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 impl BackgroundVideo {
     pub fn new(source: impl Into<String>) -> Self {
         Self {
@@ -69,6 +109,12 @@ impl BackgroundVideo {
 
     pub fn effective_volume(&self) -> f32 {
         if self.muted { 0.0 } else { self.volume }
+    }
+
+    /// How many times the background video's animation plays: 0 for
+    /// forever when looping, else one.
+    pub fn loop_plays(&self) -> u32 {
+        if self.looping { 0 } else { 1 }
     }
 }
 
@@ -163,6 +209,22 @@ mod tests {
     }
 
     #[test]
+    fn loop_plays_follows_looping() {
+        let mut v = BackgroundVideo {
+            source: "x".into(),
+            fit: BackgroundVideoFit::Cover,
+            volume: 0.5,
+            muted: false,
+            looping: true,
+            opacity: 0.4,
+            enabled: true,
+        };
+        assert_eq!(v.loop_plays(), 0, "looping plays forever");
+        v.looping = false;
+        assert_eq!(v.loop_plays(), 1, "a video that doesn't loop plays a pass");
+    }
+
+    #[test]
     fn empty_source_disables() {
         let mut v = BackgroundVideo {
             source: "  ".into(),
@@ -204,5 +266,36 @@ mod tests {
         s.set(Some(BackgroundVideo::new("x")));
         s.clear();
         assert!(s.video.is_none());
+    }
+
+    fn tmp_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("dislarp-bgvid-{name}"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn check_source_accepts_a_video_file() {
+        // An MP4's head: a length, "ftyp", then the codec box header.
+        let path = tmp_file("clip.mp4", b"\x00\x00\x00\x18ftypisom");
+        assert!(check_source(&path.to_string_lossy()).is_ok());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn check_source_rejects_missing() {
+        assert!(check_source("/nope/bg.mp4").is_err());
+    }
+
+    #[test]
+    fn check_source_rejects_a_non_video() {
+        let path = tmp_file("notavideo.png", b"\x89PNG\r\n\x1a\n");
+        assert!(check_source(&path.to_string_lossy()).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn check_source_rejects_a_url() {
+        assert!(check_source("https://example.com/bg.mp4").is_err());
     }
 }

@@ -7,6 +7,58 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The largest image file the window is asked to decode as a background.
+pub const MAX_BACKGROUND_BYTES: u64 = 64 << 20;
+
+/// Why `source` can't be drawn as a background, or `Ok(())` when it can.
+///
+/// Only local image files are accepted: a path that doesn't exist, is a
+/// directory, is too large, or isn't a PNG, JPEG, WebP, GIF or BMP is refused
+/// before the window tries to decode it.
+pub fn check_source(source: &str) -> Result<(), String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Err("No image was chosen.".to_string());
+    }
+    if source.starts_with("http://") || source.starts_with("https://") {
+        return Err("Background images must be a local file.".to_string());
+    }
+    let path = Path::new(source);
+    let meta =
+        std::fs::metadata(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{} isn't a file.", path.display()));
+    }
+    if meta.len() > MAX_BACKGROUND_BYTES {
+        return Err(format!(
+            "{} is {} MiB; the most is {} MiB.",
+            path.display(),
+            meta.len() >> 20,
+            MAX_BACKGROUND_BYTES >> 20
+        ));
+    }
+    let mut head = [0u8; 12];
+    let read = std::fs::File::open(path)
+        .and_then(|mut file| std::io::Read::read(&mut file, &mut head))
+        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    if !looks_like_image(&head[..read]) {
+        return Err(format!(
+            "{} isn't a PNG, JPEG, WebP, GIF or BMP image.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn looks_like_image(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+        || bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+        || (bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || bytes.starts_with(b"BM")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum BackgroundImageFit {
     #[default]
@@ -150,6 +202,61 @@ mod tests {
         };
         img.normalize();
         assert!(!img.is_usable());
+    }
+
+    fn write_tmp(name: &str, bytes: &[u8]) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("dislarp-bgimg-{}-{name}", std::process::id()));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn check_source_accepts_each_supported_image() {
+        let png = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0, 0, 0];
+        let webp = *b"RIFF\0\0\0\0WEBPVP8 ";
+        let gif = *b"GIF89a\0\0";
+        let bmp = *b"BM\0\0\0";
+        for (name, bytes) in [
+            ("a.png", &png[..]),
+            ("a.jpg", &jpeg[..]),
+            ("a.webp", &webp[..]),
+            ("a.gif", &gif[..]),
+            ("a.bmp", &bmp[..]),
+        ] {
+            let path = write_tmp(name, bytes);
+            assert_eq!(
+                check_source(path.to_str().unwrap()),
+                Ok(()),
+                "{name} is an image"
+            );
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+
+    #[test]
+    fn check_source_refuses_what_the_window_cannot_draw() {
+        assert!(check_source("").is_err());
+        assert!(check_source("https://example.com/a.png").is_err());
+        assert!(check_source("/no/such/background.png").is_err());
+        assert!(check_source(std::env::temp_dir().to_str().unwrap()).is_err());
+        let text = write_tmp("not-an-image.png", b"not an image");
+        assert!(
+            check_source(text.to_str().unwrap()).is_err(),
+            "a text file isn't an image"
+        );
+        let _ = std::fs::remove_file(&text);
+    }
+
+    #[test]
+    fn check_source_refuses_an_oversized_file() {
+        let path =
+            std::env::temp_dir().join(format!("dislarp-bgimg-{}-huge.png", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_BACKGROUND_BYTES + 1).unwrap();
+        assert!(check_source(path.to_str().unwrap()).is_err());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
