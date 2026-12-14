@@ -644,7 +644,8 @@ impl Application {
 
     /// A sticker clicked: sends it as a message of its own in the open room,
     /// and the picker closes. One this account may not use goes nothing, as
-    /// the picker shows it locked.
+    /// the picker shows it locked, unless the Send Stickers As Links
+    /// plugin turns it into a link.
     pub(super) fn pick_sticker(&mut self, id: String) -> Vec<Effect> {
         let Some(room) = self.state.selected.clone() else {
             return vec![];
@@ -661,11 +662,41 @@ impl Application {
             .into_iter()
             .flat_map(|collection| collection.stickers)
             .find(|(sticker, _)| sticker.id == id)
-            .filter(|(_, usable)| *usable)
             .map(|(sticker, _)| sticker.clone());
         let Some(sticker) = picked else {
             return vec![];
         };
+        // A sticker this account may not use (a lock in the picker) goes
+        // nothing unless the Send Stickers As Links plugin turns it
+        // into a link.
+        if !sticker.usable && !crate::send_stickers_as_links::enabled() {
+            return vec![];
+        }
+        // For a sticker this account may not use, the plugin decides
+        // whether its link is sent in place of the sticker.
+        let channel_has_embed_links = self
+            .state
+            .rooms
+            .iter()
+            .find(|r| r.id == room)
+            .map(|r| r.can_embed_links)
+            .unwrap_or(true);
+        let link = if !sticker.usable {
+            let settings = crate::send_stickers_as_links::settings();
+            match crate::send_stickers_as_links::should_send_as_link(
+                &sticker,
+                &settings,
+                channel_has_embed_links,
+            ) {
+                crate::send_stickers_as_links::SendLinkDecision::SendAsLink(url) => Some(url),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if !sticker.usable && link.is_none() {
+            return vec![];
+        }
         // The account's own count too, as Discord's client counts a send, so
         // Frequently Used lists it at once; the account's settings aren't
         // written, as an emoji's aren't.
@@ -697,14 +728,42 @@ impl Application {
             _ => (None, false),
         };
         let mut effects = self.close_stickers();
-        effects.push(Effect::Backend(Command::Discord(
-            DiscordCommand::SendSticker {
-                room,
-                id,
-                reply,
-                quiet_reply,
-            },
-        )));
+        if let Some(url) = link {
+            // The plugin is on and the sticker was not sendable: the
+            // link is sent instead of the sticker.
+            let settings = crate::send_stickers_as_links::settings();
+            if settings.send_directly {
+                effects.push(Effect::Backend(Command::Send {
+                    room: room.clone(),
+                    body: url,
+                    reply,
+                    options: crate::chat::SendOptions {
+                        quiet_reply,
+                        silent: false,
+                    },
+                    files: vec![],
+                }));
+            } else {
+                // The link goes into the chat box: the room's draft
+                // becomes the link, appended to any draft.
+                let existing = self.state.drafts.get(&room).cloned().unwrap_or_default();
+                let body = if existing.is_empty() {
+                    url
+                } else {
+                    format!("{existing} {url}")
+                };
+                self.state.drafts.insert(room.clone(), body);
+            }
+        } else {
+            effects.push(Effect::Backend(Command::Discord(
+                DiscordCommand::SendSticker {
+                    room,
+                    id,
+                    reply,
+                    quiet_reply,
+                },
+            )));
+        }
         effects
     }
 

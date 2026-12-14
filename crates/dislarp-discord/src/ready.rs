@@ -57,6 +57,8 @@ pub mod permission {
     pub const MANAGE_MESSAGES: u64 = 1 << 13;
     pub const VIEW_CHANNEL: u64 = 1 << 10;
     pub const SEND_MESSAGES: u64 = 1 << 11;
+    /// Links sent by users with this permission will be auto-embedded.
+    pub const EMBED_LINKS: u64 = 1 << 14;
     pub const ATTACH_FILES: u64 = 1 << 15;
     pub const READ_MESSAGE_HISTORY: u64 = 1 << 16;
     pub const MENTION_EVERYONE: u64 = 1 << 17;
@@ -871,6 +873,13 @@ impl Server {
     pub fn may_attach(&self, channel: &Channel, user: &str, roles: &[String]) -> bool {
         self.roles.is_empty()
             || self.channel_permissions(channel, user, roles) & permission::ATTACH_FILES != 0
+    }
+
+    /// Whether `user`, holding `roles`, may embed links in `channel`,
+    /// as the channel's Embed Links permission allows.
+    pub fn may_embed_links(&self, channel: &Channel, user: &str, roles: &[String]) -> bool {
+        self.roles.is_empty()
+            || self.channel_permissions(channel, user, roles) & permission::EMBED_LINKS != 0
     }
 
     /// Whether `user`, holding `roles`, waits out `channel`'s slowmode
@@ -2589,6 +2598,51 @@ mod tests {
             "a thread inherits its parent channel's overwrites"
         );
         assert!(server.may_attach(&parent, "99", &[]), "owner may attach");
+    }
+
+    #[test]
+    fn may_embed_links_follows_embed_links_and_overwrites() {
+        use permission::{EMBED_LINKS, SEND_MESSAGES, VIEW_CHANNEL};
+        let denied = Channel {
+            id: "20".into(),
+            overwrites: vec![Overwrite {
+                id: "10".into(),
+                member: false,
+                allow: 0,
+                deny: EMBED_LINKS,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let allowed = Channel {
+            id: "21".into(),
+            overwrites: vec![Overwrite {
+                id: "10".into(),
+                member: false,
+                allow: EMBED_LINKS,
+                deny: 0,
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let plain = Channel {
+            id: "22".into(),
+            ..Default::default()
+        };
+        let server = Server {
+            id: "10".into(),
+            owner_id: Some("99".into()),
+            roles: HashMap::from([("10".to_owned(), VIEW_CHANNEL | SEND_MESSAGES)]).into(),
+            text_channels: vec![denied.clone(), allowed.clone(), plain.clone()],
+            ..Default::default()
+        };
+        assert!(!server.may_embed_links(&plain, "1", &[]));
+        assert!(!server.may_embed_links(&denied, "1", &[]));
+        assert!(server.may_embed_links(&allowed, "1", &[]));
+        assert!(
+            server.may_embed_links(&plain, "99", &[]),
+            "owner may embed links"
+        );
     }
 
     #[test]

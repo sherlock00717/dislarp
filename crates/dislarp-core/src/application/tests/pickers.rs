@@ -851,6 +851,259 @@ fn the_sticker_picker_opens_sends_and_lists_the_servers_stickers() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn an_unsendable_sticker_is_sent_as_its_link_when_the_plugin_is_on() {
+    use crate::chat::{Sticker, StickerCollection};
+    use dislarp_discord::ready::{Channel, Server};
+    use std::sync::Arc;
+    let mut app = connected();
+    let at_start = app.apply(discord_event(dislarp_discord::service::Snapshot {
+        status: dislarp_discord::service::Status::Online,
+        servers: vec![MarkedServer::from(Server {
+            id: "10".into(),
+            name: "Test".into(),
+            text_channels: vec![Channel {
+                id: "21".into(),
+                name: "general".into(),
+                ..Default::default()
+            }],
+            stickers: Arc::new(vec![
+                dislarp_discord::stickers::Sticker {
+                    id: "5".into(),
+                    name: "Wave".into(),
+                    format: 1,
+                    unavailable: false,
+                    ..Default::default()
+                },
+                // One the server's boosts no longer cover, which isn't listed.
+                dislarp_discord::stickers::Sticker {
+                    id: "8".into(),
+                    name: "Gone".into(),
+                    format: 1,
+                    unavailable: true,
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        })],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.dispatch(Action::SelectRoom("discord:10:21".into()));
+    app.apply(Event::Timeline {
+        room: "discord:10:21".into(),
+        messages: timeline(vec![]),
+    });
+    let backend = |effects: Vec<Effect>| -> Vec<Command> {
+        effects
+            .into_iter()
+            .filter_map(|effect| match effect {
+                Effect::Backend(command) => Some(command),
+                _ => None,
+            })
+            .collect()
+    };
+    let wave = "https://cdn.discordapp.com/stickers/5.png?size=96";
+    assert!(app.state.can_pick_stickers());
+    // A start asks Discord for its default packs and fetches the pictures of
+    // the stickers the snapshot gave every server ahead, those its boosts
+    // cover; no server's list is asked for, as READY gave them. The GIFs'
+    // picker is asked for at the same start, so only the stickers' asks are
+    // read here.
+    let at_start: Vec<Command> = backend(at_start)
+        .into_iter()
+        .filter(|command| match command {
+            Command::Discord(DiscordCommand::StickerPacks) => true,
+            Command::Discord(DiscordCommand::PrefetchPictures(urls)) => {
+                urls.iter().any(|url| url.contains("/stickers/"))
+            }
+            _ => false,
+        })
+        .collect();
+    assert!(
+        matches!(
+            at_start.as_slice(),
+            [
+                Command::Discord(DiscordCommand::StickerPacks),
+                Command::Discord(DiscordCommand::PrefetchPictures(urls)),
+            ] if urls == &[wave.to_owned()]
+        ),
+        "a start asks for the packs and fetches the servers' stickers ahead"
+    );
+    // A snapshot that leaves the list as it was fetches nothing again.
+    assert!(
+        app.state.stickers.servers.is_empty(),
+        "a closed picker holds no list"
+    );
+
+    // Opening lists the stickers the snapshot gave, without asking Discord;
+    // their pictures were fetched ahead already.
+    let asked = backend(app.dispatch(Action::OpenStickers));
+    assert!(asked.is_empty(), "the list and its pictures were there");
+    assert_eq!(
+        app.state
+            .stickers
+            .servers
+            .iter()
+            .find(|server| server.id == "10")
+            .map(|server| {
+                (
+                    server.name.as_str(),
+                    server
+                        .stickers
+                        .iter()
+                        .map(|sticker| sticker.name.as_str())
+                        .collect::<Vec<_>>(),
+                )
+            }),
+        Some(("Test", vec!["Wave"]))
+    );
+
+    // The packs come, whose pictures are fetched ahead too.
+    let packs = vec![StickerCollection {
+        id: "1".into(),
+        name: "Wumpus".into(),
+        cover: String::new(),
+        stickers: vec![Sticker {
+            id: "7".into(),
+            name: "Party".into(),
+            format: 1,
+            picture: "https://cdn.discordapp.com/stickers/7.png?size=96".into(),
+            usable: true,
+            ..Default::default()
+        }],
+    }];
+    // The packs a start kept show at once, and their pictures are fetched
+    // ahead then too; Discord's answer asks for none again.
+    let kept = backend(app.apply(Event::KeptStickerPacks(packs.clone())));
+    assert!(
+        matches!(
+            kept.as_slice(),
+            [Command::Discord(DiscordCommand::PrefetchPictures(urls))]
+                if urls == &["https://cdn.discordapp.com/stickers/7.png?size=96"]
+        ),
+        "a start fetches the kept packs' pictures ahead"
+    );
+    let fetched = backend(app.apply(Event::StickerPacks(Ok(packs))));
+    assert!(
+        fetched.is_empty(),
+        "every picture was fetched ahead already"
+    );
+    let listed: Vec<String> = app
+        .state
+        .stickers
+        .collections(false)
+        .iter()
+        .map(|collection| collection.name.clone())
+        .collect();
+    // Every server's stickers, and Discord's packs; nothing was sent or used
+    // yet, so there is no Frequently Used to make up.
+    assert_eq!(listed, ["Test", "Wumpus"]);
+    fn usable(app: &Application, nitro: bool, collection: &str) -> bool {
+        app.state
+            .stickers
+            .collections(nitro)
+            .into_iter()
+            .find(|listed| listed.name == collection)
+            .is_some_and(|listed| listed.stickers.iter().all(|sticker| sticker.usable))
+    }
+    assert!(
+        usable(&app, false, "Test"),
+        "the open server's stickers are usable"
+    );
+    // Discord's packs are anyone's, as its client has them.
+    assert!(
+        usable(&app, false, "Wumpus"),
+        "Discord's packs need no Nitro"
+    );
+    assert!(usable(&app, true, "Wumpus"));
+    // Another server's stickers need Nitro: in a DM, none is the open one's.
+    app.state.stickers.server_for = None;
+    app.state.stickers.external = true;
+    assert!(
+        !usable(&app, false, "Test"),
+        "another server's stickers need Nitro"
+    );
+    assert!(usable(&app, true, "Test"));
+    app.state.stickers.server_for = Some("10".into());
+    let with_nitro: Vec<String> = app
+        .state
+        .stickers
+        .collections(true)
+        .iter()
+        .map(|collection| collection.name.clone())
+        .collect();
+    assert_eq!(with_nitro, ["Test", "Wumpus"]);
+
+    // A tile in sight is asked for, once.
+    let shown = backend(app.dispatch(Action::StickersShown(vec![wave.to_owned()])));
+    assert!(matches!(
+        shown.as_slice(),
+        [Command::Discord(DiscordCommand::StickerPicture { url })] if url == wave
+    ));
+    assert!(backend(app.dispatch(Action::StickersShown(vec![wave.to_owned()]))).is_empty());
+    app.apply(Event::StickerPicture {
+        url: wave.to_owned(),
+        picture: None,
+    });
+    assert!(matches!(
+        app.state.stickers.pictures.get(wave),
+        Some(StickerPicture::Failed)
+    ));
+
+    // Make the picked sticker un-sendable, as another server's would
+    // be, and turn the plugin on, with links sent directly.
+    if let Some(server) = app
+        .state
+        .stickers
+        .servers
+        .iter_mut()
+        .find(|server| server.id == "10")
+    {
+        for sticker in &mut server.stickers {
+            if sticker.id == "5" {
+                sticker.usable = false;
+            }
+        }
+    }
+    crate::send_stickers_as_links::set_enabled(true);
+    crate::send_stickers_as_links::set(crate::send_stickers_as_links::Settings {
+        send_directly: true,
+        ..Default::default()
+    });
+    // A click sends the sticker as a message of its own, and the picker
+    // closes, letting go of its pictures and its lists. While the composer
+    // replies, it goes as the reply, without the ping when that's off, as
+    // Discord's client sends it.
+    app.apply(Event::Timeline {
+        room: "discord:10:21".into(),
+        messages: timeline(vec![message("d:3", false)]),
+    });
+    app.dispatch(Action::Reply("d:3".into()));
+    app.dispatch(Action::ReplyPing(false));
+    let sent = backend(app.dispatch(Action::PickSticker("5".into())));
+    assert!(matches!(
+        sent.as_slice(),
+        [Command::Send {
+            room,
+            body,
+            reply: Some(reply),
+            options: crate::chat::SendOptions {
+                quiet_reply: true,
+                silent: false,
+            },
+            files: _,
+        }]
+            if room == "discord:10:21"
+                && body == "https://media.discordapp.net/stickers/5.webp?size=160&quality=lossless"
+                && reply == "d:3"
+    ));
+    // Leave the plugin's global state as it was.
+    crate::send_stickers_as_links::set_enabled(false);
+    crate::send_stickers_as_links::set(crate::send_stickers_as_links::Settings::default());
+}
+
+#[test]
+#[cfg(feature = "discord")]
 #[ignore = "needs testing/fake_discord.ts and DISLARP_DISCORD_TEST_SERVER"]
 fn the_sticker_picker_lists_the_servers_own_stickers_from_discord() {
     use crate::{backend::Backend, chat::Start, runtime::BackgroundRuntime};

@@ -197,6 +197,7 @@ pub(super) fn preview_room(id: &str, name: &str, direct: bool, members: u64) -> 
         join_locked: false,
         read_only: false,
         can_attach: true,
+        can_embed_links: true,
         reacts: Reacts::Any,
         voice_limit: None,
         slowmode: 0,

@@ -9,8 +9,9 @@
 use std::hash::{Hash, Hasher};
 
 use dislarp_core::application::{Action, StickerPicture};
+use dislarp_core::chat::Sticker;
 use iced::{
-    Alignment, Element, Length, Rectangle, Size, Task,
+    Alignment, Color, Element, Length, Rectangle, Size, Task,
     widget::{Space, button, column, container, mouse_area, row, stack},
 };
 
@@ -33,6 +34,9 @@ const TILE: f32 = 96.0;
 const GAP: f32 = 8.0;
 const PADDING: f32 = 12.0;
 const HEADING: f32 = 28.0;
+/// The size of the green corner badge drawn on an animated, non-Lottie
+/// sticker's tile when "Highlight animated stickers" is on.
+const ANIMATED_BADGE: f32 = 8.0;
 
 /// What a collection's heading and rail button show.
 pub enum Mark {
@@ -52,7 +56,14 @@ pub enum Item {
         picture: String,
         usable: bool,
         favorite: bool,
+        highlight: bool,
     },
+}
+
+/// Whether the tile for this sticker gets the animated highlight badge:
+/// animated but not a Lottie.
+fn sticker_highlight(sticker: &Sticker) -> bool {
+    dislarp_core::send_stickers_as_links::is_highlight_candidate(sticker)
 }
 
 #[derive(Default)]
@@ -170,6 +181,7 @@ impl Picker {
                         picture: sticker.picture.clone(),
                         usable: *usable,
                         favorite: picker_state.is_favorite_sticker(&sticker.id),
+                        highlight: sticker_highlight(sticker),
                     },
                 );
             }
@@ -230,12 +242,14 @@ impl Picker {
     }
 
     pub(super) fn sticker_pick(&self, index: usize, cx: &mut Cx<'_>) -> Task<Message> {
-        let Some(Item::Sticker {
-            id, usable: true, ..
-        }) = self.sticker_item(index)
-        else {
+        let Some(Item::Sticker { id, usable, .. }) = self.sticker_item(index) else {
             return Task::none();
         };
+        // A sticker this account may not use is clickable only when the
+        // Send Stickers As Links plugin is enabled.
+        if !*usable && !dislarp_core::send_stickers_as_links::enabled() {
+            return Task::none();
+        }
         let id = id.clone();
         cx.dispatch(Action::PickSticker(id));
         self.ask_close(cx)
@@ -250,7 +264,10 @@ impl Picker {
                 .grid
                 .tiles
                 .iter()
-                .position(|tile| matches!(tile.item, Item::Sticker { usable: true, .. }))
+                .position(|tile| {
+                    matches!(&tile.item, Item::Sticker { usable, .. }
+                        if *usable || dislarp_core::send_stickers_as_links::enabled())
+                })
         });
         match first {
             Some(first) => self.sticker_pick(first, cx),
@@ -338,6 +355,7 @@ impl<'a> View<'a> {
                     picture,
                     usable,
                     favorite,
+                    highlight,
                     ..
                 } => {
                     let shown = match state.stickers.pictures.get(picture) {
@@ -365,6 +383,19 @@ impl<'a> View<'a> {
                             Alignment::End,
                             Alignment::End,
                             4.0,
+                        ));
+                    }
+                    // "Highlight animated stickers": an animated, non-Lottie
+                    // sticker's tile gets a small green corner badge.
+                    if *highlight
+                        && dislarp_core::send_stickers_as_links::settings()
+                            .should_highlight_animated
+                    {
+                        face = face.push(kit::pinned(
+                            animated_badge(),
+                            Alignment::Start,
+                            Alignment::Start,
+                            2.0,
                         ));
                     }
                     let tile = button(face)
@@ -428,5 +459,39 @@ impl<'a> View<'a> {
         ]
         .height(Length::Fill)
         .into()
+    }
+}
+
+/// A small green corner badge, as the upstream plugin's
+/// `.animatedSticker:before`.
+fn animated_badge<'a>() -> Element<'a, Message> {
+    container(Space::new())
+        .width(ANIMATED_BADGE)
+        .height(ANIMATED_BADGE)
+        .style(|_| crate::style::fill(Color::from_rgb8(0x42, 0xff, 0x42)))
+        .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sticker(format: u64) -> Sticker {
+        Sticker {
+            id: "1".into(),
+            name: "sticker".into(),
+            format,
+            picture: String::new(),
+            usable: true,
+            tags: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_apng_and_gif_are_highlight_candidates() {
+        assert!(sticker_highlight(&sticker(2)));
+        assert!(sticker_highlight(&sticker(4)));
+        assert!(!sticker_highlight(&sticker(1)));
+        assert!(!sticker_highlight(&sticker(3)));
     }
 }

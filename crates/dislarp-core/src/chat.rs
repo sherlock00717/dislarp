@@ -112,6 +112,9 @@ pub struct ChatRoom {
     /// Whether this account may attach files here, which a Discord channel
     /// decides by Attach Files.
     pub can_attach: bool,
+    /// Whether this account may embed links here, which a Discord channel
+    /// decides by Embed Links.
+    pub can_embed_links: bool,
     /// What reacting this account may do here, which a Discord channel
     /// decides apart from sending: a read-only channel may still take
     /// reactions.
@@ -1604,6 +1607,74 @@ pub fn wire_emoji(text: &str, usable: &[CustomEmoji]) -> String {
         }
         out.push(next);
         rest = &rest[next.len_utf8()..];
+    }
+    out
+}
+
+/// If `chars[index..]` starts an emoji token, `<:name:id>` or `<a:name:id>`,
+/// returns the name, the id, whether the token is animated, and the index
+/// just past the token's `>`.
+fn emoji_token_at(chars: &[char], index: usize) -> Option<(String, String, bool, usize)> {
+    if chars.get(index) != Some(&'<') {
+        return None;
+    }
+    let mut i = index + 1;
+    let animated = if chars.get(i) == Some(&'a') {
+        i += 1;
+        true
+    } else {
+        false
+    };
+    if chars.get(i) != Some(&':') {
+        return None;
+    }
+    i += 1;
+    let name_start = i;
+    while i < chars.len() && chars[i] != ':' {
+        i += 1;
+    }
+    if i >= chars.len() || chars[i] != ':' {
+        return None;
+    }
+    let name: String = chars[name_start..i].iter().collect();
+    i += 1;
+    let id_start = i;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i >= chars.len() || chars[i] != '>' || i == id_start {
+        return None;
+    }
+    let id: String = chars[id_start..i].iter().collect();
+    i += 1;
+    Some((name, id, animated, i))
+}
+
+/// The address of an emoji's picture on Discord's media, enough to show
+/// the emoji to everyone even where it's not usable in their guild.
+fn emoji_media_url(id: &str, name: &str, animated: bool) -> String {
+    let ext = if animated { "gif" } else { "png" };
+    format!("https://media.discordapp.net/emojis/{id}.{ext}?size=48&name={name}&lossless=true")
+}
+
+/// Rewrites the emoji tokens in `text` that name no emoji in `usable`, as
+/// cross-guild emoji do when the account has the fake-Nitro override: each
+/// becomes a hyperlink to the emoji's media address, so the message shows
+/// the picture to everyone.
+pub fn rewrite_cross_guild_emoji(text: &str, usable: &[CustomEmoji]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if let Some((name, id, animated, end)) = emoji_token_at(&chars, i)
+            && !usable.iter().any(|emoji| emoji.id == id)
+        {
+            let _ = write!(out, "[{}]({})", name, emoji_media_url(&id, &name, animated));
+            i = end;
+            continue;
+        }
+        out.push(chars[i]);
+        i += 1;
     }
     out
 }
@@ -6558,6 +6629,23 @@ mod tests {
                 &usable
             ),
             "gg <:pog:5> <a:party:6><:pog:5> `:pog:` <:pog:5> :nope: 10:30:45"
+        );
+    }
+
+    #[test]
+    fn rewrites_cross_guild_emoji_tokens_to_links() {
+        let emoji = |name: &str, id: &str, animated| CustomEmoji {
+            usable: false,
+            text: format!("\":{name}:\","),
+            id: id.into(),
+            animated,
+            picture: String::new(),
+        };
+        let usable = [emoji("pog", "5", false)];
+        let text = "hi <:pog:5> <:ext:99> <a:ext2:100> plain";
+        assert_eq!(
+            rewrite_cross_guild_emoji(text, &usable),
+            "hi <:pog:5> [ext](https://media.discordapp.net/emojis/99.png?size=48&name=ext&lossless=true) [ext2](https://media.discordapp.net/emojis/100.gif?size=48&name=ext2&lossless=true) plain"
         );
     }
 
