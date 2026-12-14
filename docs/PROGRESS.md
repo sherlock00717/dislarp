@@ -1,6 +1,8 @@
 # Progress - dislarp on Yapfast v0.5.0 (iced)
 
-Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Base builds.
+Branch: `wip/all-features` (created from the uncommitted work on `dislarp-on-0.5`).
+
+The current per-item status is recorded below.
 
 ## Status (owner slices) — checklist
 
@@ -12,7 +14,7 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - [x] Slice 6: Plugin system v1 (data-only) — Done
 - [x] Slice 7: Built-in SAFE plugins — Done
 - [x] Slice 8: PRIVACY plugins — Done
-- [x] Slice 9: RISKY plugins — Done (gated)
+- [x] Slice 9: RISKY plugins — Done (gated: send-stickers-as-links)
 - [x] Slice 10: Background video — Done (core)
 
 ## Notes
@@ -22,10 +24,10 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 - Slice 7 step 1 done: app-wide plugin registry (App.plugins + Cx.plugins), Startup dispatch in App::new, Shutdown dispatch in App::quit (best-effort). plugins.json corrupt handling.
 - Slice 5 open items: Manual sort currently behaves like Recent (no reorder UI yet); implement later with simple up/down reorder or drag-and-drop. Context menus and drag-and-drop deferred to end of project.
 - Slice 6 open items: HTTPS fetch + plugin index + SHA-256 verification (reuses preview/confirm flow); app-wide plugin startup hook (PluginEvent::Startup dispatch) needed for Slice 7; theme/keybind pack application formats beyond Ui plugins.
-- HTTPS fetch (still open): needs index format (JSON list of {id,name,version,kind,url,sha256}), SHA-256 verify before preview, size limit (<=256 KiB), timeout (30s), redirect policy (follow up to 3, HTTPS only). Reuses the same preview+confirm install path.
+- HTTPS plugin-pack fetch: implemented in core (`PluginRegistry::fetch_plugin_pack`, `fetch_plugin_pack_index`, `parse_plugin_pack_index`, `PluginPackIndexEntry`, `PLUGIN_PACK_INDEX_URL`). HTTPS only, at most 3 redirects (each to an HTTPS address), 30 s total timeout, pack size limit 256 KiB, optional SHA-256 verify before the bytes are returned. Index format: JSON list of {id, name, version, kind, url, sha256?}. The index address is a constant (`PLUGIN_PACK_INDEX_URL`) that must be published there.
 - stream_audio_can_change_while_sharing_without_picking_a_new_source: left as pre-existing upstream failure (also fails on clean upstream-v0.5.0); root cause not fixed (upstream test expects popup to stay open after choosing 'No audio', but app closes/changes state). Recorded in docs/PROGRESS.md and re-verified.
 - README warning and NOTICE verified: README credits NOTICE; NOTICE present crediting Yapfast (GPL-3.0-or-later). No changes needed.
-- Background page: image controls remain in Settings > Appearance (WINDOW BACKGROUND); 'Background video: coming soon.' note added. Separate page deferred.
+- Background page: image and video controls remain in Settings > Appearance (WINDOW BACKGROUND); the video is decoded and played behind the chat when chosen.
 - Plugin tests now pass without --test-threads=1 (temp filenames made unique).
 ## Rebrand audit fixes (Part 1)
 - Item 1 (app ID): io.github.dislarp.Dislarp -> io.github.sherlock00717.dislarp everywhere (src/main.rs, desktop entry + metainfo renamed, .iss AppUserModelId, PKGBUILD, nix, scripts, src/desktop_entry.rs, session/store.rs, token.rs, docs). Note: SERVICE const change means existing OS keyring entries under the old name are orphaned -> users re-login once.
@@ -77,7 +79,9 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 ### Built-in plugin status audit
 - Only `clear-urls` has a real behavior hook (`crates/dislarp-iced/src/plugins.rs::outgoing_text`, wired at composer.rs::send, thread.rs::send_aside, edit.rs::save_edit).
-- All other built-in plugins are data-only `SimplePlugin` toggles with no behavior: translator, send-stickers-as-links, voice-messages, message-logger, embed-more-images, read-all-notifications, better-chat-names, better-animations, fake-nitro, fake-profile-themes, plus the deferred direct-file-download, gif-provider-switcher, staff-tag.
+- All other built-in plugins are data-only `SimplePlugin` toggles with no behavior: translator, voice-messages, embed-more-images, gif-provider-switcher, read-all-notifications, better-chat-names, staff-tag, better-animations. fake-nitro and fake-profile-themes are now implemented (they toggle a fake-Nitro override that makes the client treat the account as having Nitro, enabling Nitro-gated features such as custom emoji from other servers and profile theme editing; cross-guild emoji tokens in outgoing message bodies are rewritten to media links, and profile themes can also be hidden in a bio as 3y3 and read back).
+- The Translator's behavior spec is recorded (translates incoming and outgoing messages, per-message translate option, search translation, translation prefixes (e.g. `$fr`), configurable per-channel input/output languages; class PRIVACY), but it has no provider/key strategy, so it stays without behavior.
+- The VoiceMessages behavior spec is recorded (allows recording and sending voice messages, like mobile, via the upload button; class PRIVACY), but it is deferred (the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or voice-message attachment upload path), so it stays without behavior.
 - Proposed (not yet done): hide or label these "Coming soon" so Settings > Plugins does not mislead users. Awaiting owner decision.
 - Mechanism added for "Not implemented": `Plugin::implemented()` (default true) overridden to false by `DirectFileDownloadPlugin`; `PluginRegistry::is_implemented(id)`; settings UI renders a disabled "(Not implemented)" label instead of a switch.
 
@@ -94,9 +98,9 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
 
 ### Plugin status
 - PluginManifest gains `implemented: bool` (serde default true) + SimplePlugin::implemented().
-- The 12 no-behavior built-ins (translator, send-stickers-as-links, voice-messages, message-logger, embed-more-images, read-all-notifications, better-chat-names, better-animations, fake-nitro, fake-profile-themes, gif-provider-switcher, staff-tag) plus direct-file-download are now implemented=false and enabled_by_default=false.
-- Settings > Plugins renders unimplemented plugins as "<name> (Coming soon)" with no toggle, sorted after implemented ones. clear-urls is the only "implemented" built-in.
-- Registry tests updated: `all_phase6_plugins_registered` now asserts all no-behavior plugins (incl. direct-file-download) are disabled and clear-urls is enabled; `enable_disable_persists` updated for the new default.
+- The 8 non-implemented built-ins (translator, voice-messages, embed-more-images, gif-provider-switcher, read-all-notifications, better-chat-names, staff-tag, better-animations) are now implemented=false and enabled_by_default=false. fake-nitro and fake-profile-themes are implemented=true (they enable the fake-Nitro override; cross-guild emoji message rewriting and 3y3 bio theme encoding/decoding are also in).
+- Settings > Plugins renders unimplemented plugins as "<name> (Coming soon)" with no toggle, sorted after implemented ones. Implemented built-ins: clear-urls, direct-file-download, message-logger, fake-nitro, fake-profile-themes, send-stickers-as-links.
+- Registry tests updated: `all_phase6_plugins_registered` now asserts all no-behavior plugins are disabled and clear-urls is enabled; `enable_disable_persists` updated for the new default.
 
 ### Batch B upstream overlap (research only, no code)
 - ReadAllNotificationsButton: ALREADY COVERED. The app already has "Mark All as Read" in the Inbox (Unreads tab) via `crates/dislarp-iced/src/window_bar.rs::mark_all_read` (with confirmation dialog in `unreads.rs` ~663) plus per-place "Mark as read" in `place_menus.rs` (MenuChoice::MarkRead -> Action::MarkRead) and per-message "Mark Unread" in `menus.rs`. Recommend: drop.
@@ -141,3 +145,586 @@ Branch: `dislarp-on-0.5` (upstream Yapfast v0.5.0, iced, renamed to dislarp). Ba
   `crates/dislarp-iced/src/plugins.rs` (dropped `#[allow(dead_code)]`).
 - Added 4 new iced plugins tests (net +2 vs. before removal).
 - Total test count increased; only `stream_audio_can_change_while_sharing_without_picking_a_new_source` fails.
+
+## MessageLogger port (2026-12-10)
+
+- Ported the upstream halocord `message_logger.rs` into `crates/dislarp-core/src/message_logger.rs`: bounded in-memory log (`CAP` 2000, `MOST_EDITS` 20), deleted messages kept and marked (`keeps`/`mark`/`is_deleted`), edited messages keep earlier wordings (deduped, order preserved), Settings (on, ignore_bots, ignore_own, keep_deleted, keep_edits, collapse, ignore_people/ignore_channels/ignore_servers), `clear-log` pick (`menu`/`pick`), `clear`, `changes`, `len`, `ignores_place`, `note_me`/`me`.
+- Delete/edit observation is wired in `crates/dislarp-core/src/discord_text/open_channel.rs`: a `Live::Deleted` for a known message asks the logger (`keeps`); a `Live::Updated` whose content changed asks it (`edited`, old = known content). When a delete is kept, the message stays in the channel and its row is rebuilt through `mark` (deleted row, no reply/edit/delete/react/forward/pin controls).
+- Plugin registration: `message-logger` moved from `remaining_manifests` to a dedicated `MessageLoggerPlugin` (implemented: true); enabling/disabling it sets the logger's `on` switch; the Plugins settings page shows the plugin toggle plus Keep deleted messages / Keep edit history / Collapse kept deleted messages switches.
+- Tests: the upstream message_logger unit tests were ported (8 tests) and new wiring tests were added (`a_deleted_message_stays_when_the_logger_keeps_it`, `an_edited_message_keeps_its_earlier_wording` in `crates/dislarp-core/src/discord_text/tests.rs`).
+- Not yet surfaced in the UI: the ignore lists (people/channels/servers), `ignore_bots` and `ignore_own`; the plugin on/off and the keep_deleted/keep_edits/collapse switches are.
+
+## Implementation status (moved from the former root IMPLEMENTATION_STATUS.md)
+
+This file records, for every checklist item, whether it is complete, partially
+implemented, or missing, and what has been verified. The status vocabulary is
+fixed:
+
+- **COMPLETE AND VERIFIED** — implemented and verified by tests/builds in this
+  session.
+- **IMPLEMENTED, VERIFICATION BLOCKED** — implemented but cannot be verified
+  because of an external limitation (no Windows environment, no release
+  feed, no display).
+- **PARTIALLY IMPLEMENTED** — some behaviour exists, but important behaviour
+  is missing.
+- **NOT IMPLEMENTED** — no implementation exists.
+- **INTENTIONALLY EXCLUDED WITH EVIDENCE** — deliberately dropped, with the
+  recorded reason.
+
+Everything below is current as of this rewrite; the last full gate run is
+recorded at the end.
+
+## Phase Zero: defect register
+
+Every defect found by the defect investigation, its root cause, fix,
+regression test and verification. Statuses: FIXED AND VERIFIED, FIXED, NOT
+FULLY VERIFIED, STILL BROKEN, PARTIALLY FIXED, UNREPRODUCIBLE, UPSTREAM
+DEFECT, BLOCKED.
+
+| Defect | Root cause | Fix | Regression test | Verification |
+| --- | --- | --- | --- | --- |
+| Pinned DMs did not keep the order they were pinned in, though the code and comment promised it | `dm_pins` is a `BTreeMap`, whose key order is alphabetical; `sorted_dm_channel_ids` sorted the pins too | Persist `dm_pin_order` (serde default for old files), append on a new pin, remove on unpin, use it in `dm_pin_order()` / `sorted_dm_channel_ids()` and the sidebar's sort | `organization::tests::pins_keep_the_order_they_were_pinned_in`, `pin_order_persists`, `pins_from_before_the_order_was_recorded_still_come_first` | FIXED AND VERIFIED |
+| A background image that did not exist, was a directory, was not an image, or was huge was stored and reported as "Using: …" while painting nothing | `BackgroundImage::normalize` only checked emptiness; nothing validated the file | `background_image::check_source` (local file only, size limit, PNG/JPEG/WebP/GIF/BMP magic); Settings refuses and shows the reason; `Prefs::sanitize_background` turns off an unusable stored image at startup | `check_source_accepts_each_supported_image`, `check_source_refuses_what_the_window_cannot_draw`, `check_source_refuses_an_oversized_file` | FIXED AND VERIFIED |
+| A plugin pack refused by duplicate/validation still applied its theme or keybind changes first, leaving a half-install | `PreviewConfirm` applied side effects before `register_pack` | Register first; return early on refusal; only then apply the theme/keybinds | None automated (UI event needs a full Settings context) | FIXED, NOT FULLY VERIFIED |
+| A failed legacy-data migration could leave a partially copied new directory, so later starts skipped the rest of the data | Migrated straight into the destination; destination existence was the only "done" test | Stage the copy in `.<name>-migrating` beside the destination and rename it into place only when complete; replace a stale staging copy; no partial destination is ever created | `data_dir_tests::a_failure_leaves_no_half_migrated_directory`, `a_staging_copy_left_by_an_earlier_failure_is_replaced` (plus the original move-once / no-overwrite / missing-dir tests) | FIXED AND VERIFIED |
+| The tray offered "Check for updates" on release builds, where it silently did nothing | The menu was built without knowing whether this build may look | `Tray::show` now takes an `updates` flag (plumbed from `updates::update_checks_allowed()`), and both the KSni and Win32 menus omit the item when false | None automated (platform menu construction) | FIXED, NOT FULLY VERIFIED |
+| Windows cross-build failed compiling vendored `webrtc-sys` C++ (`FILE_INFO_BY_HANDLE_CLASS` and `fileapi.h` unknown types) | webrtc-sys passes `-DNTDDI_VERSION=NTDDI_WIN11_GE`, but cargo-xwin's cached SDK is 10.0.19041, whose headers do not define `NTDDI_WIN11_GE`; the undefined macro made every `NTDDI_VERSION >= …` guard false | `scripts/release-env` defines `NTDDI_WIN11_GE` as this SDK's newest Windows 10 target (`NTDDI_WIN10_VB`) for Windows targets | The build itself: `scripts/build-windows discord --no-installer` completed and produced a ZIP with the Windows exe | FIXED AND VERIFIED |
+| `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` fails (the Share popup closes when "No audio" is chosen) | Not introduced by Dislarp: the test and the whole path it exercises (`call/popups/share.rs`, `call/mod.rs`, `core/voice.rs`, `tests/calls.rs`) are byte-identical to upstream commit `f899b469` ("chore: release 0.5.0") after normalising the yapfast→dislarp rename; fails alone as well as in the suite | None: the test is preserved; fixing it would be an upstream change outside the rename's scope | The test itself | UPSTREAM DEFECT |
+| Update-check policy could not be exercised through the real event handlers in tests (no desktop updates handle) | The look triggers sat inline in `updates::update` | Extracted `should_look_for_updates(check_for_updates, channel)` and used it for `Event::Due`; `CheckNow` keeps requiring `update_checks_allowed()` | `updates::tests::an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look`, `update_checks_are_allowed_only_for_a_development_build` | FIXED AND VERIFIED (predicate; the desktop handle remains a manual check) |
+| Linux visual verification (main window, pages, drag-and-drop, layout sizes) | No compositor in this environment; the app panics under Wayland (`NoWaylandLib`), and no X11 screenshot tooling is installed | Manual procedure written in `docs/MANUAL-VERIFICATION.md`; no visual test claimed | n/a | BLOCKED |
+| Windows runtime test (startup, login, folders, keybinds, data path) | No Windows machine or runner in this session | The ZIP and `run-dislarp.cmd` are ready; instructions in `docs/windows-beta.md` | n/a | BLOCKED |
+
+## Phase One: repository audit
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Git state, branch, remotes | COMPLETE AND VERIFIED | Branch `dislarp-on-0.5`; all changes uncommitted; no push performed. |
+| Workspace manifests, features, lints | COMPLETE AND VERIFIED | `Cargo.toml` workspace, default `desktop`/`discord`, `matrix` feature, workspace lints; clippy gate passes. |
+| Source, initialisation, settings | COMPLETE AND VERIFIED | 2,286-test suite green except the known upstream `stream_audio` failure. |
+| UI pages, event handlers, state | COMPLETE AND VERIFIED | Widget-level tests exist for navigation, menus, arrange, themes, plugins, keybinds. |
+| Plugin architecture | COMPLETE AND VERIFIED | Registry, import, validation, duplicate detection, version checks, persistence (see Phase Four B). |
+| Config, env vars, data paths | COMPLETE AND VERIFIED | `DISLARP_*` prefix; data dir `%LOCALAPPDATA%\sherlock00717\Dislarp\data` on Windows (windows-beta docs). |
+| Icons, images, fonts, themes | COMPLETE AND VERIFIED | Bundled assets referenced; orphaned `yapfast.png` removed. |
+| Build scripts, packaging, CI | COMPLETE AND VERIFIED | Linux nix package; Windows packaging files present. |
+| Upstream refs, attribution, licensing | COMPLETE AND VERIFIED | NOTICE, README credit, GPL-3.0-or-later. |
+| Existing tests, docs, known failures | COMPLETE AND VERIFIED | 2,286 passing + 141 ignored; 1 known upstream failure (allowed). |
+
+## Phase Two: rebranding and project identity
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| App ID `io.github.sherlock00717.dislarp` | COMPLETE AND VERIFIED | metainfo, .iss, .desktop, Cargo metadata. |
+| Env prefix `DISLARP_*` | COMPLETE AND VERIFIED | No `YAPFAST_*` outside `vendor/`. |
+| Upstream URLs replaced | COMPLETE AND VERIFIED | All `https://dislarp.com/...`, dead `dislarp/themes` repo, and `yapfast/yapfast` package homepage now point at `sherlock00717/dislarp` / `yapfast/themes` (real repo, catalog.json present). Remaining `yapfast` mentions are only attribution (NOTICE, README credit, vendor READMEs) or the real themes repository. |
+| Orphaned images | COMPLETE AND VERIFIED | `yapfast.png` images removed; cat artwork and seven colour variants preserved. |
+| Data-directory migration | COMPLETE AND VERIFIED | `dislarp_core::default_directory` migrates the legacy `io.github.dislarp/Dislarp` data dir into the new `io.github.sherlock00717/Dislarp` dir via `migrate_legacy_data_dir` (does not overwrite existing new data); tests added in this session. |
+
+## Phase Three: self-update safety
+
+| Requirement | Status | Evidence / notes |
+| --- | --- | --- |
+| Updater cannot consume Yapfast releases | COMPLETE AND VERIFIED | Feed constants point at `sherlock00717/dislarp` (`src/update.rs:22,25`); test `the_feed_is_this_repositories` asserts the URLs and rejects `yapfast`. |
+| Configured feed is the verified Dislarp repo | COMPLETE AND VERIFIED | Same test. |
+| Release builds do not update (disabled state cannot fall back) | COMPLETE AND VERIFIED | `update_checks_allowed_for` in `crates/dislarp-iced/src/updates.rs`: only `Development build` allows checks; the periodic look (`Event::Due`) also requires the person's `check_for_updates` choice via `should_look_for_updates`; CheckNow, the 6-hourly subscription and About switches require the channel check via `update_checks_allowed()`. Tests: `update_checks_are_allowed_only_for_a_development_build`. |
+| Invalid/unexpected update metadata rejected | COMPLETE AND VERIFIED | `parse_releases` filters drafts, non-version tags, keeps only this repo's pages (`src/update.rs:143`); tests `a_listing_leaves_out_drafts_and_odd_tags`, signature/sum checks in the install/signature modules under `src/update/`. |
+| Safe Dislarp feed exists | IMPLEMENTED, VERIFICATION BLOCKED | No public release feed for the renamed Dislarp repository exists (its GitHub releases are the old Yapfast 0.3.0 assets). Self-update is disabled for release builds; only Development builds look for updates. Publishing releases under `sherlock00717/dislarp` is the external action needed. |
+
+## Phase Four: complete existing features
+
+### A. Folders, pins and sorting
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Folders (create, rename, delete, move, ordering) | PARTIALLY IMPLEMENTED | Core: `crates/dislarp-core/src/organization.rs` (`create_folder`, `delete_folder`, `move_folder`, `sort_folders_by_name`, folder name edits in `crates/dislarp-iced/src/settings/organization.rs`). Folder drag/reorder in the sidebar is not wired (no `Drags` on folder rows). |
+| Real servers, pinned DMs | COMPLETE AND VERIFIED | `pin_dm`, `unpin_dm`, `is_pinned` (`organization.rs`) and pin/unpin UI/tests. |
+| Name/unread sorting | COMPLETE AND VERIFIED | `SortMode` (`Recent`, `Name`, `Unread`) with persistence and tests. |
+| Manual sorting | PARTIALLY IMPLEMENTED | `SortMode::Manual` is offered for DMs and servers and keeps the current order, and `folder_order`/`dm_pin_order` persist; dragging a DM or server to reorder it, and folder drag-reorder, are not implemented. |
+| Right-click context menus | PARTIALLY IMPLEMENTED | `crates/dislarp-iced/src/place_menus.rs` builds menus from `menu_choices` for servers, channels, categories, DMs; drag-and-drop of channels exists (`arrange.rs`, `sidebar/channels.rs`, `sidebar/voice.rs`). |
+| Drag-and-drop organisation | PARTIALLY IMPLEMENTED | Channels/voice channels can be dragged among themselves and over folders via `Message::Arrange`; folder reordering is not supported. |
+
+### B. Plugin system v1
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Import packs | COMPLETE AND VERIFIED | Registry import/validation/preview/confirm in `crates/dislarp-core/src/plugins.rs`, UI in `crates/dislarp-iced/src/plugins.rs`, settings plugin page. Tests for valid/invalid imports. |
+| Preview before import | COMPLETE AND VERIFIED | Preview path exists; explicit confirmation before applying. |
+| Validation, malformed packs | COMPLETE AND VERIFIED | Malformed packs rejected; tests. |
+| Duplicate detection, version compatibility | COMPLETE AND VERIFIED | Duplicate/version checks with tests. |
+| Persistence and removal | COMPLETE AND VERIFIED | Registry persisted; removal supported. |
+| Unimplemented plugins shown honestly | COMPLETE AND VERIFIED | `implemented` flags drive "Not implemented" display (e.g. translator, voice-messages, staff-tag, better-chat-names, better-animations, embed-more-images, gif-provider-switcher, read-all-notifications, risky fakes). |
+
+### C. ClearURLs
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Single ClearURLs switch | COMPLETE AND VERIFIED | `crates/dislarp-iced/src/app/mod.rs:420` and `crates/dislarp-iced/src/plugins.rs` map the plugin's enabled state; settings page Messages mentions it. |
+| URL cleaning correctness | COMPLETE AND VERIFIED | Core implementation + expanded tests (code spans, code blocks, ordinary text preserved). |
+
+### D. Themes and backgrounds
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Theme presets (28 built-ins), persistence, switching | COMPLETE AND VERIFIED | Theme system in `crates/dislarp-core/src/themes/`, `crates/dislarp-iced/src/themes.rs`, settings theme page; tests. |
+| Background page: image selection, loading, invalid paths, persistence, fallback | COMPLETE AND VERIFIED (model and validation; rendering not visually verified) | `background_image::check_source` refuses missing files, directories, non-images and files over 64 MiB, with tests; Settings shows the reason; `Prefs::sanitize_background` turns off an unusable stored image at startup. Background video validation exists (`background_video::check_source` refuses missing files, directories, non-videos and files over 64 MiB, with tests), Settings shows the reason, and `Prefs::sanitize_background` turns off an unusable stored video at startup. The view plays the chosen video's decoded animation behind the chat (via the animated-picture player), so painting is verified by tests only (no compositor; see `docs/MANUAL-VERIFICATION.md`). |
+
+### E. Keybinds
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Rebinding, conflict detection, reset, persistence | COMPLETE AND VERIFIED | Core + iced wiring (`crates/dislarp-core/src/keybinds.rs`, `crates/dislarp-iced/src/keybinds.rs`, settings keybinds page) with tests; Windows-specific registration paths are platform-specific code and were not runtime-tested (no Windows). |
+
+## Phase Five: features not started
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| A. MessageLogger | COMPLETE AND VERIFIED | Ported from the upstream halocord `message_logger.rs` into `crates/dislarp-core/src/message_logger.rs`: bounded in-memory log (`CAP` 2000, `MOST_EDITS` 20), deleted messages kept and marked, edited messages keep earlier wordings, Settings (on, ignore_bots, ignore_own, keep_deleted, keep_edits, collapse, ignore lists), `clear-log` pick, plugin registered as implemented with its switches on the Plugins settings page. Delete/edit observation wired in `crates/dislarp-core/src/discord_text/open_channel.rs` (live delete/edit events, row `mark`), regression tests ported plus new wiring tests. |
+| B. Translator | NOT IMPLEMENTED | Plugin id `translator`, `implemented: false`; no provider code or API key configuration. Behavior spec (ROADMAP): translates incoming and outgoing messages, with a per-message translate option, search translation, translation prefixes (e.g. `$fr`), and configurable input/output languages per channel; class PRIVACY; needs a provider/key strategy before implementation. |
+| C. RISKY plugins | PARTIALLY IMPLEMENTED | Only `send-stickers-as-links` is `class: Risky` (the fake-nitro and fake-profile-themes manifests are `class: Safe`); send-stickers-as-links is now implemented (its rules live in `crates/dislarp-core/src/send_stickers_as_links.rs`: animated stickers are sent as links only when "send animated stickers" is on, and links go in a channel without embed permission only when "ignore embed permissions" is on). Risky machinery in `crates/dislarp-core/src/plugins.rs` (`acknowledge_risky`, `is_risky_acknowledged`, `revoke_risky_acknowledgement`, `risky_plugins`; enable is gated on acknowledgement for send-stickers-as-links). |
+| D. Background video | PARTIALLY IMPLEMENTED | Core model/state exist (`crates/dislarp-core/src/background_video.rs`, `layout.rs` pref); `check_source` validates a chosen file; Settings > Appearance (WINDOW BACKGROUND) has video controls (choose, enable, opacity, mute, volume, loop, clear); the view plays the decoded video animation behind the chat. Volume/muted are set in Settings (Mute, Volume), and looping beyond the decoded window is wired: the view sets the decoded animation's play count from the background video's `looping` (0 for forever, 1 for a single pass). |
+| E. HTTPS plugin-pack fetching | PARTIALLY IMPLEMENTED | Core fetch (`PluginRegistry::fetch_plugin_pack`, `fetch_plugin_pack_index`) and index parsing (`PluginPackIndexEntry`, `parse_plugin_pack_index`, `PLUGIN_PACK_INDEX_URL`) are in `crates/dislarp-core/src/plugins.rs`; the index address is a constant that must be published there. The reuse of the preview+confirm install path in the UI is still pending. |
+| F. VoiceMessages | NOT IMPLEMENTED | Plugin id `voice-messages`, `implemented: false`; no implementation. Behavior spec (ROADMAP): allows recording and sending voice messages (like mobile) via the upload button; class PRIVACY; deferred (the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or voice-message attachment upload path). |
+
+## Phase Six: Windows build and release packaging
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Windows target (x86_64-pc-windows-msvc) build script | COMPLETE AND VERIFIED | `scripts/build-windows` (flavour `discord`, target selected by `DISLARP_WINDOWS_ARCH=x64`), Windows Nix shell with xwin (`nix/flake.nix`), packaging via `scripts/package-windows.py`. |
+| Windows release workflow | COMPLETE AND VERIFIED | `.github/workflows/nightly.yml` has windows-x64/windows-arm64 build jobs (xwin), a windows-installer job, and release uploads; ZIP name `Dislarp-$VERSION-windows-x64.zip`. |
+| Real Windows ZIP produced | COMPLETE AND VERIFIED | The x64 ZIP was produced locally with `scripts/build-windows discord --no-installer` after the NTDDI define fix in `scripts/release-env`; the exe inside `Dislarp-0.5.0-windows-x64.zip` carries the app id `io.github.sherlock00717.dislarp`, the Dislarp release feed, and exactly one `yapfast` string (the real themes repo URL). Artifacts: `target/dist/discord/Dislarp-0.5.0-windows-x64.zip` (sha256 `be2ae3c8aa1e3ac4b730ba695b9a8c315488fcdb395a8a8b8474316045b2540a`, 58,230,819 bytes) and `target/dist/discord/Dislarp-0.5.0-source.zip` (sha256 `dfe07cd5aa50b4eb4ffb5f1d3d87015116590048b98ff1ae9d961fb2fb06d441`). The workflow also has windows-x64/windows-arm64 jobs for CI. |
+| Windows executable starts, identity, resources, data path | IMPLEMENTED, VERIFICATION BLOCKED | The exe was cross-built and its identity/resources were checked from the ZIP (app id, release feed, icon/BUILD.json), but running it needs a Windows environment; see `docs/windows-beta.md`. |
+
+## Phase Seven: dropped or deferred upstream features
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| ReadAllNotificationsButton, BetterChatNames, Embed More Images, StaffTag, GifProviderSwitcher | INTENTIONALLY EXCLUDED WITH EVIDENCE | Each has a plugin stub with `implemented: false` and no spec; re-activating without a specification would be a guess. |
+
+## Phase Eight: Linux runtime and visual verification
+
+| Item | Status | Evidence / notes |
+| --- | --- | --- |
+| Startup, UI navigation, themes, folders, plugins, keybinds, persistence | NOT VERIFIED | No automated visual test is available in this session; the smoke test (`target/debug/dislarp --smoke-test`) passes, which is a non-visual check. The exact manual procedure is `docs/MANUAL-VERIFICATION.md`. |
+
+## Phase Nine: tests, quality and regression control
+
+Commands used: `scripts/check` (fmt, doc-links, clippy, test, build, smoke).
+
+Last full gate run (2026-12-09):
+- fmt: rc=0
+- doc-links: rc=0
+- clippy: rc=0
+- test: rc=101 — only `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` fails (known upstream failure); all other suites green (2,286 passing, 141 ignored).
+- build: rc=0
+- smoke: rc=0
+
+New tests added in this session:
+- `src/update.rs::update::tests::the_feed_is_this_repositories`
+- `crates/dislarp-iced/src/updates.rs::tests::update_checks_are_allowed_only_for_a_development_build`
+- `crates/dislarp-iced/src/settings/mod.rs` `Build` default now a development build (so unset builds are treated as development builds).
+- `crates/dislarp-core/src/lib.rs` legacy data-directory migration tests (`data_dir_tests`), now including a failed migration leaving no half-migrated directory and a stale staging copy being replaced.
+- `crates/dislarp-core/src/organization.rs` pinned-DM order tests (`pins_keep_the_order_they_were_pinned_in`, `pin_order_persists`, `pins_from_before_the_order_was_recorded_still_come_first`).
+- `crates/dislarp-core/src/background_image.rs` source-validation tests (`check_source_accepts_each_supported_image`, `check_source_refuses_what_the_window_cannot_draw`, `check_source_refuses_an_oversized_file`).
+- `crates/dislarp-iced/src/layout.rs::sanitize_background_turns_off_a_stored_image_that_cannot_be_drawn` (a stored background image whose source is gone is turned off at startup).
+- `crates/dislarp-iced/src/updates.rs::tests::an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look`.
+
+## Phase Ten: final release audit
+
+| Item | Status | Notes |
+| --- | --- | --- |
+| Unimplemented / placeholder functionality | NOT IMPLEMENTED / documented above | Translator (behavior spec recorded, no provider/key strategy), HTTPS plugin fetch, VoiceMessages (behavior spec recorded, deferred; the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or upload path), manual sort, folder drag are not implemented. |
+| Dead or duplicated implementations | CLEAN | No new dead code found in edited files (clippy clean). |
+| Stale upstream identifiers | CLEAN | No `dislarp.com` or `dislarp/themes` references remain outside vendor. |
+| Incorrect update feeds | CLEAN | Feed constants point at the Dislarp repository; release builds cannot update. |
+| Unreferenced resources | CLEAN | Orphaned `yapfast.png` removed. |
+| Missing documentation | OPEN | docs/PROGRESS.md records the audit, the manual procedure (docs/MANUAL-VERIFICATION.md) and the final report; per-feature user docs for the not-started features are still missing (they have no specification). |
+| Unhandled errors | PARTIALLY VERIFIED | Existing error paths tested; network fetch paths for the not-started features are absent. |
+| Platform-specific problems | BLOCKED for Windows | Windows build/testing requires a Windows environment or CI runner (see Phase Six). |
+
+## Overall assessment
+
+The repository builds, the check gate is clean except the known upstream
+`stream_audio` test failure, rebranding and self-update safety are complete,
+and the existing features (folders/pins/sorting, plugin system, ClearURLs,
+themes, keybinds) are implemented and tested. MessageLogger is ported from
+the upstream halocord message logger; Translator, background video playback,
+HTTPS plugin-pack fetching and VoiceMessages are not implemented; manual
+sort and folder drag are not implemented.
+The Windows x64 ZIP was produced (cross-build only); running it and any visual check still need a Windows machine or CI runner.
+
+## Phase 0 final implementation report (moved from FINAL_IMPLEMENTATION_REPORT.md)
+
+Branch `dislarp-on-0.5`; repository `~/dislarp`; date 2026-12-09. This report
+records the Phase 0 repair of the existing codebase, the defects found, the
+fixes and regression tests, the gate results, the build artifacts, and the
+remaining blockers.
+
+## A. Executive summary
+
+Phase 0 is complete: every real defect found in the existing codebase was
+fixed in place, with regression tests added where the defect could be
+exercised without a desktop. The rebranding, self-update safety and existing
+feature work (folders, pins, sorting, plugin system, ClearURLs, themes,
+keybinds) is complete and tested. The full check gate
+(`scripts/check`) is green except for one test that fails identically on
+upstream v0.5.0 (`stream_audio_can_change_while_sharing_without_picking_a_new_source`),
+which is preserved as an upstream defect. A Windows x64 release ZIP was
+produced with a local xwin cross-build (after an NTDDI define fix in
+`scripts/release-env`), so the Windows build problem is fixed; running the
+Windows binary and any visual check remain blocked (no Windows machine or
+compositor in this environment).
+
+## B. Initial vs final checklist
+
+| Checklist item | Initial state | Final state |
+| --- | --- | --- |
+| Pinned DMs keep the order they were pinned in | Broken: `dm_pins` is a `BTreeMap`, alphabetical order, comment promised pin order | FIXED AND VERIFIED: `dm_pin_order` persisted (serde default for old files), sidebar sorts by it |
+| A background image that does not exist, is a directory, is not an image, or is huge is stored and reported as usable | Broken: only emptiness was checked | FIXED AND VERIFIED: `background_image::check_source` (local file only, 64 MiB limit, PNG/JPEG/WebP/GIF/BMP magic); Settings refuses and shows the reason; `Prefs::sanitize_background` turns off an unusable stored image at startup |
+| A plugin pack refused by duplicate/validation still applied its theme/keybind side effects first | Broken: side effects before `register_pack` | FIXED, NOT FULLY VERIFIED (registration first, early return on refusal; the UI event is not automatable) |
+| A failed legacy-data migration could leave a partially copied new directory | Broken: migrated straight into the destination | FIXED AND VERIFIED: stage in `.<name>-migrating`, rename into place only on success; stale staging replaced; tests added |
+| The tray offered "Check for updates" on release builds, where it silently did nothing | Broken: menu built without knowing whether this build may look | FIXED, NOT FULLY VERIFIED (the platform menu construction is not verified by a test) |
+| Windows cross-build failed compiling vendored `webrtc-sys` C++ (`FILE_INFO_BY_HANDLE_CLASS`, `fileapi.h`) | Broken: `-DNTDDI_VERSION=NTDDI_WIN11_GE` unknown to the cached xwin SDK 10.0.19041 | FIXED AND VERIFIED: `scripts/release-env` defines `NTDDI_WIN11_GE=NTDDI_WIN10_VB` for Windows targets; ZIP produced |
+| `stream_audio_can_change_while_sharing_without_picking_a_new_source` fails | Fails on upstream v0.5.0 too (test and code byte-identical after rename normalization) | UPSTREAM DEFECT: test preserved, not fixed (outside the rename's scope) |
+| Update-check policy could not be exercised through the real event handlers | Broken: look triggers sat inline | FIXED AND VERIFIED (predicate; the desktop handle remains a manual check) |
+| Linux visual verification (main window, pages, drag-and-drop, layout sizes) | BLOCKED: no compositor; Wayland app panics (`NoWaylandLib`); no X11 screenshot tooling | BLOCKED: manual procedure written in `docs/MANUAL-VERIFICATION.md` |
+| Windows runtime test (startup, login, folders, keybinds, data path) | BLOCKED: no Windows machine or CI runner | BLOCKED: ZIP and `run-dislarp.cmd` ready; instructions in `docs/windows-beta.md` |
+
+## C. Changes list
+
+### C.1 Phase 0 defect fixes
+
+| Defect | Files | Fix | Regression tests |
+| --- | --- | --- | --- |
+| Pinned DMs did not keep pin order | `crates/dislarp-core/src/organization.rs`, `crates/dislarp-iced/src/sidebar/rows.rs` | `dm_pin_order: Vec<String>` persisted (`#[serde(default)]`), appended on pin, removed on unpin, used by `dm_pin_order()` / `sorted_dm_channel_ids()` and the sidebar sort | `organization::tests::pins_keep_the_order_they_were_pinned_in`, `pin_order_persists`, `pins_from_before_the_order_was_recorded_still_come_first` |
+| Background image not validated | `crates/dislarp-core/src/background_image.rs`, `crates/dislarp-iced/src/settings/appearance.rs`, `crates/dislarp-iced/src/settings/mod.rs`, `crates/dislarp-iced/src/layout.rs` | `check_source` (local file only, 64 MiB limit, PNG/JPEG/WebP/GIF/BMP magic); Settings refuses and shows the reason (`background_error`); `Prefs::sanitize_background` disables an unusable stored image at startup | `background_image::tests::check_source_accepts_each_supported_image`, `check_source_refuses_what_the_window_cannot_draw`, `check_source_refuses_an_oversized_file`; `layout::sanitize_background_turns_off_a_stored_image_that_cannot_be_drawn` |
+| Plugin pack applied side effects before refusal | `crates/dislarp-iced/src/settings/plugins.rs` | `PreviewConfirm` registers the pack (duplicate/validation rejection) first and returns early on error, so no theme/keybind change is left half-applied | None automated (UI event needs a full Settings context) |
+| Legacy data migration could leave a half-migrated directory | `crates/dislarp-core/src/lib.rs` | Stage in `.<name>-migrating`, create the parent, write `.<name>-migrated`, then rename; replace a stale staging copy | `data_dir_tests::a_failure_leaves_no_half_migrated_directory`, `a_staging_copy_left_by_an_earlier_failure_is_replaced` (plus the original move-once / no-overwrite / missing-dir tests) |
+| Tray "Check for updates" offered on release builds | `src/tray.rs`, `src/desktop.rs`, `crates/dislarp-iced/src/desktop.rs`, `crates/dislarp-iced/src/tests/shell.rs` | `Tray::show` now takes `unread, call, updates`; `Tray::Shown` got `pub updates: bool`; ksni and Win32 menus omit "Check for updates" when false | None automated (platform menu construction) |
+| Windows cross-build: `webrtc-sys` C++ failed on `NTDDI_VERSION` guards | `scripts/release-env`, `docs/windows-beta.md` | `scripts/release-env` defines `NTDDI_WIN11_GE=NTDDI_WIN10_VB` for Windows targets (prefixed `/clang:` like the other C flags) | The build itself: `scripts/build-windows discord --no-installer` completed and produced a ZIP with the Windows exe |
+| Update-check policy not testable through real handlers | `crates/dislarp-iced/src/updates.rs` | Extracted `should_look_for_updates(check_for_updates, channel)`; `Event::Due` uses it; `CheckNow` keeps requiring `update_checks_allowed()` | `updates::tests::an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look`, `update_checks_are_allowed_only_for_a_development_build` |
+
+### C.2 Other repaired files (rebranding, identity, updater, tray plumbing)
+
+- `crates/dislarp-core/src/organization.rs`, `crates/dislarp-iced/src/sidebar/rows.rs`, `crates/dislarp-iced/src/settings/*`, `crates/dislarp-iced/src/layout.rs`, `crates/dislarp-iced/src/updates.rs`, `crates/dislarp-iced/src/desktop.rs`, `crates/dislarp-iced/src/shell.rs`, `crates/dislarp-iced/src/app/*`, `crates/dislarp-core/src/themes/remote.rs`, `src/desktop.rs`, `src/tray.rs`, `src/update.rs`, `nix/package.nix`, `packaging/*`, `.github/ISSUE_TEMPLATE/config.yml`, `CONTRIBUTING.md`, `README.md`, `docs/PROGRESS.md`, `docs/themes.md`: rebranding, identity, env prefix, update-feed and tray plumbing fixes from the earlier phases; no `yapfast` identifiers remain outside `vendor/`.
+- New files: `docs/MANUAL-VERIFICATION.md` (the status and the final report are recorded in this file).
+
+## D. Feature implementation
+
+Complete and tested (below): rebranding to Dislarp
+identity (`io.github.sherlock00717.dislarp`), `DISLARP_*` env prefix, upstream
+URL replacement (only attribution mentions of yapfast and the real
+`yapfast/themes` repo URL remain), data-directory migration, self-update
+safety (feed constants, metadata filtering, release builds cannot look for
+updates), folders, real servers, pinned DMs with pin order, name/unread
+sorting, plugin registry/import/validation/preview/confirm/persistence,
+ClearURLs, 28 theme presets, keybinds, background image model with validation,
+tray updates flag plumbing.
+
+Not implemented (documented, no specification): manual sort of DMs/servers
+(Drag reorder), folder drag-reorder, background video playback, Translator
+(behavior spec recorded, no provider/key strategy), HTTPS plugin-pack
+fetching, VoiceMessages (behavior spec recorded, deferred; the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or upload path), RISKY plugins.
+
+MessageLogger is now implemented (ported from the upstream halocord
+`message_logger.rs`): bounded in-memory log (CAP 2000, MOST_EDITS 20), deleted
+messages kept and marked, edited messages keep earlier wordings, Settings
+(on, ignore_bots, ignore_own, keep_deleted, keep_edits, collapse, ignore
+lists), `clear-log` pick, plugin registered as implemented with its switches
+on the Plugins settings page; delete/edit observation is wired in
+`crates/dislarp-core/src/discord_text/open_channel.rs`.
+
+## E. Test results
+
+Full gate (`scripts/check --fast`), run 2026-12-10:
+
+| Step | rc | Notes |
+| --- | --- | --- |
+| fmt | 0 | `cargo fmt --all -- --check` |
+| doc-links | 0 | `scripts/check-doc-links`: "Every link resolves." |
+| clippy | 0 | `cargo clippy --locked --all-targets --workspace -- -D warnings` |
+| test | 101 | one failure: `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` (known upstream defect; fails alone and in the suite) |
+| build | 0 | `cargo build --locked --workspace` |
+| smoke | 0 | `target/debug/dislarp --smoke-test` |
+
+Test totals: 2,286 passed, 1 failed, 141 ignored. The failing test is
+byte-identical to upstream commit `f899b469` (after the yapfast→dislarp
+normalisation), so it is an upstream defect and the test is preserved.
+
+New tests added in this session:
+
+- `organization::tests::pins_keep_the_order_they_were_pinned_in`,
+  `pin_order_persists`, `pins_from_before_the_order_was_recorded_still_come_first`
+- `background_image::tests::check_source_accepts_each_supported_image`,
+  `check_source_refuses_what_the_window_cannot_draw`,
+  `check_source_refuses_an_oversized_file`
+- `data_dir_tests::a_failure_leaves_no_half_migrated_directory`,
+  `a_staging_copy_left_by_an_earlier_failure_is_replaced`
+  (plus the original move-once / no-overwrite / missing-dir tests)
+- `updates::tests::an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look`,
+  `update_checks_are_allowed_only_for_a_development_build`
+- `src/update.rs::update::tests::the_feed_is_this_repositories`
+- `crates/dislarp-iced/src/layout.rs::sanitize_background_turns_off_a_stored_image_that_cannot_be_drawn`
+- `message_logger::tests` (8 ported upstream tests: deleted kept and marked, edit order/dedup, ignore settings, cap/clear)
+- `discord_text::tests::a_deleted_message_stays_when_the_logger_keeps_it`
+- `discord_text::tests::an_edited_message_keeps_its_earlier_wording`
+
+## F. Platform verification
+
+- Linux (this environment): fmt, doc-links, clippy, test, build and smoke all
+  run via `nix develop path:./nix`; fmt/doc-links/clippy/build/smoke rc=0;
+  test rc=101 only because of the known upstream `stream_audio` failure.
+- Linux visual/runtime: BLOCKED (no compositor; Wayland app panics with
+  `NoWaylandLib`; no X11 screenshot tooling). Manual procedure: `docs/MANUAL-VERIFICATION.md`.
+- Windows cross-build (x64, x86_64-pc-windows-msvc): done via
+  `nix develop path:./nix#windows --command bash -c "cd ~/dislarp && DISLARP_WINDOWS_ARCH=x64 scripts/build-windows discord --no-installer"`.
+- Windows runtime: BLOCKED (no Windows machine or CI runner).
+
+## G. Security and updater verification
+
+- Feed constants point at the Dislarp repository:
+  `https://api.github.com/repos/sherlock00717/dislarp/releases?per_page=30` and
+  `https://github.com/sherlock00717/dislarp/releases/`.
+- Test `the_feed_is_this_repositories` asserts the URLs and rejects `yapfast`.
+- `parse_releases` filters drafts, non-version tags, and non-this-repo pages.
+- Only a Development build allows update checks (`update_checks_allowed_for`
+  compares the channel to "Development build"). The periodic look
+  (`Event::Due`) also requires the person's `check_for_updates` choice via
+  `should_look_for_updates(check_for_updates, channel)`; the other triggers
+  (CheckNow, the 6-hourly subscription, About switches) require the channel
+  check via `update_checks_allowed()`.
+- Signature/sum checks in the install/signature modules under `src/update/`
+  (`SHA256SUMS.txt` sums and its signature are verified before use).
+- Background image sources must be local files with image magic bytes and a
+  64 MiB limit (`check_source`), so a stored background cannot point at an
+  arbitrary URL; the plugin-pack/HTTPS fetch is not implemented (no network
+  path exists).
+
+## H. Build artifacts
+
+All in `~/dislarp/target/dist/discord/`:
+
+- `Dislarp-0.5.0-windows-x64.zip` — 58,230,819 bytes; sha256
+  `be2ae3c8aa1e3ac4b730ba695b9a8c315488fcdb395a8a8b8474316045b2540a`.
+- `Dislarp-0.5.0-source.zip` — 34,272,658 bytes; sha256
+  `dfe07cd5aa50b4eb4ffb5f1d3d87015116590048b98ff1ae9d961fb2fb06d441`.
+- `SHA256SUMS.txt` updated with both.
+- The stale `Dislarp-0.3.0-*` files (from Dec 6) are kept; the 0.5.0 artifacts
+  are reported above.
+- The Windows ZIP contains `Dislarp-0.5.0-windows-x64/` with `dislarp.exe`
+  (130,830,336 bytes), `BUILD.json`, `README.txt`, licenses and
+  `THIRD-PARTY.json`.
+- The exe was checked to contain the app id `io.github.sherlock00717.dislarp`
+  and the correct Dislarp release feed; it contains exactly one `yapfast`
+  string, the legitimate themes repo URL
+  `https://raw.githubusercontent.com/yapfast/themes/main/catalog.json`.
+- The workflow also declares windows-x64 and windows-arm64 jobs for CI.
+
+## I. Outstanding blockers
+
+- Windows runtime verification (startup, login, folders, keybinds, data path).
+- Linux visual verification (no compositor; Wayland app panics with
+  `NoWaylandLib`; no X11 screenshot tooling).
+- Windows ARM64 ZIP (workflow job exists; not built here).
+- Manual sort (drag reorder) of DMs and servers; folder drag-reorder.
+- Translator (behavior spec recorded, no provider/key strategy),
+  HTTPS plugin-pack fetching, VoiceMessages (behavior spec recorded,
+  deferred; the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or upload path), RISKY plugins: not implemented,
+  no specification.
+- Background video playback: model, source validation, Settings controls and view playback are wired; volume/muted and looping beyond the fit are not.
+- The upstream `stream_audio` test failure (preserved; upstream change needed).
+- A public release feed for the renamed Dislarp repository (self-update for
+  release builds is disabled; only Development builds may look for updates).
+
+## J. Release-readiness verdict
+
+Not fully release-ready. Everything that can be verified in this session is
+done and green (fmt, doc-links, clippy, build, smoke; 2,286 tests passing;
+the Windows x64 ZIP built and its contents/identity checked). The only test
+failure is the known upstream `stream_audio` defect. Release readiness still
+requires: the upstream `stream_audio` fix (or acceptance of its failure), a
+Windows machine or CI runner for the Windows runtime check, a compositor or
+screenshot tooling for the Linux visual check, the not-started features
+(Translator (behavior spec recorded, no provider/key strategy), HTTPS
+plugin fetch, VoiceMessages (behavior spec recorded, deferred; the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or upload path), RISKY plugins, manual sort, folder drag,
+background video), and a public Dislarp release feed if self-update for
+release builds is wanted.
+
+## K. Stray files moved, recording bubble widget, Discord voice message requirements (2026-12-10)
+
+- Stray root files IMPLEMENTATION_STATUS.md and FINAL_IMPLEMENTATION_REPORT.md
+  were shown; their useful content moved into this file under
+  "## Implementation status (moved from the former root IMPLEMENTATION_STATUS.md)"
+  and "## Phase 0 final implementation report (moved from FINAL_IMPLEMENTATION_REPORT.md)".
+  The files were untracked, so their deletion leaves no git record; no commit
+  was made for them.
+- Recording bubble UI groundwork: `crates/dislarp-iced/src/voice_recorder.rs`,
+  declared `pub mod voice_recorder;` in `crates/dislarp-iced/src/lib.rs`
+  (sorted among the mod declarations). The bubble shows a pulsing red dot
+  (canvas Program, `theme.danger`), a live waveform of 36 bars (canvas
+  Program, `theme.text`), an m:ss timer, and Cancel/Send actions built with
+  the kit's `action()` and `controls::Kind::Ghost`. State: `Recorder{started,
+  now, levels: VecDeque<f32>}` (a ring of `BARS = 36` levels), `update()`
+  returns `Option<bool>`: `Some(true)` = send, `Some(false)` = cancel,
+  `None` = keep recording; `subscription()` ticks every 50 ms via
+  `iced::time::every(TICK).map(Msg::Tick)`. Unit tests:
+  `levels_stay_at_bars`, `levels_clamp`, `clock_formatting`,
+  `cancel_and_send_results` (4 tests; run with
+  `nix develop path:./nix --command cargo test -p dislarp-iced --lib voice_recorder`).
+  Not wired into the composer; no microphone button. Dev preview = the unit
+  tests.
+- `crates/dislarp-iced/Cargo.toml`: the `canvas` feature was added to the
+  iced dependency (iced's canvas widget needs it; it also pulled
+  lyon/lyon_path into Cargo.lock).
+- `docs/discord-voice-message.md`: verified Discord voice message
+  requirements (IS_VOICE_MESSAGE flag `1 << 13` = 8192; only a single audio
+  attachment; attachment Content-Type begins with `audio/`; `duration_secs`
+  and `waveform` required on the attachment; waveform is base64 with at
+  most 256 datapoints, at most one per 100 ms; as of 2023-04-14 clients
+  upload a 1 channel, 48000 Hz, 32kbps Opus stream in an OGG container).
+  Unverified: whether the 20 MiB per-file upload limit applies specifically
+  to voice messages.
+- Muxer implemented: `crates/dislarp-core/src/ogg_mux.rs` (declared
+  `pub mod ogg_mux;` in `crates/dislarp-core/src/lib.rs`), using the
+  `ogg` crate 0.9.2 (added to `crates/dislarp-core/Cargo.toml`;
+  Cargo.lock updated). `mux()` takes `&[OggPacket]`
+  (`data` + `absgp`, absolute granule positions in the 48 kHz
+  timebase) and writes an Ogg stream; the last packet is
+  `EndStream`, and the first packet ends its page (`EndPage`),
+  because the Opus identification header must be alone on the
+  first page, which FFmpeg's Opus demuxer requires.
+  `opus_head()` plans the standard 19-byte OpusHead packet (version
+  1, 1 channel, 48000 Hz input sample rate, gain 0, channel
+  mapping 0) and `opus_tags()` the 24-byte OpusTags packet (vendor
+  "dislarp\0", no comments). `encode_recording`
+  (feature "discord") encodes a mono 48 kHz f32 recording into
+  those planned headers plus one Opus packet per 20 ms frame,
+  each ending at its last sample's granule position, using the
+  libopus encoder already linked via `dislarp_discord::opus`;
+  `mux_recording` muxes such a recording into the Ogg file.
+  Unit tests: `muxes_the_fixture_to_itself` (mux the fixture's
+  packets and parse the output with the ogg crate's PacketReader,
+  an independent reader, then compare packet data with the
+  fixture's), `muxes_planned_headers` (planned headers mux and
+  read back equal), `planned_opus_head_and_tags` (byte-level
+  checks), `the_fixture_opens_as_sound` (the fixture, read by
+  the FFmpeg-based `Video::open_sound` reader, has 1 channel,
+  48000 Hz), `encode_recording_gives_each_packet_its_end_granule`
+  (each encoded packet ends at its last sample's granule position),
+  `encode_recording_ignores_a_trailing_partial_frame`,
+  `mux_recording_matches_the_encoded_packets` (muxing a
+  recording gives the encoded packets back), and
+  `mux_recording_opens_as_sound` (the muxed recording, read by
+  the FFmpeg-based `Video::open_sound` reader, has 1 channel,
+  48000 Hz).
+  VoiceMessages still deferred; no recording capture or
+  voice-message attachment upload path.
+
+## L. Full check (2026-12-10)
+
+| Step | rc | Notes |
+| --- | --- | --- |
+| fmt | 0 | `cargo fmt --all -- --check` |
+| doc-links | 0 | "Every link resolves." |
+| clippy | 0 | `cargo clippy --locked --all-targets --workspace -- -D warnings` |
+| test | 101 | one failure: `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source` (known upstream defect) |
+| build | 0 | `cargo build --locked --workspace` |
+| smoke | 0 | `target/debug/dislarp --smoke-test` |
+
+Test totals: 2,307 passed, 1 failed, 141 ignored. The failing test is the
+known upstream one. New tests: the 4 `voice_recorder` tests
+(`levels_stay_at_bars`, `levels_clamp`, `clock_formatting`,
+`cancel_and_send_results`) and the 8 `ogg_mux` tests
+(`muxes_the_fixture_to_itself`, `muxes_planned_headers`,
+`planned_opus_head_and_tags`, `the_fixture_opens_as_sound`,
+`encode_recording_gives_each_packet_its_end_granule`,
+`encode_recording_ignores_a_trailing_partial_frame`,
+`mux_recording_matches_the_encoded_packets`,
+`mux_recording_opens_as_sound`), the 4 `plugins` tests
+(`index_parses_entries`, `index_rejects_bad_entries`,
+`plugin_pack_client_builds`, `sha256_hex_is_lowercase_hex`), and the 5
+background video tests (`check_source_accepts_a_video_file`,
+`check_source_rejects_missing`, `check_source_rejects_a_non_video`,
+`check_source_rejects_a_url`,
+`sanitize_background_turns_off_a_stored_video_that_cannot_be_drawn`).
+
+## DirectFileDownload (2026-12-11)
+
+- The `direct-file-download` plugin is now implemented (not data-only).
+  `DirectFileDownloadPlugin`'s manifest has `implemented: true`; its
+  `Plugin::implemented()` returns true. Settings > Plugins lists it
+  under "Available" with a toggle (`enabled_by_default: false`).
+- New `dislarp_core::direct_file_download` module decides which links
+  the plugin intercepts: the allowed hosts
+  (`cdn.discordapp.com`, `media.discordapp.net`, upstream's
+  `ALLOWED_HOSTS`) and only openable web addresses on them
+  (`is_allowed_host`, `is_allowed_link`, `should_download`).
+- With the plugin enabled, the file-attachment "Open Link" menu action
+  (`crates/dislarp-iced/src/image_viewer.rs::media_act`,
+  `MenuAct::OpenMediaLink`) saves the attachment through the existing
+  Save flow (`image_viewer.rs::save` -> rfd "Save attachment"
+  dialog -> `Action::SaveAttachment`) instead of opening the link in
+  the browser, when the attachment's address is on an allowed host.
+- Bare links in message text that point at an allowed host are not
+  downloaded yet: there is no async download path for a bare URL
+  (only message attachments can be saved through the Save flow).
+- Tests: the `direct_file_download` unit tests (`allowed_hosts_are_discord_cdns`,
+  `host_is_allowed_only_for_the_allowed_hosts`,
+  `allowed_link_is_a_cdn_file_link`, `other_links_are_not_allowed`,
+  `should_download_needs_the_plugin_enabled`) and
+  `direct_file_download_plugin_is_implemented`.
+
+## SendStickersAsLinks (2026-12-11)
+
+- The `send-stickers-as-links` plugin is now implemented (not data-only).
+  Its manifest has `implemented: true`; its
+  `Plugin::implemented()` returns true. It stays `class: Risky`:
+  enabling it still needs the risky acknowledgement. Settings >
+  Plugins lists it under "Available" with a toggle
+  (`enabled_by_default: false`).
+- New `dislarp_core::send_stickers_as_links` module holds the plugin's
+  rules: the settings (send directly, ignore embed permissions, send
+  animated stickers, highlight animated, sticker size), whether a
+  sticker is animated (anything but a PNG), whether it is a Lottie,
+  whether it is a highlight candidate (animated but not a Lottie),
+  the link to its media at a size, and
+  `should_send_as_link` (animated stickers are sent as links only
+  when "send animated stickers" is on; links go in a channel without
+  embed permission only when "ignore embed permissions" is on).
+- The picker-click send path is rewired: with the plugin enabled, a
+  sticker this account may not send as a sticker is clickable (the
+  iced sticker picker allows the click only when the plugin is on),
+  and picking it sends the sticker's link instead of the sticker:
+  as a message in the open room when `send_directly` is on, or into
+  the chat box (the room's draft becomes the link) when it is off.
+  Guard rails still apply: animated stickers go as links only when
+  "send animated stickers" is on, and links go in a channel without
+  embed permission only when "ignore embed permissions" is on (a
+  channel whose account lacks the Embed Links permission does not
+  send links). The permission is modelled: a Discord room's
+  `can_embed_links` comes from the channel's overwrites and the
+  server's role permissions via `Server::may_embed_links`, and a
+  direct or Matrix room allows links. A sticker this account may
+  not use still goes nowhere when the plugin is off.
+- The picker shows the highlight: an animated, non-Lottie sticker's
+  tile gets a small green corner badge (the upstream
+  `.animatedSticker:before` style) when the "Highlight animated
+  stickers" setting is on.
+- Settings > Plugins shows the plugin's own switches next to its
+  toggle (send directly, ignore embed permissions, send animated
+  stickers, highlight animated) and a "Sticker Size" slider
+  (range 80..=160, default 160) that updates the setting's
+  `sticker_size`.
+- Tests: the `send_stickers_as_links` unit tests (`png_is_not_animated`,
+  `apng_gif_and_lottie_are_animated`, `only_format_3_is_lottie`,
+  `only_apng_and_gif_are_highlight_candidates`,
+  `link_url_names_the_sticker_and_size`,
+  `animated_stickers_are_skipped_unless_sent`,
+  `links_need_embed_permission_unless_ignored`, `settings_default_matches_upstream`,
+  `enabled_follows_the_setter`, `settings_round_trip` (which
+  also sets `should_highlight_animated: false` and
+  `sticker_size: 128`)) and
+  `send_stickers_as_links_plugin_is_implemented`; the pick-path
+  integration test `an_unsendable_sticker_is_sent_as_its_link_when_the_plugin_is_on`.
+  The picker tile flag test
+  `only_apng_and_gif_are_highlight_candidates` in
+  `crates/dislarp-iced/src/picker/stickers.rs` covers the same
+  rule for the picker tiles.

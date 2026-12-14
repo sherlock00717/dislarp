@@ -1,5 +1,7 @@
 # Dislarp — Handoff for a New Session
 
+Work branch: `wip/all-features`.
+
 ## Working rules
 - Work in `~/dislarp`, branch `dislarp-on-0.5`. No push, no credentials, no remote touches.
 - Never edit `nix/flake.lock` or Skia/WebRTC pins. Keep LICENSE/copyright.
@@ -58,7 +60,7 @@ nix develop path:./nix --command cargo test --workspace
 
 ## Batch A follow-up 2 (2026-12-08)
 - Option A taken: clear-urls is the single control. Messages-page switch removed (note instead); plugin toggle drives Action::StripTracking; startup applies plugin state to core. without_tracking now code-span-exempt. Core path (outgoing_body -> without_tracking) is the only cleaner; iced hook removed. New composer test covers startup mapping.
-- Plugin status: 12 no-behavior built-ins + direct-file-download marked implemented=false, enabled_by_default=false; UI shows "Coming soon" (no toggle), sorted after implemented. clear-urls is the only implemented built-in.
+- Plugin status: the 8 non-implemented built-ins (translator, voice-messages, embed-more-images, gif-provider-switcher, read-all-notifications, better-chat-names, staff-tag, better-animations) marked implemented=false, enabled_by_default=false; UI shows "Not implemented" (no toggle), sorted after implemented. clear-urls and send-stickers-as-links are implemented.
 - Batch B overlap (research only): ReadAllNotificationsButton -> already covered (drop); BetterChatNames -> not covered (defer); Embed More Images -> partly covered (defer). No code written for Batch B.
 
 ## Batch A follow-up 3 (2026-12-08)
@@ -67,3 +69,150 @@ nix develop path:./nix --command cargo test --workspace
 - Settings > Plugins: "Available" (toggles) then "Planned" (names only); DirectFileDownload hidden; ClearURLs in one section.
 - Old Strip tracking preference ignored; plugin state decides.
 - Removed outgoing_text helper + tests; added 4 new iced plugins tests.
+
+## 2026-12-10 additions
+
+- Stray root files IMPLEMENTATION_STATUS.md and FINAL_IMPLEMENTATION_REPORT.md
+  were removed; their content lives in docs/PROGRESS.md. They were untracked,
+  so no git record of the deletion exists.
+- Recording bubble UI groundwork: `crates/dislarp-iced/src/voice_recorder.rs`
+  (module `pub mod voice_recorder;`). Not wired into the composer; no
+  microphone button. Dev preview = its unit tests (run with
+  `nix develop path:./nix --command cargo test -p dislarp-iced --lib voice_recorder`).
+- Discord voice message requirements recorded in docs/discord-voice-message.md.
+- Muxer implemented (ogg crate 0.9.2, BSD-3-Clause, ~29.3 KiB; Opus via
+  the already-linked libopus): `crates/dislarp-core/src/ogg_mux.rs`
+  muxes `&[OggPacket]` into an Ogg stream, plans the standard 19-byte
+  OpusHead (version 1, 1 channel, 48000 Hz, gain 0, channel mapping 0)
+  and the 24-byte OpusTags (vendor "dislarp") packets, encodes a mono
+  48 kHz recording into those headers plus one Opus packet per 20 ms
+  frame (each ending at its last sample's granule position), and has
+  unit tests; the first packet ends its page (the OpusHead is alone
+  on the first page, which FFmpeg's Opus demuxer requires) and the
+  muxed recording opens as sound via the FFmpeg-based
+  `Video::open_sound` reader; VoiceMessages still deferred (no
+  recording capture or upload path).
+
+## HTTPS plugin-pack fetch (2026-12-10)
+
+- Core now fetches plugin packs over HTTPS: `PluginRegistry::fetch_plugin_pack`
+  (HTTPS only, at most 3 redirects, each to an HTTPS address, 30 s total
+  timeout, 256 KiB size limit, optional SHA-256 verify before the bytes are
+  returned) and `PluginRegistry::fetch_plugin_pack_index`;
+  `PluginRegistry::fetch_plugin_pack_entry` fetches the pack an index
+  entry names, verifying its SHA-256 when the index entry has one;
+  `reqwest` 0.13 (http2, rustls-no-provider) added to
+  `crates/dislarp-core/Cargo.toml`.
+- Index: `PluginPackIndexEntry`, `parse_plugin_pack_index`,
+  `PLUGIN_PACK_INDEX_URL`, `MAX_INDEX_BYTES`; format is a JSON list of
+  `{id, name, version, kind, url, sha256?}`.
+- The index address is a constant that must be published there.
+- The reuse of the preview+confirm install path in the UI is still pending.
+
+## Background video playback (2026-12-10)
+
+- Core validation: `background_video::check_source` (local file, exists,
+  is a video, max 64 MiB) with tests.
+- `Prefs::sanitize_background` now also turns off a stored background
+  video that can't be drawn; test added.
+- Settings > Appearance (WINDOW BACKGROUND) has background video
+  controls: Choose video…, Enable, Opacity, Mute, Volume, Loop, Clear;
+  events `BackgroundVideoChoose` / `BackgroundVideoChosen` /
+  `BackgroundVideoClear` / `BackgroundVideoEnabled` /
+  `BackgroundVideoOpacity` / `BackgroundVideoVolume` /
+  `BackgroundVideoMuted` / `BackgroundVideoLooping`.
+- The window view plays the chosen video's decoded animation behind the
+  chat: the source is decoded with `dislarp_core::chat::decode_picture_at`
+  at the window's size and played through the animated-picture player
+  (`Pictures::animated`), with the fit's Cover behaviour and the
+  opacity. Volume/muted are set in Settings (Mute, Volume), and looping
+  beyond the decoded window is wired: the view sets the decoded
+  animation's play count from the background video's `looping` (0 for
+  forever, 1 for a single pass).
+
+## FakeNitro / Fake Profile Themes (2026-12-11)
+
+- The `fake-nitro` and `fake-profile-themes` plugins are now implemented
+  (not data-only). Each is a custom `Plugin` (`FakeNitroPlugin`,
+  `FakeProfileThemesPlugin`) in `crates/dislarp-core/src/plugins.rs`;
+  enabling either sets a fake-Nitro override (module `fake_nitro` in
+  `crates/dislarp-core/src/plugins.rs`).
+- The override is consulted wherever Nitro status gates features:
+  `Application::discord_nitro`, the emoji set/by-id Nitro gating in
+  `Application::emoji_sets_for` / `emoji_by_id_in`, `soundboard::nitro`,
+  the custom-emoji status check in `discord_account`,
+  `ProfileEditor::nitro` / `ProfileEditor::premium_type` (so profile
+  theme fields and banner pictures become editable without a real
+  Nitro subscription), and the `premium` used for message length
+  limits and index updates in `discord.rs` / `discord_text.rs`.
+- Cross-guild emoji sends are rewritten: outgoing message bodies
+  (`application/compose.rs::outgoing_body`) rewrite emoji tokens that
+  name no usable emoji into hyperlinks to the emoji's media address
+  (`chat::rewrite_cross_guild_emoji`), when the fake-Nitro override is
+  on.
+- 3y3 bio encoding/decoding: `crates/dislarp-discord/src/fake_profile_themes.rs`
+  encodes two colours as the "3y3" text (each character's code point
+  shifted by 0xe0000) and decodes it from a bio; profile parsing
+  (`crates/dislarp-discord/src/profile.rs::parse`) now reads a theme
+  from the bio's 3y3 when `theme_colors` is absent.
+- Theme-system patching and stream-quality bypass are not implemented
+  here: this codebase has no client-theme or stream-quality Nitro gate
+  to bypass (features that consult the fake-Nitro override already
+  see it as Nitro).
+
+## DirectFileDownload (2026-12-11)
+
+- The `direct-file-download` plugin is now implemented (not data-only).
+  `DirectFileDownloadPlugin`'s manifest has `implemented: true`;
+  Settings > Plugins lists it under "Available" with a toggle
+  (`enabled_by_default: false`).
+- New `dislarp_core::direct_file_download` module decides which links
+  the plugin intercepts: the allowed hosts
+  (`cdn.discordapp.com`, `media.discordapp.net`) and only openable
+  web addresses on them.
+- With the plugin enabled, the file-attachment "Open Link" menu action
+  (`crates/dislarp-iced/src/image_viewer.rs::media_act`,
+  `MenuAct::OpenMediaLink`) saves the attachment through the existing
+  Save flow instead of opening the link in the browser, when the
+  attachment's address is on an allowed host.
+- Bare links in message text that point at an allowed host are not
+  downloaded yet (no async download path for a bare URL).
+
+## SendStickersAsLinks (2026-12-11)
+
+- The `send-stickers-as-links` plugin is now implemented (not data-only).
+  Its manifest has `implemented: true`; it stays `class: Risky`, so
+  enabling it still needs the risky acknowledgement.
+- New `dislarp_core::send_stickers_as_links` module holds the plugin's
+  rules: settings (send directly, ignore embed permissions, send
+  animated stickers, highlight animated, sticker size), whether a
+  sticker is animated (anything but a PNG), whether it is a Lottie,
+  whether it is a highlight candidate (animated but not a Lottie),
+  the link to its media at a size, and `should_send_as_link`
+  (animated stickers are sent as links only when "send animated
+  stickers" is on; links go in a channel without embed permission
+  only when "ignore embed permissions" is on).
+- The picker-click send path is rewired: with the plugin enabled, a
+  sticker this account may not send as a sticker is clickable (the
+  iced sticker picker allows the click only when the plugin is on),
+  and picking it sends the sticker's link instead of the sticker:
+  as a message in the open room when `send_directly` is on, or into
+  the chat box (the room's draft becomes the link) when it is off.
+  Guard rails still apply: animated stickers go as links only when
+  "send animated stickers" is on, and links go in a channel without
+  embed permission only when "ignore embed permissions" is on (a
+  channel whose account lacks the Embed Links permission does not
+  send links). The permission is modelled: a Discord room's
+  `can_embed_links` comes from the channel's overwrites and the
+  server's role permissions via `Server::may_embed_links`, and a
+  direct or Matrix room allows links. A sticker this account may
+  not use still goes nowhere when the plugin is off.
+- The picker shows the highlight: an animated, non-Lottie sticker's
+  tile gets a small green corner badge (the upstream
+  `.animatedSticker:before` style) when the "Highlight animated
+  stickers" setting is on.
+- Settings > Plugins shows the plugin's own switches next to its
+  toggle (send directly, ignore embed permissions, send animated
+  stickers, highlight animated) and a "Sticker Size" slider
+  (range 80..=160, default 160) that updates the setting's
+  `sticker_size`.
