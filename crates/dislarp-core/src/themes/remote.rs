@@ -24,9 +24,9 @@ use super::check::{self, Files, LICENCE_FILES, MAX_FONT_BYTES, MAX_IMAGE_BYTES, 
 use super::install::digest;
 
 /// Where the marketplace's catalog is read from: `catalog.json` in the
-/// project's dislarp/themes repository, which a theme's author asks to be
+/// project's yapfast/themes repository, which a theme's author asks to be
 /// listed in with a pull request (its README says how).
-pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/dislarp/themes/main/catalog.json";
+pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/yapfast/themes/main/catalog.json";
 
 /// The catalog version this Dislarp reads. A later one is refused whole, as
 /// its entries may mean something this build doesn't know.
