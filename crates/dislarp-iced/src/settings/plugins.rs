@@ -6,7 +6,7 @@
 //! step before install, and are limited to theme/keybind content (Ui
 //! permission) only.
 
-use dislarp_core::plugins::{MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field};
+use dislarp_core::plugins::{MAX_PACK_BYTES, register_builtins, sanitize_field};
 use iced::{
     Element, Task,
     widget::{button, column, row, text, text_input},
@@ -22,6 +22,9 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum Event {
     Toggle(String, bool),
+    MessageLoggerSetting(String, bool),
+    SendStickersAsLinksSetting(String, bool),
+    SendStickersAsLinksStickerSize(u32),
     ImportFile,
     FileChosen(Option<String>),
     ImportPath(String),
@@ -30,6 +33,37 @@ pub enum Event {
     PreviewConfirm,
     PreviewCancel,
     RemovePack(String),
+}
+
+/// A Message Logger switch's new value, as the settings to set.
+fn message_logger_setting(
+    setting: &str,
+    on: bool,
+) -> Option<dislarp_core::message_logger::Settings> {
+    let mut settings = dislarp_core::message_logger::settings();
+    match setting {
+        "keep_deleted" => settings.keep_deleted = on,
+        "keep_edits" => settings.keep_edits = on,
+        "collapse" => settings.collapse = on,
+        _ => return None,
+    }
+    Some(settings)
+}
+
+/// A Send Stickers As Links switch's new value, as the settings to set.
+fn send_stickers_as_links_setting(
+    setting: &str,
+    on: bool,
+) -> Option<dislarp_core::send_stickers_as_links::Settings> {
+    let mut settings = dislarp_core::send_stickers_as_links::settings();
+    match setting {
+        "send_directly" => settings.send_directly = on,
+        "ignore_embed_permissions" => settings.ignore_embed_permissions = on,
+        "should_send_animated_stickers" => settings.should_send_animated_stickers = on,
+        "should_highlight_animated" => settings.should_highlight_animated = on,
+        _ => return None,
+    }
+    Some(settings)
 }
 
 impl Settings {
@@ -49,24 +83,28 @@ impl Settings {
                     cx.dispatch(dislarp_core::application::Action::StripTracking(on));
                 }
                 if on {
-                    if cx
-                        .plugins
-                        .list()
-                        .iter()
-                        .any(|m| m.id == id && m.class == PluginClass::Risky)
-                    {
-                        tracing::warn!(plugin = %id, "risky plugin blocked until Slice 9");
-                        self.plugin_import_error = Some(format!(
-                            "'{}' is a Risky plugin and is disabled until Slice 9.",
-                            id
-                        ));
-                    } else if let Err(e) = cx.plugins.enable(&id) {
+                    if let Err(e) = cx.plugins.enable(&id) {
                         tracing::warn!(%e, plugin = %id, "plugin enable failed");
                         self.plugin_import_error = Some(e);
                     }
                 } else if let Err(e) = cx.plugins.disable(&id) {
                     tracing::warn!(%e, plugin = %id, "plugin disable failed");
                 }
+            }
+            Event::MessageLoggerSetting(setting, on) => {
+                if let Some(settings) = message_logger_setting(&setting, on) {
+                    dislarp_core::message_logger::set(settings);
+                }
+            }
+            Event::SendStickersAsLinksSetting(setting, on) => {
+                if let Some(settings) = send_stickers_as_links_setting(&setting, on) {
+                    dislarp_core::send_stickers_as_links::set(settings);
+                }
+            }
+            Event::SendStickersAsLinksStickerSize(size) => {
+                let mut settings = dislarp_core::send_stickers_as_links::settings();
+                settings.sticker_size = size;
+                dislarp_core::send_stickers_as_links::set(settings);
             }
             Event::ImportFile => {
                 return Task::perform(
@@ -98,8 +136,14 @@ impl Settings {
             }
             Event::PreviewConfirm => {
                 if let Some(pack) = self.plugin_preview.take() {
-                    // Validate kind-specific content before install.
-                    let apply_err: Option<String> = None;
+                    // Register first: a pack that validation or duplicate
+                    // detection refuses must not leave a half-applied theme or
+                    // keybind behind.
+                    if let Err(e) = cx.plugins.register_pack(pack.clone()) {
+                        self.plugin_import_error = Some(e);
+                        cx.touch();
+                        return Task::none();
+                    }
                     // Apply side effects based on kind.
                     match pack.kind {
                         dislarp_core::plugins::PackKind::Theme => {
@@ -201,19 +245,7 @@ impl Settings {
                         }
                         dislarp_core::plugins::PackKind::Plugin => {}
                     }
-                    // Now register the pack (persists registry).
-                    match cx.plugins.register_pack(pack) {
-                        Ok(_) => {
-                            if self.plugin_import_error.is_none() {
-                                self.plugin_import_error = None;
-                            }
-                            self.plugin_paste.clear();
-                        }
-                        Err(e) => {
-                            self.plugin_import_error = Some(e);
-                        }
-                    }
-                    let _ = apply_err;
+                    self.plugin_paste.clear();
                 }
             }
             Event::PreviewCancel => {
@@ -306,7 +338,7 @@ impl<'a> Page<'a> {
         let theme = self.cx.look.theme;
         let mut parts: Vec<Element<'a, Message>> = vec![form::title(theme, "Plugins")];
         parts.push(
-            text("Built-in plugins and imported data-only packs. Toggles are saved locally. Risky plugins are disabled until Slice 9.")
+            text("Built-in plugins and imported data-only packs. Toggles are saved locally. Risky plugins require acknowledgement to enable.")
                 .size(13)
                 .color(theme.muted)
                 .into(),
@@ -487,12 +519,11 @@ impl<'a> Page<'a> {
         }
 
         let reg = &self.cx.plugins;
-        // Working (implemented) plugins first, as toggles. DirectFileDownload is
-        // hidden entirely (dropped as redundant with the attachment Save button).
+        // Working (implemented) plugins first, as toggles.
         let working: Vec<_> = reg
             .list()
             .iter()
-            .filter(|m| reg.is_implemented(&m.id) && m.id != "direct-file-download")
+            .filter(|m| reg.is_implemented(&m.id))
             .cloned()
             .collect();
         if !working.is_empty() {
@@ -521,13 +552,78 @@ impl<'a> Page<'a> {
                     .description(desc)
                     .view(self.cx.look),
                 );
+                // The Message Logger's own switches, from the core module's
+                // settings.
+                if m.id == "message-logger" {
+                    let settings = dislarp_core::message_logger::settings();
+                    for (setting, label) in [
+                        ("keep_deleted", "Keep deleted messages"),
+                        ("keep_edits", "Keep edit history"),
+                        ("collapse", "Collapse kept deleted messages"),
+                    ] {
+                        let value = match setting {
+                            "keep_deleted" => settings.keep_deleted,
+                            "keep_edits" => settings.keep_edits,
+                            _ => settings.collapse,
+                        };
+                        parts.push(
+                            switch(
+                                label.to_string(),
+                                value,
+                                Some(crate::app::settings(SettingsEvent::Plugins(
+                                    Event::MessageLoggerSetting(setting.to_string(), !value),
+                                ))),
+                            )
+                            .description("Message Logger")
+                            .view(self.cx.look),
+                        );
+                    }
+                }
+                if m.id == "send-stickers-as-links" {
+                    let settings = dislarp_core::send_stickers_as_links::settings();
+                    for (setting, label) in [
+                        ("send_directly", "Send links directly"),
+                        ("ignore_embed_permissions", "Ignore embed permissions"),
+                        (
+                            "should_send_animated_stickers",
+                            "Send animated stickers as links",
+                        ),
+                        ("should_highlight_animated", "Highlight animated stickers"),
+                    ] {
+                        let value = match setting {
+                            "send_directly" => settings.send_directly,
+                            "ignore_embed_permissions" => settings.ignore_embed_permissions,
+                            "should_highlight_animated" => settings.should_highlight_animated,
+                            _ => settings.should_send_animated_stickers,
+                        };
+                        parts.push(
+                            switch(
+                                label.to_string(),
+                                value,
+                                Some(crate::app::settings(SettingsEvent::Plugins(
+                                    Event::SendStickersAsLinksSetting(setting.to_string(), !value),
+                                ))),
+                            )
+                            .description("Send Stickers As Links")
+                            .view(self.cx.look),
+                        );
+                    }
+                    // The sticker size slider.
+                    let size = settings.sticker_size;
+                    let slider = iced::widget::slider(80..=160u32, size, move |value| {
+                        crate::app::settings(SettingsEvent::Plugins(
+                            Event::SendStickersAsLinksStickerSize(value),
+                        ))
+                    });
+                    parts.push(row![text("Sticker Size"), slider].spacing(8).into());
+                }
             }
         }
         // Planned (not-yet-implemented) plugins: names only, no toggles.
         let planned: Vec<_> = reg
             .list()
             .iter()
-            .filter(|m| !reg.is_implemented(&m.id) && m.id != "direct-file-download")
+            .filter(|m| !reg.is_implemented(&m.id))
             .map(|m| m.name.clone())
             .collect();
         if !planned.is_empty() {

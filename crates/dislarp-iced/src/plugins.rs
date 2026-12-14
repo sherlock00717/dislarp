@@ -16,6 +16,13 @@ pub fn strip_tracking_from_plugins(plugins: &dislarp_core::plugins::PluginRegist
     strip_tracking_from_clear_urls(plugins.is_enabled("clear-urls"))
 }
 
+/// Set the Send Stickers As Links plugin's enabled state from the
+/// registry, so core call sites (`pick_sticker`) can tell whether the
+/// plugin's rules apply.
+pub fn send_stickers_as_links_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::send_stickers_as_links::set_enabled(plugins.is_enabled("send-stickers-as-links"));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

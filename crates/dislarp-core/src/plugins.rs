@@ -7,6 +7,7 @@
 //! never crashes the client.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -431,15 +432,37 @@ impl PluginRegistry {
         if !url.starts_with("https://") {
             return Err("plugin packs may only be fetched over HTTPS".to_string());
         }
-        // Network fetch is intentionally not available in dislarp-core: the
-        // UI/live-network side is still pending (owner phase 7). Download the
-        // pack with the client's own HTTP stack and use import_pack_bytes.
-        let _ = (url, expected_sha256);
-        Err(
-            "plugin pack network fetch is not available in dislarp-core; \
-             download the pack and use import_pack_bytes instead"
-                .to_string(),
-        )
+        let client = plugin_pack_client()?;
+        let bytes = fetch_url_bytes(&client, url, MAX_PACK_BYTES as u64)
+            .await
+            .map_err(|e| format!("could not download {url}: {e}"))?;
+        let hash = sha256_hex(&bytes);
+        if let Some(expected) = expected_sha256
+            && !expected.eq_ignore_ascii_case(&hash)
+        {
+            return Err(format!(
+                "SHA-256 mismatch for {url}: expected {expected}, got {hash}"
+            ));
+        }
+        Ok((bytes, hash))
+    }
+
+    /// Fetch the pack an index entry names, verifying its SHA-256 when the
+    /// index entry has one.
+    pub async fn fetch_plugin_pack_entry(entry: &PluginPackIndexEntry) -> Result<Vec<u8>, String> {
+        let (bytes, _hash) = Self::fetch_plugin_pack(&entry.url, entry.sha256.as_deref()).await?;
+        Ok(bytes)
+    }
+
+    /// Fetch the plugin-pack index over HTTPS and parse it.
+    pub async fn fetch_plugin_pack_index() -> Result<Vec<PluginPackIndexEntry>, String> {
+        let client = plugin_pack_client()?;
+        let bytes = fetch_url_bytes(&client, PLUGIN_PACK_INDEX_URL, MAX_INDEX_BYTES)
+            .await
+            .map_err(|e| format!("could not download {PLUGIN_PACK_INDEX_URL}: {e}"))?;
+        let json = std::str::from_utf8(&bytes)
+            .map_err(|e| format!("plugin pack index is not valid UTF-8: {e}"))?;
+        parse_plugin_pack_index(json)
     }
 
     /// Fetch, verify and import a plugin pack in one step.
@@ -453,7 +476,76 @@ impl PluginRegistry {
     }
 }
 
-/// Built-in plugin: DirectFileDownload (Safe class).
+/// The one HTTP client for plugin pack downloads: HTTPS only, at most 3
+/// redirects (each to an HTTPS address), a 30 s total timeout.
+fn plugin_pack_client() -> Result<reqwest::Client, String> {
+    // The reqwest build here has no TLS provider of its own.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(concat!("Dislarp/", env!("CARGO_PKG_VERSION")))
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 3 {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+/// Downloads `url`, reading at most `limit` bytes.
+async fn fetch_url_bytes(
+    client: &reqwest::Client,
+    url: &str,
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    let request = client.get(url);
+    let mut response = request
+        .send()
+        .await
+        .map_err(|e| format!("could not reach {url}: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{url} answered {status}"));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit)
+    {
+        return Err(format!("{url} is larger than {limit} bytes"));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("download of {url} stopped: {e}"))?
+    {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > limit as usize {
+            return Err(format!("{url} is larger than {limit} bytes"));
+        }
+    }
+    Ok(bytes)
+}
+
+/// The lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+/// Built-in plugin: DirectFileDownload (Safe class). Implemented: with
+/// the plugin enabled, a file-attachment "Open Link" on one of the
+/// allowed CDN hosts saves the file through the Save flow.
 pub struct DirectFileDownloadPlugin {
     manifest: PluginManifest,
 }
@@ -474,7 +566,7 @@ impl DirectFileDownloadPlugin {
                 class: PluginClass::Safe,
                 permissions: vec![PluginPermission::Network, PluginPermission::Storage],
                 enabled_by_default: false,
-                implemented: false,
+                implemented: true,
             },
         }
     }
@@ -485,7 +577,56 @@ impl Plugin for DirectFileDownloadPlugin {
         &self.manifest
     }
     fn implemented(&self) -> bool {
-        false
+        true
+    }
+}
+
+/// Built-in plugin: MessageLogger (Privacy class). Toggling it turns the
+/// Message Logger's page on or off; its switches live in the core module.
+pub struct MessageLoggerPlugin {
+    manifest: PluginManifest,
+}
+
+impl Default for MessageLoggerPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MessageLoggerPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: PluginManifest {
+                id: "message-logger".to_string(),
+                name: "Message Logger".to_string(),
+                version: "1.0.0".to_string(),
+                class: PluginClass::Privacy,
+                permissions: vec![PluginPermission::Storage],
+                enabled_by_default: false,
+                implemented: true,
+            },
+        }
+    }
+}
+
+impl Plugin for MessageLoggerPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        true
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        let mut settings = crate::message_logger::settings();
+        settings.on = true;
+        crate::message_logger::set(settings);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        let mut settings = crate::message_logger::settings();
+        settings.on = false;
+        crate::message_logger::set(settings);
+        Ok(())
     }
 }
 
@@ -508,6 +649,86 @@ impl Plugin for SimplePlugin {
     }
     fn implemented(&self) -> bool {
         self.manifest.implemented
+    }
+}
+
+/// Whether a fake-nitro (or fake-profile-themes) plugin has enabled the
+/// override that makes the client treat the account as having Nitro, so
+/// Nitro-gated features (custom emoji from other servers, profile themes,
+/// etc.) are available without a real Nitro subscription.
+pub mod fake_nitro {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static FAKE_NITRO: AtomicBool = AtomicBool::new(false);
+    static FAKE_PROFILE_THEMES: AtomicBool = AtomicBool::new(false);
+
+    /// Whether the fake-nitro override is on, i.e. whether any of the
+    /// fake plugins that enable it is enabled.
+    pub fn enabled() -> bool {
+        FAKE_NITRO.load(Ordering::Relaxed) || FAKE_PROFILE_THEMES.load(Ordering::Relaxed)
+    }
+
+    /// Set the fake-nitro override (FakeNitro plugin).
+    pub fn set_fake_nitro(on: bool) {
+        FAKE_NITRO.store(on, Ordering::Relaxed);
+    }
+
+    /// Set the fake-nitro override (Fake Profile Themes plugin).
+    pub fn set_fake_profile_themes(on: bool) {
+        FAKE_PROFILE_THEMES.store(on, Ordering::Relaxed);
+    }
+}
+
+/// FakeNitro: a built-in plugin that, when enabled, treats the account as
+/// having Nitro so Nitro-gated features are available.
+pub struct FakeNitroPlugin {
+    manifest: PluginManifest,
+}
+
+impl FakeNitroPlugin {
+    pub fn new(manifest: PluginManifest) -> Self {
+        Self { manifest }
+    }
+}
+
+impl Plugin for FakeNitroPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::plugins::fake_nitro::set_fake_nitro(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::plugins::fake_nitro::set_fake_nitro(false);
+        Ok(())
+    }
+}
+
+/// Fake Profile Themes: a built-in plugin that, when enabled, treats the
+/// account as having Nitro so profile themes can be edited without a real
+/// Nitro subscription.
+pub struct FakeProfileThemesPlugin {
+    manifest: PluginManifest,
+}
+
+impl FakeProfileThemesPlugin {
+    pub fn new(manifest: PluginManifest) -> Self {
+        Self { manifest }
+    }
+}
+
+impl Plugin for FakeProfileThemesPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::plugins::fake_nitro::set_fake_profile_themes(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::plugins::fake_nitro::set_fake_profile_themes(false);
+        Ok(())
     }
 }
 
@@ -541,7 +762,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Risky,
             permissions: vec![Network, Storage],
             enabled_by_default: false,
-            implemented: false,
+            implemented: true,
         },
         PluginManifest {
             id: "voice-messages".into(),
@@ -549,15 +770,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             version: "1.0.0".into(),
             class: Privacy,
             permissions: vec![Network, Storage],
-            enabled_by_default: false,
-            implemented: false,
-        },
-        PluginManifest {
-            id: "message-logger".into(),
-            name: "Message Logger".into(),
-            version: "1.0.0".into(),
-            class: Privacy,
-            permissions: vec![Storage],
             enabled_by_default: false,
             implemented: false,
         },
@@ -615,24 +827,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             enabled_by_default: false,
             implemented: false,
         },
-        PluginManifest {
-            id: "fake-nitro".into(),
-            name: "FakeNitro".into(),
-            version: "1.0.0".into(),
-            class: Risky,
-            permissions: vec![Ui, Network],
-            enabled_by_default: false,
-            implemented: false,
-        },
-        PluginManifest {
-            id: "fake-profile-themes".into(),
-            name: "Fake Profile Themes".into(),
-            version: "1.0.0".into(),
-            class: Risky,
-            permissions: vec![Ui, Network],
-            enabled_by_default: false,
-            implemented: false,
-        },
     ]
 }
 
@@ -645,6 +839,59 @@ pub enum PackKind {
     Plugin,
     Theme,
     Keybinds,
+}
+
+/// The address of the plugin-pack index: a JSON list of
+/// `{id, name, version, kind, url, sha256?}` entries.
+pub const PLUGIN_PACK_INDEX_URL: &str =
+    "https://raw.githubusercontent.com/yapfast/plugin-packs/main/index.json";
+
+/// The largest plugin-pack index, compressed.
+pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
+
+/// One entry of the plugin-pack index: a pack published at `url`, with the
+/// SHA-256 its bytes must match when `sha256` is set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluginPackIndexEntry {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub kind: PackKind,
+    pub url: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// Reads a plugin-pack index: a JSON list of
+/// `{id, name, version, kind, url, sha256?}` entries.
+pub fn parse_plugin_pack_index(json: &str) -> Result<Vec<PluginPackIndexEntry>, String> {
+    let entries: Vec<PluginPackIndexEntry> =
+        serde_json::from_str(json).map_err(|e| format!("invalid plugin pack index JSON: {e}"))?;
+    if entries.is_empty() {
+        return Err("plugin pack index must contain at least one entry".to_string());
+    }
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.id.trim().is_empty()
+            || entry.name.trim().is_empty()
+            || entry.version.trim().is_empty()
+        {
+            return Err(format!(
+                "plugin pack index entry {index} needs id, name and version"
+            ));
+        }
+        if !entry.url.starts_with("https://") {
+            return Err(format!("plugin pack index entry {index} url must be HTTPS"));
+        }
+        if let Some(sha) = &entry.sha256
+            && (sha.len() != 64 || !sha.chars().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(format!(
+                "plugin pack index entry {index} sha256 must be 64 hex characters"
+            ));
+        }
+    }
+    Ok(entries)
 }
 
 /// A theme carried by a theme pack: base built-in id + dark flag + colours
@@ -834,9 +1081,30 @@ pub fn clean_text(text: &str) -> String {
 /// Register all built-in plugins into a registry.
 pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(DirectFileDownloadPlugin::new()));
+    registry.register(Box::new(MessageLoggerPlugin::new()));
     for m in remaining_manifests() {
         registry.register(Box::new(SimplePlugin::new(m)));
     }
+    let fake_nitro = PluginManifest {
+        id: "fake-nitro".into(),
+        name: "FakeNitro".into(),
+        version: "1.0.0".into(),
+        class: PluginClass::Safe,
+        permissions: vec![PluginPermission::Ui, PluginPermission::Network],
+        enabled_by_default: false,
+        implemented: true,
+    };
+    registry.register(Box::new(FakeNitroPlugin::new(fake_nitro)));
+    let fake_profile_themes = PluginManifest {
+        id: "fake-profile-themes".into(),
+        name: "Fake Profile Themes".into(),
+        version: "1.0.0".into(),
+        class: PluginClass::Safe,
+        permissions: vec![PluginPermission::Ui, PluginPermission::Network],
+        enabled_by_default: false,
+        implemented: true,
+    };
+    registry.register(Box::new(FakeProfileThemesPlugin::new(fake_profile_themes)));
 }
 
 #[cfg(test)]
@@ -855,6 +1123,20 @@ mod tests {
             std::process::id(),
             nanos
         ))
+    }
+
+    #[test]
+    fn direct_file_download_plugin_is_implemented() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("direct-file-download"));
+    }
+
+    #[test]
+    fn send_stickers_as_links_plugin_is_implemented() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("send-stickers-as-links"));
     }
 
     #[test]
@@ -1028,6 +1310,21 @@ mod tests {
     }
 
     #[test]
+    fn fake_nitro_plugins_toggle_override() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(!crate::plugins::fake_nitro::enabled());
+        reg.enable("fake-nitro").unwrap();
+        assert!(crate::plugins::fake_nitro::enabled());
+        reg.disable("fake-nitro").unwrap();
+        assert!(!crate::plugins::fake_nitro::enabled());
+        reg.enable("fake-profile-themes").unwrap();
+        assert!(crate::plugins::fake_nitro::enabled());
+        reg.disable("fake-profile-themes").unwrap();
+        assert!(!crate::plugins::fake_nitro::enabled());
+    }
+
+    #[test]
     fn dispatch_skips_disabled() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -1109,14 +1406,14 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         // Risky plugin cannot be enabled without acknowledgement.
-        assert!(reg.enable("fake-nitro").is_err());
-        assert!(!reg.is_enabled("fake-nitro"));
-        assert!(!reg.is_risky_acknowledged("fake-nitro"));
+        assert!(reg.enable("send-stickers-as-links").is_err());
+        assert!(!reg.is_enabled("send-stickers-as-links"));
+        assert!(!reg.is_risky_acknowledged("send-stickers-as-links"));
         // Acknowledge then enable succeeds.
-        reg.acknowledge_risky("fake-nitro").unwrap();
-        assert!(reg.is_risky_acknowledged("fake-nitro"));
-        reg.enable("fake-nitro").unwrap();
-        assert!(reg.is_enabled("fake-nitro"));
+        reg.acknowledge_risky("send-stickers-as-links").unwrap();
+        assert!(reg.is_risky_acknowledged("send-stickers-as-links"));
+        reg.enable("send-stickers-as-links").unwrap();
+        assert!(reg.is_enabled("send-stickers-as-links"));
         // Non-risky plugin rejects acknowledgement.
         assert!(reg.acknowledge_risky("embed-more-images").is_err());
     }
@@ -1128,10 +1425,10 @@ mod tests {
         {
             let mut reg = PluginRegistry::new(Some(path.clone()));
             register_builtins(&mut reg);
-            reg.acknowledge_risky("fake-nitro").unwrap();
+            reg.acknowledge_risky("send-stickers-as-links").unwrap();
         }
         let reg = PluginRegistry::new(Some(path.clone()));
-        assert!(reg.is_risky_acknowledged("fake-nitro"));
+        assert!(reg.is_risky_acknowledged("send-stickers-as-links"));
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1140,7 +1437,8 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         let risky = reg.risky_plugins();
-        assert_eq!(risky.len(), 3);
+        assert_eq!(risky.len(), 1);
+        assert!(risky.iter().any(|m| m.id == "send-stickers-as-links"));
     }
 
     #[test]
@@ -1300,5 +1598,63 @@ mod tests {
         assert!(reg.import_pack_str(json).is_ok());
         let err = reg.import_pack_str(json).unwrap_err();
         assert!(err.contains("already registered") || err.contains("already"));
+    }
+
+    #[test]
+    fn index_parses_entries() {
+        let json = r#"[
+            {"id":"pack-a","name":"Pack A","version":"1.0.0","kind":"plugin","url":"https://example.com/a.json"},
+            {"id":"pack-b","name":"Pack B","version":"2.0.0","kind":"theme","url":"https://example.com/b.json","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}
+        ]"#;
+        let entries = parse_plugin_pack_index(json).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "pack-a");
+        assert_eq!(entries[0].kind, PackKind::Plugin);
+        assert_eq!(entries[0].sha256, None);
+        assert_eq!(entries[1].kind, PackKind::Theme);
+        assert!(entries[1].sha256.is_some());
+    }
+
+    #[test]
+    fn index_rejects_bad_entries() {
+        // Not a JSON list.
+        assert!(parse_plugin_pack_index("{}").is_err());
+        // Empty list.
+        assert!(parse_plugin_pack_index("[]").is_err());
+        // Missing name.
+        assert!(parse_plugin_pack_index(
+            r#"[{"id":"a","version":"1.0.0","kind":"plugin","url":"https://example.com/a.json"}]"#
+        )
+        .is_err());
+        // Non-HTTPS url.
+        assert!(parse_plugin_pack_index(
+            r#"[{"id":"a","name":"A","version":"1.0.0","kind":"plugin","url":"http://example.com/a.json"}]"#
+        )
+        .is_err());
+        // Bad sha256 length.
+        assert!(parse_plugin_pack_index(
+            r#"[{"id":"a","name":"A","version":"1.0.0","kind":"plugin","url":"https://example.com/a.json","sha256":"zz"}]"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn plugin_pack_client_builds() {
+        assert!(plugin_pack_client().is_ok());
+    }
+
+    #[test]
+    fn sha256_hex_is_lowercase_hex() {
+        let hash = sha256_hex(b"hello");
+        assert_eq!(hash.len(), 64);
+        assert!(
+            hash.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
+        // Known vector.
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
     }
 }

@@ -60,11 +60,17 @@ ndarray = { version = "0.17", optional = true }
 # The FFT for taking room reverb out of the Discord microphone, and for the
 # room around Dislarp's own sounds; libDF uses it too.
 realfft = "3.5"
+# HTTPS downloads of plugin packs and their index: same TLS as the
+# Discord connection, without a process-wide provider installed by the
+# caller (rustls is a dependency here).
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
 # RNNoise, a Rust port: Discord voice's other noise suppressor, to compare.
 nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
 rand = { version = "0.9", optional = true }
 # The stream worker hands video frames to the UI through a shared mapping.
 memmap2 = "0.9"
+# The Ogg container muxer for voice messages; see src/ogg_mux.rs.
+ogg = "0.9"
 matrix-sdk = { workspace = true, optional = true }
 matrix-sdk-ui = { workspace = true, optional = true }
 matrix-sdk-crypto = { workspace = true, optional = true }
