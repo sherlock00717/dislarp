@@ -360,6 +360,7 @@ pub(crate) fn nitro(snapshot: &Snapshot) -> bool {
         .account
         .as_ref()
         .is_some_and(|account| account.premium_type > 0)
+        || crate::plugins::fake_nitro::enabled()
 }
 
 /// Which sounds this account may play in `channel`, or none where it may

@@ -43,8 +43,9 @@ pub struct Profile {
     /// [`crate::service::Discord::profile_effect`] describes.
     #[serde(default)]
     pub effect: Option<String>,
-    /// The two colours of their profile's theme, a Nitro setting: the card's
-    /// gradient runs from the first to the second.
+    /// The two colours of their profile's theme: the card's gradient runs
+    /// from the first to the second. From `theme_colors`, or from a
+    /// FakeProfileThemes "3y3" encoding in the bio.
     #[serde(default)]
     pub theme: Option<[u32; 2]>,
     /// Their profile is private: Discord hides some of it from non-friends.
@@ -470,6 +471,18 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
             .or_else(|| text(&user["banner"]))
             .map(|hash| ready::banner(&id, hash)),
     };
+    let bio = text(&server["bio"])
+        .or_else(|| text(&own["bio"]))
+        .or_else(|| text(&user["bio"]))
+        .map(str::to_owned);
+    // A theme may also be hidden in the bio by a FakeProfileThemes "3y3"
+    // encoding, so profiles without Nitro show theme colours.
+    let theme = theme_colors(&server["theme_colors"])
+        .or_else(|| theme_colors(&own["theme_colors"]))
+        .or_else(|| {
+            bio.as_deref()
+                .and_then(crate::fake_profile_themes::decode_theme_colors)
+        });
     Some(Profile {
         name,
         username: user["username"].as_str().unwrap_or_default().to_owned(),
@@ -481,10 +494,7 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         pronouns: text(&server["pronouns"])
             .or_else(|| text(&own["pronouns"]))
             .map(str::to_owned),
-        bio: text(&server["bio"])
-            .or_else(|| text(&own["bio"]))
-            .or_else(|| text(&user["bio"]))
-            .map(str::to_owned),
+        bio,
         roles: member["roles"]
             .as_array()
             .into_iter()
@@ -519,7 +529,7 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
             .collect(),
         tag: Tag::parse(&user["primary_guild"]),
         effect: profile_effect::sku(value, guild.is_some()),
-        theme: theme_colors(&server["theme_colors"]).or_else(|| theme_colors(&own["theme_colors"])),
+        theme,
         private: value["private"].as_bool().unwrap_or(false),
         badges: value["badges"]
             .as_array()
@@ -868,5 +878,16 @@ mod tests {
             parse(&json!({"user": {"id": "1"}}), None).unwrap().theme,
             None
         );
+    }
+
+    #[test]
+    fn reads_the_theme_hidden_in_a_bio() {
+        let colors = [1052945u32, 6631526];
+        let encoded = crate::fake_profile_themes::encode_theme_colors(colors);
+        let answer = json!({
+            "user": {"id": "1400000000000000200", "username": "ann"},
+            "user_profile": {"bio": format!("hello {encoded}")},
+        });
+        assert_eq!(parse(&answer, None).unwrap().theme, Some(colors));
     }
 }

@@ -18,6 +18,7 @@ pub mod cookies;
 mod dave;
 pub mod embed;
 pub mod event;
+pub mod fake_profile_themes;
 pub mod favorites;
 pub mod forum;
 pub mod frecency;

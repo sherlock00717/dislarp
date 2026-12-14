@@ -154,7 +154,7 @@ impl ProfileEditor {
     /// banner and a server's avatar and bio take: Discord's client checks
     /// `canUsePremiumProfileCustomization`.
     pub fn nitro(&self) -> bool {
-        self.premium == 2
+        self.premium == 2 || crate::plugins::fake_nitro::enabled()
     }
 
     /// Whether it has a lesser Nitro, which Discord asks it to upgrade.
@@ -423,6 +423,9 @@ impl Application {
 
     /// This account's Nitro, as `premium_type` gives it: 0 for none.
     fn premium_type(&self) -> u8 {
+        if crate::plugins::fake_nitro::enabled() {
+            return 2;
+        }
         #[cfg(feature = "discord")]
         if let Some(account) = self
             .discord

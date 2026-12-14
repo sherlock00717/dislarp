@@ -5525,6 +5525,9 @@ impl Application {
 
     /// Whether the Discord account has Nitro, which join sounds need.
     pub fn discord_nitro(&self) -> bool {
+        if crate::plugins::fake_nitro::enabled() {
+            return true;
+        }
         #[cfg(feature = "discord")]
         if let Some(snapshot) = &self.discord {
             return snapshot
@@ -5586,7 +5589,8 @@ impl Application {
             let nitro = snapshot
                 .account
                 .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
+                .is_some_and(|account| account.premium_type > 0)
+                || crate::plugins::fake_nitro::enabled();
             // Another server's emoji need Nitro, and in a server's channel
             // Use External Emojis too, as Discord's client has them.
             let external =
@@ -5676,7 +5680,8 @@ impl Application {
             let nitro = snapshot
                 .account
                 .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
+                .is_some_and(|account| account.premium_type > 0)
+                || crate::plugins::fake_nitro::enabled();
             let external =
                 nitro && self.may_use_external_in(room, chat::Permission::UseExternalEmojis);
             return snapshot

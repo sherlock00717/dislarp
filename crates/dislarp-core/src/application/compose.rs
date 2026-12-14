@@ -230,7 +230,12 @@ impl Application {
                 .into_iter()
                 .flat_map(|set| set.emoji)
                 .collect();
-            chat::wire_emoji(&wired, &usable)
+            let wired = chat::wire_emoji(&wired, &usable);
+            if crate::plugins::fake_nitro::enabled() {
+                chat::rewrite_cross_guild_emoji(&wired, &usable)
+            } else {
+                wired
+            }
         } else {
             wired
         }

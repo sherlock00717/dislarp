@@ -270,6 +270,7 @@ impl Application {
                 .account
                 .as_ref()
                 .is_some_and(|account| account.premium_type > 0)
+                && !crate::plugins::fake_nitro::enabled()
             {
                 return Err("A custom emoji in a status needs Discord Nitro.");
             }

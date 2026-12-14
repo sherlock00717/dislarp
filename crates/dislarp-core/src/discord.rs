@@ -459,10 +459,14 @@ impl Index {
     /// Lists `snapshot`, making again only the servers that changed; see
     /// [`Self::rooms`] and [`Self::servers`].
     pub fn update(&mut self, snapshot: &Snapshot, show_hidden: bool) {
-        let premium = snapshot
-            .account
-            .as_ref()
-            .map_or(0, |account| account.premium_type);
+        let premium = if crate::plugins::fake_nitro::enabled() {
+            2
+        } else {
+            snapshot
+                .account
+                .as_ref()
+                .map_or(0, |account| account.premium_type)
+        };
         let me = snapshot.user_id.as_deref().unwrap_or_default();
         let mut kept: std::collections::HashMap<String, Indexed> =
             std::mem::take(&mut self.servers)
@@ -764,6 +768,7 @@ fn dm_room(snapshot: &Snapshot, dm: &Conversation, premium: u8, me: &str) -> Cha
         // Replying waits until the request is accepted.
         read_only: dm.request,
         can_attach: !dm.request,
+        can_embed_links: true,
         reacts: if dm.request {
             Reacts::None
         } else {
@@ -939,6 +944,7 @@ fn server_rooms(
                 join_locked: marks.access != Access::Join,
                 read_only: !server.may_send(channel, me, &server.marks.roles),
                 can_attach: server.may_attach(channel, me, &server.marks.roles),
+                can_embed_links: server.may_embed_links(channel, me, &server.marks.roles),
                 reacts: reacts(server, channel, me),
                 voice_limit: channel.voice_limit,
                 slowmode: channel.slowmode,
@@ -1000,6 +1006,7 @@ fn server_rooms(
                 join_locked: false,
                 read_only: marks.access == Access::Locked,
                 can_attach: server.may_attach(channel, me, &server.marks.roles),
+                can_embed_links: server.may_embed_links(channel, me, &server.marks.roles),
                 reacts: reacts(server, channel, me),
                 slowmode: channel.slowmode,
                 slowed: server.slowed(channel, me, &server.marks.roles),
@@ -1181,6 +1188,7 @@ fn thread_room(
         // Locked, or this account may not write in threads here.
         read_only: thread.marks.access == Access::Locked,
         can_attach: server.may_attach(&thread, me, &server.marks.roles),
+        can_embed_links: server.may_embed_links(&thread, me, &server.marks.roles),
         reacts: reacts(server, &thread, me),
         voice_limit: None,
         slowmode: thread.slowmode,
