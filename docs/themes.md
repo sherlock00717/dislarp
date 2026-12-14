@@ -300,7 +300,7 @@ on one with no window (`crates/dislarp-iced/src/theme_cli.rs`):
   runs, and with `--marketplace` those for a listing, and on a pass the
   `sha256` a catalog entry pins. A theme gets into the marketplace with a pull
   request adding its entry to `catalog.json` in
-  [dislarp/themes](https://github.com/dislarp/themes), whose README says how.
+  [yapfast/themes](https://github.com/yapfast/themes), whose README says how.
 - `dislarp theme install FOLDER [--data-dir PATH]` installs a checked local
   folder into the store, as Add from URL does a repository's.
 - `dislarp theme export CUSTOM-THEME FOLDER [--author NAME] [--data-dir PATH]`

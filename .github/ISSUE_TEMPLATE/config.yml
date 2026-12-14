@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Discord Server
-    url: https://dislarp.com/discord-invite
+    url: https://discord.gg/9sBGzAZxe
     about: Ask for help or discuss a larger change on the Dislarp Discord server(or just yap about smth else).
   - name: Documentation & Architecture
     url: https://github.com/sherlock00717/dislarp#readme

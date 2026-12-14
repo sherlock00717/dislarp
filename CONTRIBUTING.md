@@ -2,7 +2,7 @@
 
 Bug fixes and features are both welcome. Before a large change, say what you're
 building in an issue or on the
-[Dislarp Discord server](https://dislarp.com/discord-invite), so two people
+[Dislarp Discord server](https://discord.gg/9sBGzAZxe), so two people
 don't build the same thing. A small fix can go straight to a pull request.
 
 ## Build and test

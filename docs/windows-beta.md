@@ -34,7 +34,7 @@ For the ZIP:
 The package needs no Rust or Visual Studio installation. It includes the native
 media code and both renderers. Opened from Explorer, Dislarp shows only its
 window and writes its diagnostics to `dislarp.log` in its data folder,
-`%LOCALAPPDATA%\Dislarp\Dislarp\data`, or the `--data-dir` folder. The log
+`%LOCALAPPDATA%\sherlock00717\Dislarp\data`, or the `--data-dir` folder. The log
 grows across starts and starts over past 4 MiB. Started from a console, as
 `run-dislarp.cmd` does, Dislarp writes there instead. If it closes immediately,
 run `run-dislarp.cmd` to keep the error visible. `run-dislarp.cmd --renderer
@@ -253,6 +253,13 @@ Windows binary you hand to someone.
 
 A [one-line WebRTC patch](../vendor/webrtc-sys/README.yapfast.md) also fixes an
 MSVC class/struct declaration mismatch, matching the upstream resolution.
+
+LiveKit's prebuilt Windows libwebrtc is built with a Windows 11 SDK, so
+`webrtc-sys` compiles its C++ with `-DNTDDI_VERSION=NTDDI_WIN11_GE`. The SDK
+cargo-xwin downloads (10.0.19041) predates that name; `scripts/release-env`
+therefore defines `NTDDI_WIN11_GE` as this SDK's newest Windows 10 target
+(`NTDDI_WIN10_VB`) for Windows builds, so the SDK headers compile. Without it
+the C++ build stops on unknown types such as `FILE_INFO_BY_HANDLE_CLASS`.
 
 The package contains dependency notices, original licenses and build hashes.
 The source snapshot, `Dislarp-VERSION-source.zip` (the full preview's

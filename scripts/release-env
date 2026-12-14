@@ -19,7 +19,14 @@ case "$dislarp_release_target" in
     # Match LiveKit's Windows runtime linkage, as .cargo/config.toml does.
     dislarp_rust=(-Ctarget-feature=+crt-static "${dislarp_rust[@]}")
     # cargo-xwin compiles C with clang-cl, which takes Clang's flags this way.
-    dislarp_c=("${dislarp_c[@]/#//clang:}") ;;
+    dislarp_c=("${dislarp_c[@]/#//clang:}")
+    # LiveKit's prebuilt Windows libwebrtc was built with a Windows 11 SDK, so
+    # webrtc-sys compiles its C++ with `-DNTDDI_VERSION=NTDDI_WIN11_GE`. The
+    # SDK cargo-xwin caches (10.0.19041) predates that name and leaves the
+    # macro undefined, which disables every NTDDI_VERSION guard in the SDK
+    # headers (FILE_INFO_BY_HANDLE_CLASS and friends go missing). Name it as
+    # the newest Windows 10 target this SDK knows instead.
+    dislarp_c+=("-DNTDDI_WIN11_GE=NTDDI_WIN10_VB") ;;
   x86_64-unknown-linux-gnu) ;;
   aarch64-unknown-linux-gnu)
     dislarp_rust+=("-Clink-arg=-fuse-ld=lld") ;;

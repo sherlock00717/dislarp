@@ -474,6 +474,14 @@ pub async fn check() -> Result<Vec<Release>, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_feed_is_this_repositories() {
+        assert!(RELEASES.starts_with("https://api.github.com/repos/sherlock00717/dislarp/"));
+        assert!(!RELEASES.contains("yapfast"));
+        assert!(PAGES.starts_with("https://github.com/sherlock00717/dislarp/"));
+        assert!(!PAGES.contains("yapfast"));
+    }
+
     fn version(text: &str) -> Version {
         Version::parse(text).unwrap()
     }

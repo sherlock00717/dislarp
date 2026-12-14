@@ -105,7 +105,7 @@ rustPlatform.buildRustPackage {
   '';
   meta = {
     description = "Native Discord client that stays light on memory";
-    homepage = "https://github.com/yapfast/yapfast";
+    homepage = "https://github.com/sherlock00717/dislarp";
     license = lib.licenses.gpl3Plus;
     mainProgram = "dislarp";
     platforms = [ "x86_64-linux" "aarch64-linux" ];

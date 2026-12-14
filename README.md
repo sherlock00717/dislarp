@@ -8,7 +8,7 @@
   <a href="https://github.com/sherlock00717/dislarp/releases/latest"><img src="https://img.shields.io/github/v/release/sherlock00717/dislarp?label=beta&color=f0b232" alt="The latest release, a beta"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-0078D4" alt="Windows and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sherlock00717/dislarp?color=blue" alt="License: GPL 3.0"></a>
-  <a href="https://dislarp.com/discord-invite"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Dislarp Discord server"></a>
+  <a href="https://discord.gg/9sBGzAZxe"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Dislarp Discord server"></a>
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
   &nbsp;·&nbsp;
   <a href="#linux"><b>Download for Linux</b></a>
   &nbsp;·&nbsp;
-  <a href="https://dislarp.com">dislarp.com</a>
+  <a href="https://github.com/sherlock00717/dislarp">GitHub</a>
 </p>
 
 <p align="center">
@@ -228,7 +228,7 @@ order I'm working on it.
 It's a beta, and it's what I use for Discord every day, so it had better
 be usable. Still, there are rough edges; when you hit one,
 [open an issue](https://github.com/sherlock00717/dislarp/issues) and I'll fix it, or
-come hang out on the [Dislarp Discord server](https://dislarp.com/discord-invite)
+come hang out on the [Dislarp Discord server](https://discord.gg/9sBGzAZxe)
 and tell me there.
 
 ### Not for you?
