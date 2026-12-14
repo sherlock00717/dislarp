@@ -630,8 +630,16 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
         MenuAct::SaveMedia => Task::batch([focus, save(item, index, app.client.state())]),
         MenuAct::CopyMediaLink => Task::batch([focus, iced::clipboard::write(link.to_string())]),
         MenuAct::OpenMediaLink => {
-            crate::browser::open(&link);
-            focus
+            // With the Direct File Download plugin enabled, an address on
+            // one of its allowed hosts is saved, not opened in the browser.
+            if app.plugins.is_enabled("direct-file-download")
+                && dislarp_core::direct_file_download::is_allowed_link(&link)
+            {
+                Task::batch([focus, save(item, index, app.client.state())])
+            } else {
+                crate::browser::open(&link);
+                focus
+            }
         }
         _ => focus,
     }
