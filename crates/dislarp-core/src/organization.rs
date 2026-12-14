@@ -50,6 +50,11 @@ pub struct OrganizationState {
     pub dm_pins: BTreeMap<String, DmPin>,
     pub dm_categories: BTreeMap<String, DmCategory>,
     pub folder_order: Vec<String>,
+    /// Pinned DMs in the order they were pinned. `dm_pins` is a map, so it
+    /// alone cannot keep that order; a state saved before this field existed
+    /// falls back to the map's order.
+    #[serde(default)]
+    pub dm_pin_order: Vec<String>,
     #[serde(default)]
     pub dm_sort: SortMode,
     #[serde(default)]
@@ -183,18 +188,35 @@ impl OrganizationState {
         ids
     }
 
+    /// Pinned DM ids in the order they were pinned. Pins from a state saved
+    /// before the order was recorded follow, in the map's order.
+    pub fn dm_pin_order(&self) -> Vec<String> {
+        let mut order: Vec<String> = self
+            .dm_pin_order
+            .iter()
+            .filter(|id| self.dm_pins.contains_key(*id))
+            .cloned()
+            .collect();
+        for id in self.dm_pins.keys() {
+            if !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        order
+    }
+
     /// DM channel ids sorted: pinned first (in pin order), then the rest.
     pub fn sorted_dm_channel_ids(&self, all: &[String]) -> Vec<String> {
-        let mut pinned: Vec<String> = self.dm_pins.keys().cloned().collect();
-        pinned.sort();
+        let pinned = self.dm_pin_order();
         let mut rest: Vec<String> = all
             .iter()
             .filter(|c| !self.dm_pins.contains_key(*c))
             .cloned()
             .collect();
         rest.sort();
-        pinned.extend(rest);
-        pinned
+        let mut sorted = pinned;
+        sorted.extend(rest);
+        sorted
     }
 
     /// Demo data: one folder with two servers, two pinned DMs and one DM
@@ -221,6 +243,7 @@ impl OrganizationState {
     /// so no ghost entries remain.
     pub fn prune_unknown_dm_channels(&mut self, known: &[String]) {
         self.dm_pins.retain(|id, _| known.contains(id));
+        self.dm_pin_order.retain(|id| known.contains(id));
         for cat in self.dm_categories.values_mut() {
             cat.channel_ids.retain(|id| known.contains(id));
         }
@@ -228,17 +251,22 @@ impl OrganizationState {
 
     // --- DM pins ---
     pub fn pin_dm(&mut self, channel_id: String, category: Option<String>) {
+        let fresh = !self.dm_pins.contains_key(&channel_id);
         self.dm_pins.insert(
             channel_id.clone(),
             DmPin {
-                channel_id,
+                channel_id: channel_id.clone(),
                 category,
             },
         );
+        if fresh {
+            self.dm_pin_order.push(channel_id);
+        }
     }
 
     pub fn unpin_dm(&mut self, channel_id: &str) {
         self.dm_pins.remove(channel_id);
+        self.dm_pin_order.retain(|id| id != channel_id);
     }
 
     pub fn is_pinned(&self, channel_id: &str) -> bool {
@@ -431,6 +459,65 @@ mod tests {
         let s = OrganizationState::load(&path);
         assert!(s.is_pinned("chan1"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pins_keep_the_order_they_were_pinned_in() {
+        let mut s = OrganizationState::new();
+        s.pin_dm("ch-b".into(), None);
+        s.pin_dm("ch-a".into(), None);
+        s.pin_dm("ch-c".into(), None);
+        assert_eq!(
+            s.dm_pin_order(),
+            vec!["ch-b".to_string(), "ch-a".to_string(), "ch-c".to_string()]
+        );
+        let all: Vec<String> = ["ch-c", "ch-b", "ch-a", "ch-d"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            s.sorted_dm_channel_ids(&all),
+            vec![
+                "ch-b".to_string(),
+                "ch-a".to_string(),
+                "ch-c".to_string(),
+                "ch-d".to_string()
+            ]
+        );
+        // Unpinning removes it from the order; pinning it again adds it last.
+        s.unpin_dm("ch-a");
+        s.pin_dm("ch-a".into(), None);
+        assert_eq!(
+            s.dm_pin_order(),
+            vec!["ch-b".to_string(), "ch-c".to_string(), "ch-a".to_string()]
+        );
+    }
+
+    #[test]
+    fn pin_order_persists() {
+        let path = tmp_path();
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = OrganizationState::new();
+            s.pin_dm("ch-z".into(), None);
+            s.pin_dm("ch-a".into(), None);
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(
+            s.dm_pin_order(),
+            vec!["ch-z".to_string(), "ch-a".to_string()]
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn pins_from_before_the_order_was_recorded_still_come_first() {
+        let mut s = OrganizationState::new();
+        s.pin_dm("ch-b".into(), None);
+        // A state file written by a version without `dm_pin_order`.
+        s.dm_pin_order.clear();
+        assert_eq!(s.dm_pin_order(), vec!["ch-b".to_string()]);
     }
 
     #[test]

@@ -348,9 +348,10 @@ pub fn sidebar_in(
         });
         // Pinned DMs come first, in the order they were pinned; the rest
         // follow the configured DM sort mode.
+        let pin_order = org.dm_pin_order();
         listed.sort_by(|a, b| {
-            let a_org = org.dm_pins.keys().position(|id| id == &a.id);
-            let b_org = org.dm_pins.keys().position(|id| id == &b.id);
+            let a_org = pin_order.iter().position(|id| id == &a.id);
+            let b_org = pin_order.iter().position(|id| id == &b.id);
             match (a_org, b_org) {
                 (Some(x), Some(y)) => return x.cmp(&y),
                 (Some(_), None) => return std::cmp::Ordering::Less,
