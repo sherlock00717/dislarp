@@ -2477,3 +2477,37 @@ fn earlier_pages_past_what_is_kept_make_a_window() {
         "the newest it keeps, the window's and those behind it together"
     );
 }
+
+#[test]
+fn a_deleted_message_stays_when_the_logger_keeps_it() {
+    crate::message_logger::set(crate::message_logger::Settings {
+        on: true,
+        ..crate::message_logger::Settings::OFF
+    });
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(vec![message("3", None)]));
+    let _ = open.live(&Live::Deleted {
+        channel: "11".into(),
+        id: "3".into(),
+    });
+    // The message stays in the chat, kept as deleted.
+    assert!(open.shown.messages.contains_key(&3));
+    assert!(crate::message_logger::is_deleted("d:3"));
+}
+
+#[test]
+fn an_edited_message_keeps_its_earlier_wording() {
+    crate::message_logger::set(crate::message_logger::Settings {
+        on: true,
+        ..crate::message_logger::Settings::OFF
+    });
+    let mut open = OpenChannel::new("discord:10:11").unwrap();
+    open.loaded(Load::Latest, shown(vec![message("7", None)]));
+    let edited = Message {
+        content: "changed".into(),
+        edited: true,
+        ..message("7", None)
+    };
+    open.edited(edited);
+    assert_eq!(crate::message_logger::history("d:7"), vec!["7".to_string()]);
+}

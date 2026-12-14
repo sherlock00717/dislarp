@@ -686,7 +686,26 @@ impl OpenChannel {
         if let Live::Deleted { channel, id } = event
             && *channel == self.channel
         {
-            self.deleted.insert(id.parse().unwrap_or_default());
+            // The Message Logger may keep a deleted message in the chat.
+            let order = id.parse().unwrap_or_default();
+            let known = self.message(order);
+            let keep = match known {
+                Some(message) => {
+                    let guild = message.guild_id.as_deref().unwrap_or("");
+                    if crate::message_logger::ignores_place(guild, &self.channel) {
+                        false
+                    } else {
+                        crate::message_logger::keeps(&message.author_id, message.bot, id)
+                    }
+                }
+                None => false,
+            };
+            if keep {
+                // The row is rebuilt, so it reads as deleted.
+                self.rendered.remove(&order);
+            } else {
+                self.deleted.insert(order);
+            }
         }
         // The newest kept behind a window follow it as a closed channel's do.
         if self.latest.is_some() {
@@ -1735,6 +1754,9 @@ impl OpenChannel {
         wanted: &mut Vec<String>,
     ) -> ChatMessage {
         let me = snapshot.user_id.as_deref().unwrap_or_default();
+        if !me.is_empty() {
+            crate::message_logger::note_me(me);
+        }
         let name = |user: &str, fallback: &str| {
             discord
                 .name(&self.guild, user)
@@ -1864,7 +1886,7 @@ impl OpenChannel {
         // Discord's client: Discord has no copy to reply to, react to, pin
         // or delete.
         let shared = !message.ephemeral;
-        ChatMessage {
+        let mut row = ChatMessage {
             id,
             item: format!("d:{}", message.id),
             application_id: message.application_id.clone(),
@@ -1949,7 +1971,10 @@ impl OpenChannel {
             poll: message.poll.as_ref().map(|poll| chat_poll(poll, own)),
             voice: chat_voice(message),
             notice: chat_notice(message),
-        }
+        };
+        // A kept deleted message reads as deleted, with no controls.
+        crate::message_logger::mark(&mut row, &message.id);
+        row
     }
 
     /// When `author`'s timeout ends, for an account that may time them out;
@@ -2143,6 +2168,17 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
     match event {
         Live::Updated(message) if message.channel_id == channel => {
             let known = messages.get_mut(&message.order())?;
+            // The Message Logger keeps a message's earlier wordings.
+            let old = known.content.clone();
+            if old != message.content {
+                crate::message_logger::edited(
+                    &message.author_id,
+                    message.bot,
+                    &message.id,
+                    &old,
+                    &message.content,
+                );
+            }
             // Updates don't always carry reactions; keep the counted ones,
             // and a poll's votes unless it carries them, and the original a
             // reply answers unless it says what became of it.
@@ -2178,6 +2214,10 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
             channel: id,
             id: message,
         } if id == channel => {
+            // The Message Logger may keep the deleted message in the chat.
+            if crate::message_logger::is_deleted(message) {
+                return None;
+            }
             let order = message.parse().unwrap_or_default();
             messages.remove(&order).map(|_| order)
         }

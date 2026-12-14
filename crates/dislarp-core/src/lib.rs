@@ -33,6 +33,7 @@ mod declick;
 pub mod decode;
 #[cfg(feature = "discord")]
 mod dereverb;
+pub mod direct_file_download;
 pub mod discord;
 #[cfg(feature = "discord")]
 pub mod discord_audio;
@@ -67,10 +68,12 @@ mod matrix_video;
 #[cfg(feature = "matrix")]
 mod matrix_voice;
 pub mod mention;
+pub mod message_logger;
 pub mod meter;
 pub mod network;
 pub mod new_tags;
 pub mod noise;
+pub mod ogg_mux;
 pub mod organization;
 pub mod picture;
 #[cfg(feature = "discord")]
@@ -81,6 +84,7 @@ pub mod push_to_talk;
 pub mod ring;
 pub mod runtime;
 pub mod search_words;
+pub mod send_stickers_as_links;
 #[cfg(feature = "matrix")]
 pub mod session;
 #[cfg(feature = "discord")]
@@ -130,6 +134,11 @@ pub fn default_directory() -> anyhow::Result<std::path::PathBuf> {
 
 /// Copies a legacy data directory into the new one once, without overwriting
 /// any existing Dislarp data. Returns `Ok(true)` when a migration happened.
+///
+/// The copy is staged beside the new directory and renamed into place only
+/// once it is complete, so a failure part-way (a file it may not read, a full
+/// disk) leaves no half-migrated directory that would make the next start
+/// skip the rest.
 pub fn migrate_legacy_data_dir(
     old: &std::path::Path,
     new: &std::path::Path,
@@ -140,8 +149,27 @@ pub fn migrate_legacy_data_dir(
     if !old.exists() {
         return Ok(false);
     }
-    copy_dir_recursive(old, new)?;
-    let _ = std::fs::write(new.join(".dislarp-migrated"), b"");
+    let name = new
+        .file_name()
+        .context("the new data directory has no name")?;
+    let staging = new.with_file_name(format!(".{}-migrating", name.to_string_lossy()));
+    // A staging directory left by a failed run is replaced, never merged.
+    match std::fs::remove_dir_all(&staging) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    if let Some(parent) = new.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("could not create {}", parent.display()))?;
+    }
+    copy_dir_recursive(old, &staging)?;
+    std::fs::write(staging.join(".dislarp-migrated"), b"")
+        .with_context(|| format!("could not write to {}", staging.display()))?;
+    if let Err(error) = std::fs::rename(&staging, new) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error).with_context(|| format!("could not move {}", staging.display()));
+    }
     Ok(true)
 }
 
@@ -242,4 +270,79 @@ fn test_data_directory() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(".local")
+}
+
+#[cfg(test)]
+mod data_dir_tests {
+    use super::*;
+
+    /// A temp folder for the legacy data, and a fresh path for the new one.
+    fn paths() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf) {
+        let old = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let new = parent.path().join("new");
+        (old, parent, new)
+    }
+
+    #[test]
+    fn a_legacy_data_dir_is_moved_once() {
+        let (old, _parent, new) = paths();
+        std::fs::write(old.path().join("settings.json"), "{}").unwrap();
+        assert!(migrate_legacy_data_dir(old.path(), &new).unwrap());
+        assert!(new.join("settings.json").exists());
+        assert!(new.join(".dislarp-migrated").exists());
+        // A second call does nothing: the new data stays.
+        assert!(!migrate_legacy_data_dir(old.path(), &new).unwrap());
+    }
+
+    #[test]
+    fn a_failure_leaves_no_half_migrated_directory() {
+        let (old, _parent, new) = paths();
+        std::fs::write(old.path().join("settings.json"), "{}").unwrap();
+        // Something at the staging path that the copy can't replace.
+        let staging = new.with_file_name(".new-migrating");
+        std::fs::write(&staging, "in the way").unwrap();
+        assert!(migrate_legacy_data_dir(old.path(), &new).is_err());
+        assert!(!new.exists(), "the new directory isn't half-made");
+        assert!(staging.exists(), "and nothing was moved over the blocker");
+        // Once it's out of the way, the next start migrates everything.
+        std::fs::remove_file(&staging).unwrap();
+        assert!(migrate_legacy_data_dir(old.path(), &new).unwrap());
+        assert!(new.join("settings.json").exists());
+        assert!(!staging.exists(), "the staging copy is renamed, not left");
+    }
+
+    #[test]
+    fn a_staging_copy_left_by_an_earlier_failure_is_replaced() {
+        let (old, _parent, new) = paths();
+        std::fs::write(old.path().join("settings.json"), "{}").unwrap();
+        let staging = new.with_file_name(".new-migrating");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("junk"), "from a failure").unwrap();
+        assert!(migrate_legacy_data_dir(old.path(), &new).unwrap());
+        assert!(new.join("settings.json").exists());
+        assert!(!new.join("junk").exists(), "the stale copy wasn't merged");
+        assert!(!staging.exists());
+    }
+
+    #[test]
+    fn an_existing_new_data_is_not_overwritten() {
+        let (old, _parent, new) = paths();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(new.join("settings.json"), "mine").unwrap();
+        assert!(!migrate_legacy_data_dir(old.path(), &new).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(new.join("settings.json")).unwrap(),
+            "mine"
+        );
+    }
+
+    #[test]
+    fn a_missing_legacy_dir_moves_nothing() {
+        let (_old, _parent, new) = paths();
+        assert!(
+            !migrate_legacy_data_dir(std::path::Path::new("/nonexistent-legacy"), &new).unwrap()
+        );
+        assert!(!new.exists());
+    }
 }
