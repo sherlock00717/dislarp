@@ -841,10 +841,10 @@ pub enum PackKind {
     Keybinds,
 }
 
-/// The address of the plugin-pack index: a JSON list of
-/// `{id, name, version, kind, url, sha256?}` entries.
+/// The address of the plugin-pack index in the Dislarp repository: a JSON
+/// list of `{id, name, version, kind, url, sha256?}` entries.
 pub const PLUGIN_PACK_INDEX_URL: &str =
-    "https://raw.githubusercontent.com/yapfast/plugin-packs/main/index.json";
+    "https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json";
 
 /// The largest plugin-pack index, compressed.
 pub const MAX_INDEX_BYTES: u64 = 1024 * 1024;
@@ -1436,6 +1436,15 @@ mod tests {
         let reg = PluginRegistry::new(Some(path.clone()));
         assert!(reg.is_risky_acknowledged("send-stickers-as-links"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn plugin_index_comes_from_the_dislarp_repository() {
+        assert!(
+            PLUGIN_PACK_INDEX_URL
+                .starts_with("https://raw.githubusercontent.com/sherlock00717/dislarp/")
+        );
+        assert!(!PLUGIN_PACK_INDEX_URL.contains("yapfast"));
     }
 
     #[test]

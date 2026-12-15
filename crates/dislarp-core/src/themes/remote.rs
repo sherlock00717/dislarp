@@ -23,10 +23,11 @@ use super::MANIFEST;
 use super::check::{self, Files, LICENCE_FILES, MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_THEME_BYTES};
 use super::install::digest;
 
-/// Where the marketplace's catalog is read from: `catalog.json` in the
-/// project's yapfast/themes repository, which a theme's author asks to be
-/// listed in with a pull request (its README says how).
-pub const CATALOG_URL: &str = "https://raw.githubusercontent.com/yapfast/themes/main/catalog.json";
+/// Where the marketplace's catalog is read from: `themes/catalog.json` in the
+/// Dislarp repository, which a theme's author asks to be listed in with a
+/// pull request.
+pub const CATALOG_URL: &str =
+    "https://raw.githubusercontent.com/sherlock00717/dislarp/main/themes/catalog.json";
 
 /// The catalog version this Dislarp reads. A later one is refused whole, as
 /// its entries may mean something this build doesn't know.
@@ -538,6 +539,14 @@ mod tests {
     use crate::themes::install::{Fetched, Themes};
 
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    #[test]
+    fn the_catalog_comes_from_the_dislarp_repository() {
+        assert!(
+            CATALOG_URL.starts_with("https://raw.githubusercontent.com/sherlock00717/dislarp/")
+        );
+        assert!(!CATALOG_URL.contains("yapfast"));
+    }
 
     fn manifest(id: &str) -> String {
         format!(

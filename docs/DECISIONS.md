@@ -162,3 +162,33 @@ What was changed:
 Remaining in the PRIVACY decision: Translator and Gif Provider Switcher are
 still unimplemented and shown under Planned with no toggle (no dead control).
 They need a provider/key design and consent-before-send flow; see next tasks.
+
+### Task 5 — active upstream URLs point at dislarp (or are disabled)
+
+Status: DONE-VERIFIED (code and tests; publishing the files is an owner action)
+
+Checked:
+- Self-update feed and pages already point at `sherlock00717/dislarp`
+  (`src/update.rs:22,25`), and only a Development build looks for updates
+  (`crates/dislarp-iced/src/updates.rs:40-46`). Release builds do not.
+- Bug tracker, issue template, packaging URLs, About GitHub/website and README
+  links already point at `sherlock00717/dislarp`. Yapfast links left are
+  credits (NOTICE, About credit, opening note) and vendor README references.
+- Two active fetches still pointed at Yapfast: the theme catalog
+  (`crates/dislarp-core/src/themes/remote.rs:29`) and the plugin-pack index
+  (`crates/dislarp-core/src/plugins.rs:846`).
+
+What was changed:
+- `CATALOG_URL` is now
+  `https://raw.githubusercontent.com/sherlock00717/dislarp/main/themes/catalog.json`.
+- `PLUGIN_PACK_INDEX_URL` is now
+  `https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json`.
+- `docs/themes.md` points theme submissions at `themes/catalog.json` in
+  `sherlock00717/dislarp`.
+- Tests added: `the_catalog_comes_from_the_dislarp_repository` and
+  `plugin_index_comes_from_the_dislarp_repository` (both check the Dislarp
+  prefix and that `yapfast` is absent). They pass.
+
+Owner action (NEEDS-OWNER-TEST): the two JSON files do not exist in the
+Dislarp repository yet. Until they are published, the marketplace and online
+plugin-pack fetch show their existing fetch error, never fetch from Yapfast.

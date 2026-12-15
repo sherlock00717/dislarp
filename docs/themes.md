@@ -299,8 +299,8 @@ on one with no window (`crates/dislarp-iced/src/theme_cli.rs`):
 - `dislarp theme check FOLDER [--marketplace]` prints the checks an install
   runs, and with `--marketplace` those for a listing, and on a pass the
   `sha256` a catalog entry pins. A theme gets into the marketplace with a pull
-  request adding its entry to `catalog.json` in
-  [yapfast/themes](https://github.com/yapfast/themes), whose README says how.
+  request adding its entry to `themes/catalog.json` in
+  [sherlock00717/dislarp](https://github.com/sherlock00717/dislarp).
 - `dislarp theme install FOLDER [--data-dir PATH]` installs a checked local
   folder into the store, as Add from URL does a repository's.
 - `dislarp theme export CUSTOM-THEME FOLDER [--author NAME] [--data-dir PATH]`
