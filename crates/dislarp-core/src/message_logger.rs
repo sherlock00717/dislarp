@@ -17,7 +17,7 @@ pub const CAP: usize = 2000;
 pub const MOST_EDITS: usize = 20;
 
 /// What the plugin's page says.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Settings {
     /// The plugin is on at all.
     pub on: bool,

@@ -123,3 +123,42 @@ What was changed:
   iced `risky_overrides_need_enabled_and_acknowledged` and
   `risky_plugin_enable_asks_with_a_warning_dialog` (dialog text, Cancel,
   Enable anyway, save, restart). All pass.
+
+### Task 4 — PRIVACY plugins: consent, disclosure, limits, clear-all, saved switches
+
+Status: DONE-VERIFIED
+
+What was wrong:
+- Message Logger could be turned on with no consent dialog and no disclosed
+  limits; its ignore-bots/ignore-own switches and ignore lists could not be set.
+- Message Logger's switches and Send Stickers As Links' switches were only in
+  memory, so a restart lost them while the plugin toggle stayed on.
+- Turning Send Stickers As Links on in the UI did not set its runtime flag
+  until the next restart.
+
+What was changed:
+- `crates/dislarp-iced/src/settings/plugins.rs` and `settings/mod.rs`: enabling
+  a Privacy-class plugin opens a consent dialog. For Message Logger it states
+  that deleted messages and earlier edits stay in memory on this device only,
+  nothing is sent to Discord, and the limits are 2000 messages with 20 earlier
+  wordings each, until Dislarp closes or the log is cleared. Cancel leaves it
+  off; Enable turns it on.
+- The Message Logger section of the Plugins page now shows the disclosure and
+  current kept count, switches for Ignore bots and Ignore your own messages,
+  ID fields for ignored people, channels and servers, and a Clear kept
+  messages button with a visible result note.
+- `crates/dislarp-core/src/message_logger.rs`: `Settings` is Serialize and
+  Deserialize. `crates/dislarp-iced/src/layout.rs` keeps `message_logger` and
+  `send_stickers_as_links` settings in `layout.json`.
+- `crates/dislarp-iced/src/plugins.rs` (`apply_saved_plugin_settings`), called
+  from `app/mod.rs` at startup, restores both; the logger's `on` follows the
+  saved plugin state. Message Logger and Send Stickers As Links switches save
+  on every change. Enabling or disabling Send Stickers As Links syncs its
+  runtime flag at once.
+- Tests: `privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log`,
+  `send_stickers_switches_survive_a_restart`,
+  `saved_plugin_settings_restore_with_plugin_state`. All pass.
+
+Remaining in the PRIVACY decision: Translator and Gif Provider Switcher are
+still unimplemented and shown under Planned with no toggle (no dead control).
+They need a provider/key design and consent-before-send flow; see next tasks.

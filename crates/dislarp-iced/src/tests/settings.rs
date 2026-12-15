@@ -2672,3 +2672,112 @@ fn risky_plugin_enable_asks_with_a_warning_dialog() {
     dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
     dislarp_core::send_stickers_as_links::set_enabled(false);
 }
+
+/// Enabling a privacy plugin (Message Logger) asks for consent and discloses
+/// what it keeps; its switches and ignore lists are saved and restored; the
+/// clear button empties the log.
+#[test]
+fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    interact(&mut app, |ui| {
+        ui.click("Message Logger")
+            .expect("the Message Logger switch");
+    });
+    assert!(!app.plugins.is_enabled("message-logger"));
+    assert!(!dislarp_core::message_logger::settings().on);
+    assert!(shows(&app, "Enable Message Logger?"));
+    assert!(shows(
+        &app,
+        "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("message-logger"));
+    assert!(!shows(&app, "Enable Message Logger?"));
+    interact(&mut app, |ui| {
+        ui.click("Message Logger")
+            .expect("the Message Logger switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable").expect("the dialog's Enable");
+    });
+    assert!(app.plugins.is_enabled("message-logger"));
+    assert!(dislarp_core::message_logger::settings().on);
+    interact(&mut app, |ui| {
+        ui.click("Ignore bots").expect("the Ignore bots switch");
+    });
+    assert!(dislarp_core::message_logger::settings().ignore_bots);
+    assert_eq!(stored(&folder)["message_logger"]["ignore_bots"], true);
+    interact(&mut app, |ui| {
+        ui.click("Ignored people (IDs)")
+            .expect("the ignored people field");
+        ui.typewrite("12, 34");
+    });
+    assert_eq!(
+        dislarp_core::message_logger::settings().ignore_people,
+        vec!["12".to_string(), "34".to_string()]
+    );
+    // A kept message is cleared by the button.
+    dislarp_core::message_logger::note_me("me");
+    assert!(dislarp_core::message_logger::keeps("alice", false, "m1"));
+    assert_eq!(dislarp_core::message_logger::len(), 1);
+    interact(&mut app, |ui| {
+        ui.click("Clear kept messages").expect("the clear button");
+    });
+    assert_eq!(dislarp_core::message_logger::len(), 0);
+    assert!(shows(&app, "Cleared the Message Logger's kept messages."));
+    let mut reopened = start(&folder, true);
+    let restored = dislarp_core::message_logger::settings();
+    assert!(restored.on, "the plugin is still on after a restart");
+    assert!(restored.ignore_bots, "the Ignore bots switch is restored");
+    assert_eq!(
+        restored.ignore_people,
+        vec!["12".to_string(), "34".to_string()],
+        "the ignored people list is restored"
+    );
+    // Leave the shared Logger state off for the tests beside this one.
+    reopened.plugins.disable("message-logger").unwrap();
+    dislarp_core::message_logger::set(dislarp_core::message_logger::Settings::OFF);
+    dislarp_core::message_logger::note_me("");
+    dislarp_core::message_logger::clear();
+}
+
+/// The Send Stickers As Links switches are saved and restored after a
+/// restart, and the plugin follows its risky acknowledgement.
+#[test]
+fn send_stickers_switches_survive_a_restart() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    interact(&mut app, |ui| {
+        ui.click("Send Stickers As Links")
+            .expect("the Send Stickers As Links switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable anyway")
+            .expect("the dialog's Enable anyway");
+    });
+    assert!(app.plugins.is_enabled("send-stickers-as-links"));
+    assert!(dislarp_core::send_stickers_as_links::enabled());
+    interact(&mut app, |ui| {
+        ui.click("Send links directly")
+            .expect("the Send links directly switch");
+    });
+    assert!(dislarp_core::send_stickers_as_links::settings().send_directly);
+    assert_eq!(
+        stored(&folder)["send_stickers_as_links"]["send_directly"],
+        true
+    );
+    let mut reopened = start(&folder, true);
+    assert!(reopened.plugins.is_enabled("send-stickers-as-links"));
+    assert!(dislarp_core::send_stickers_as_links::enabled());
+    assert!(
+        dislarp_core::send_stickers_as_links::settings().send_directly,
+        "the switch is restored"
+    );
+    // Leave the shared state off for the tests beside this one.
+    reopened.plugins.disable("send-stickers-as-links").unwrap();
+    dislarp_core::send_stickers_as_links::set(Default::default());
+    dislarp_core::send_stickers_as_links::set_enabled(false);
+}

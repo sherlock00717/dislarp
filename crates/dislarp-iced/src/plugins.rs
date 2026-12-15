@@ -42,6 +42,24 @@ pub fn fake_nitro_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) 
     ));
 }
 
+/// Apply the saved plugin sub-settings from layout at startup: the Message
+/// Logger switches (its on/off follows the saved plugin state) and the Send
+/// Stickers As Links switches.
+pub fn apply_saved_plugin_settings(
+    layout: &crate::layout::Layout,
+    plugins: &dislarp_core::plugins::PluginRegistry,
+) {
+    let mut logger = layout
+        .message_logger
+        .clone()
+        .unwrap_or(dislarp_core::message_logger::Settings::OFF);
+    logger.on = plugins.is_enabled("message-logger");
+    dislarp_core::message_logger::set(logger);
+    if let Some(settings) = &layout.send_stickers_as_links {
+        dislarp_core::send_stickers_as_links::set(settings.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +168,36 @@ mod tests {
         // Leave the shared overrides off for the tests beside this one.
         dislarp_core::plugins::fake_nitro::set_fake_nitro(false);
         dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
+        dislarp_core::send_stickers_as_links::set_enabled(false);
+    }
+
+    #[test]
+    fn saved_plugin_settings_restore_with_plugin_state() {
+        let mut reg = registry();
+        let mut logger = dislarp_core::message_logger::Settings::OFF;
+        logger.ignore_bots = true;
+        let sticker_settings = dislarp_core::send_stickers_as_links::Settings {
+            send_directly: true,
+            ..Default::default()
+        };
+        let mut layout = crate::layout::Layout::default();
+        layout.message_logger = Some(logger);
+        layout.send_stickers_as_links = Some(sticker_settings);
+        apply_saved_plugin_settings(&layout, &reg);
+        // The plugin is off in the registry, so the logger is off even though
+        // its switches came back.
+        assert!(dislarp_core::message_logger::settings().ignore_bots);
+        assert!(!dislarp_core::message_logger::settings().on);
+        assert!(dislarp_core::send_stickers_as_links::settings().send_directly);
+        reg.enable("message-logger").unwrap();
+        apply_saved_plugin_settings(&layout, &reg);
+        assert!(dislarp_core::message_logger::settings().on);
+        reg.disable("message-logger").unwrap();
+        apply_saved_plugin_settings(&layout, &reg);
+        assert!(!dislarp_core::message_logger::settings().on);
+        // Leave the shared settings at defaults for the tests beside this one.
+        dislarp_core::message_logger::set(dislarp_core::message_logger::Settings::OFF);
+        dislarp_core::send_stickers_as_links::set(Default::default());
         dislarp_core::send_stickers_as_links::set_enabled(false);
     }
 }

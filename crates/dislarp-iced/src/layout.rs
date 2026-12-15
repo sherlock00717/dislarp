@@ -166,6 +166,10 @@ pub struct Layout {
     /// Server folders and DM pins/categories (local-only organization).
     #[serde(default)]
     pub organization: dislarp_core::organization::OrganizationState,
+    /// Message Logger switches, restored at startup.
+    pub message_logger: Option<dislarp_core::message_logger::Settings>,
+    /// Send Stickers As Links switches, restored at startup.
+    pub send_stickers_as_links: Option<dislarp_core::send_stickers_as_links::Settings>,
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,

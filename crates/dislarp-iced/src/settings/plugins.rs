@@ -25,6 +25,13 @@ pub enum Event {
     /// The risky-plugin warning dialog's answers.
     RiskyConfirm,
     RiskyCancel,
+    /// The privacy-plugin consent dialog's answers.
+    PrivacyConfirm,
+    PrivacyCancel,
+    /// A Message Logger ignore-list field changed.
+    MessageLoggerList(String, String),
+    /// Clear the Message Logger's kept messages.
+    ClearMessageLogger,
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
@@ -48,6 +55,8 @@ fn message_logger_setting(
         "keep_deleted" => settings.keep_deleted = on,
         "keep_edits" => settings.keep_edits = on,
         "collapse" => settings.collapse = on,
+        "ignore_bots" => settings.ignore_bots = on,
+        "ignore_own" => settings.ignore_own = on,
         _ => return None,
     }
     Some(settings)
@@ -85,13 +94,19 @@ impl Settings {
                 // A Risky plugin needs the warning dialog first: never enable
                 // it silently. Its answer acknowledges, then enables.
                 if on {
-                    let risky = cx
+                    let class = cx
                         .plugins
                         .list()
                         .iter()
-                        .any(|m| m.id == id && m.class == PluginClass::Risky);
-                    if risky && !cx.plugins.is_risky_acknowledged(&id) {
+                        .find(|m| m.id == id)
+                        .map(|m| m.class);
+                    if class == Some(PluginClass::Risky) && !cx.plugins.is_risky_acknowledged(&id) {
                         self.plugin_risky_pending = Some(id);
+                        cx.touch();
+                        return Task::none();
+                    }
+                    if class == Some(PluginClass::Privacy) {
+                        self.plugin_privacy_pending = Some(id);
                         cx.touch();
                         return Task::none();
                     }
@@ -107,6 +122,30 @@ impl Settings {
                 } else if let Err(e) = cx.plugins.disable(&id) {
                     tracing::warn!(%e, plugin = %id, "plugin disable failed");
                 }
+                crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
+                if id == "message-logger" {
+                    let settings = dislarp_core::message_logger::settings();
+                    cx.layout.message_logger = Some(settings.clone());
+                    cx.keep("message_logger", &settings);
+                }
+            }
+            Event::PrivacyConfirm => {
+                if let Some(id) = self.plugin_privacy_pending.take() {
+                    if let Err(e) = cx.plugins.enable(&id) {
+                        tracing::warn!(%e, plugin = %id, "plugin enable failed");
+                        self.plugin_import_error = Some(e);
+                    } else {
+                        self.plugin_import_error = None;
+                        if id == "message-logger" {
+                            let settings = dislarp_core::message_logger::settings();
+                            cx.layout.message_logger = Some(settings.clone());
+                            cx.keep("message_logger", &settings);
+                        }
+                    }
+                }
+            }
+            Event::PrivacyCancel => {
+                self.plugin_privacy_pending = None;
             }
             Event::RiskyConfirm => {
                 if let Some(id) = self.plugin_risky_pending.take() {
@@ -117,6 +156,7 @@ impl Settings {
                         self.plugin_import_error = Some(e);
                     } else {
                         self.plugin_import_error = None;
+                        crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
                     }
                 }
             }
@@ -125,18 +165,41 @@ impl Settings {
             }
             Event::MessageLoggerSetting(setting, on) => {
                 if let Some(settings) = message_logger_setting(&setting, on) {
-                    dislarp_core::message_logger::set(settings);
+                    dislarp_core::message_logger::set(settings.clone());
+                    cx.layout.message_logger = Some(settings.clone());
+                    cx.keep("message_logger", &settings);
                 }
+            }
+            Event::MessageLoggerList(which, value) => {
+                let ids = dislarp_core::message_logger::Settings::ids(&value);
+                let mut settings = dislarp_core::message_logger::settings();
+                match which.as_str() {
+                    "people" => settings.ignore_people = ids,
+                    "channels" => settings.ignore_channels = ids,
+                    "servers" => settings.ignore_servers = ids,
+                    _ => {}
+                }
+                dislarp_core::message_logger::set(settings.clone());
+                cx.layout.message_logger = Some(settings.clone());
+                cx.keep("message_logger", &settings);
+            }
+            Event::ClearMessageLogger => {
+                dislarp_core::message_logger::clear();
+                self.plugin_note = Some("Cleared the Message Logger's kept messages.".to_string());
             }
             Event::SendStickersAsLinksSetting(setting, on) => {
                 if let Some(settings) = send_stickers_as_links_setting(&setting, on) {
-                    dislarp_core::send_stickers_as_links::set(settings);
+                    dislarp_core::send_stickers_as_links::set(settings.clone());
+                    cx.layout.send_stickers_as_links = Some(settings.clone());
+                    cx.keep("send_stickers_as_links", &settings);
                 }
             }
             Event::SendStickersAsLinksStickerSize(size) => {
                 let mut settings = dislarp_core::send_stickers_as_links::settings();
                 settings.sticker_size = size;
-                dislarp_core::send_stickers_as_links::set(settings);
+                dislarp_core::send_stickers_as_links::set(settings.clone());
+                cx.layout.send_stickers_as_links = Some(settings.clone());
+                cx.keep("send_stickers_as_links", &settings);
             }
             Event::ImportFile => {
                 return Task::perform(
@@ -588,14 +651,29 @@ impl<'a> Page<'a> {
                 // settings.
                 if m.id == "message-logger" {
                     let settings = dislarp_core::message_logger::settings();
+                    parts.push(
+                        text(format!(
+                            "Keeps deleted messages and earlier edits in memory on this device only. Nothing is sent off this device. Holds at most {} messages, with at most {} earlier wordings each, until Dislarp closes or you clear the log. Kept now: {}.",
+                            dislarp_core::message_logger::CAP,
+                            dislarp_core::message_logger::MOST_EDITS,
+                            dislarp_core::message_logger::len()
+                        ))
+                        .size(12)
+                        .color(theme.muted)
+                        .into(),
+                    );
                     for (setting, label) in [
                         ("keep_deleted", "Keep deleted messages"),
                         ("keep_edits", "Keep edit history"),
                         ("collapse", "Collapse kept deleted messages"),
+                        ("ignore_bots", "Ignore bots"),
+                        ("ignore_own", "Ignore your own messages"),
                     ] {
                         let value = match setting {
                             "keep_deleted" => settings.keep_deleted,
                             "keep_edits" => settings.keep_edits,
+                            "ignore_bots" => settings.ignore_bots,
+                            "ignore_own" => settings.ignore_own,
                             _ => settings.collapse,
                         };
                         parts.push(
@@ -609,6 +687,38 @@ impl<'a> Page<'a> {
                             .description("Message Logger")
                             .view(self.cx.look),
                         );
+                    }
+                    for (which, label, values) in [
+                        ("people", "Ignored people (IDs)", &settings.ignore_people),
+                        (
+                            "channels",
+                            "Ignored channels (IDs)",
+                            &settings.ignore_channels,
+                        ),
+                        ("servers", "Ignored servers (IDs)", &settings.ignore_servers),
+                    ] {
+                        let joined = values.join(", ");
+                        let which = which.to_string();
+                        parts.push(
+                            text_input(label, &joined)
+                                .on_input(move |value| {
+                                    crate::app::settings(SettingsEvent::Plugins(
+                                        Event::MessageLoggerList(which.clone(), value),
+                                    ))
+                                })
+                                .padding(6)
+                                .into(),
+                        );
+                    }
+                    parts.push(
+                        button(text("Clear kept messages").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::ClearMessageLogger,
+                            )))
+                            .into(),
+                    );
+                    if let Some(note) = &self.s.plugin_note {
+                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
                     }
                 }
                 if m.id == "send-stickers-as-links" {

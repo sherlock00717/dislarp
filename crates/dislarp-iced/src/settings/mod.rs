@@ -263,6 +263,10 @@ pub struct Settings {
     pub plugin_path: String,
     /// A Risky plugin waiting for the warning dialog's answer.
     pub plugin_risky_pending: Option<String>,
+    /// A Privacy plugin waiting for the consent dialog's answer.
+    pub plugin_privacy_pending: Option<String>,
+    /// A short note from the Plugins page, such as a cleared log.
+    pub plugin_note: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -784,6 +788,52 @@ impl<'a> Page<'a> {
                 body.into(),
                 width,
                 crate::app::settings(Event::Plugins(plugins::Event::RiskyCancel)),
+            ));
+        }
+        if let Some(id) = settings.plugin_privacy_pending.as_deref()
+            && let Some(manifest) = self.cx.plugins.list().into_iter().find(|m| m.id == id)
+        {
+            let disclosure = if manifest.id == "message-logger" {
+                "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
+            } else {
+                "This privacy plugin is off by default. It keeps its data on this device, and asks for consent before any content leaves the machine."
+            };
+            let body = column![
+                text(format!("Enable {}?", manifest.name))
+                    .size(20)
+                    .font(BOLD)
+                    .color(theme.text),
+                text(disclosure).size(15).color(theme.secondary),
+                row![
+                    Space::new().width(Length::Fill),
+                    controls::action(
+                        theme,
+                        "Cancel",
+                        controls::Kind::Ghost,
+                        Some(crate::app::settings(Event::Plugins(
+                            plugins::Event::PrivacyCancel
+                        ))),
+                    ),
+                    controls::action(
+                        theme,
+                        "Enable",
+                        controls::Kind::Primary,
+                        Some(crate::app::settings(Event::Plugins(
+                            plugins::Event::PrivacyConfirm
+                        ))),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12)
+            .padding(20);
+            let width = (self.cx.look.window.width - 32.0).min(480.0);
+            layers.push(crate::dialog::dialog(
+                theme,
+                body.into(),
+                width,
+                crate::app::settings(Event::Plugins(plugins::Event::PrivacyCancel)),
             ));
         }
         if layers.len() == 1 {
