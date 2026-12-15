@@ -180,9 +180,11 @@ mod tests {
             send_directly: true,
             ..Default::default()
         };
-        let mut layout = crate::layout::Layout::default();
-        layout.message_logger = Some(logger);
-        layout.send_stickers_as_links = Some(sticker_settings);
+        let layout = crate::layout::Layout {
+            message_logger: Some(logger),
+            send_stickers_as_links: Some(sticker_settings),
+            ..Default::default()
+        };
         apply_saved_plugin_settings(&layout, &reg);
         // The plugin is off in the registry, so the logger is off even though
         // its switches came back.
