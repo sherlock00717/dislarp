@@ -174,6 +174,8 @@ pub struct Layout {
     pub translator: Option<dislarp_core::translator::Settings>,
     /// GIF Provider Switcher provider, key and timeout, restored at startup.
     pub gif_provider: Option<dislarp_core::gif_provider::Settings>,
+    /// Voice Messages maximum length, restored at startup.
+    pub voice_messages: Option<dislarp_core::voice_messages::Settings>,
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,

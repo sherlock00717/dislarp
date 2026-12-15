@@ -3037,6 +3037,116 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
 }
 
 #[test]
+fn voice_messages_consent_settings_and_visible_errors() {
+    let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 3400.0;
+    crate::window_bar::fit_window(&mut app);
+    assert!(shows(
+        &app,
+        "Enable the Voice Messages plugin to record and send voice messages."
+    ));
+    // Off by default; enabling asks for consent and discloses what leaves the device.
+    interact(&mut app, |ui| {
+        ui.click("Voice Messages")
+            .expect("the Voice Messages switch");
+    });
+    assert!(!app.plugins.is_enabled("voice-messages"));
+    assert!(!dislarp_core::voice_messages::enabled());
+    assert!(shows(&app, "Enable Voice Messages?"));
+    assert!(shows(
+        &app,
+        "Voice Messages lets you record from your microphone and send the recording to Discord as a voice message. The plugin is off by default. While you record, audio stays in memory on this device and is never saved to disk; pressing Send uploads the Ogg/Opus recording and its waveform to Discord only, and Cancel or closing the recording discards it. Only the maximum recording length is saved in layout.json on this device; recordings stop at that length and at most 8 MiB."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("voice-messages"));
+    assert!(!dislarp_core::voice_messages::enabled());
+    assert!(!shows(&app, "Enable Voice Messages?"));
+    // Confirm enables the plugin and its core hook.
+    interact(&mut app, |ui| {
+        ui.click("Voice Messages")
+            .expect("the Voice Messages switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable").expect("the dialog's Enable");
+    });
+    assert!(app.plugins.is_enabled("voice-messages"));
+    assert!(dislarp_core::voice_messages::enabled());
+    // A maximum outside 5-600 is refused with a visible note and not saved.
+    interact(&mut app, |ui| {
+        let mut found = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::TextInput {
+                state,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && state.text() == "120"
+            {
+                found = Some(bounds.center());
+            }
+            None::<()>
+        });
+        let at = found.expect("the voice message maximum field");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+        ui.typewrite("0");
+    });
+    assert!(shows(
+        &app,
+        "Maximum voice message length must be between 5 and 600 seconds."
+    ));
+    assert!(stored(&folder)["voice_messages"].is_null());
+    // Clearing saves the default maximum and says so.
+    interact(&mut app, |ui| {
+        ui.click("Clear saved voice message settings")
+            .expect("the clear button");
+    });
+    assert!(shows(&app, "Cleared the saved voice message settings."));
+    assert_eq!(stored(&folder)["voice_messages"]["max_duration_secs"], 120);
+    // A custom saved length restores on the next start, along with the toggle.
+    dislarp_core::voice_messages::set(dislarp_core::voice_messages::Settings {
+        max_duration_secs: 45,
+    })
+    .unwrap();
+    app.layout.voice_messages = Some(dislarp_core::voice_messages::Settings {
+        max_duration_secs: 45,
+    });
+    crate::layout::store(
+        app.client.root(),
+        "voice_messages",
+        dislarp_core::voice_messages::Settings {
+            max_duration_secs: 45,
+        },
+    );
+    crate::layout::flush(folder.path());
+    let reopened = start(&folder, true);
+    assert!(reopened.plugins.is_enabled("voice-messages"));
+    assert_eq!(
+        reopened
+            .layout
+            .voice_messages
+            .expect("the Voice Messages settings restore")
+            .max_duration_secs,
+        45
+    );
+    assert_eq!(
+        dislarp_core::voice_messages::settings().max_duration_secs,
+        45
+    );
+    assert!(dislarp_core::voice_messages::enabled());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+}
+
+#[test]
 fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
     use crate::settings::plugins::Event as PluginEvent;
     use dislarp_core::plugins::{PackKind, PluginPackIndexEntry};

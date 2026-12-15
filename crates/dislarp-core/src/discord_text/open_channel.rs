@@ -30,7 +30,16 @@ pub(super) struct Pending {
     pub(super) options: SendOptions,
     /// Files sent with it.
     pub(super) files: Vec<PendingFile>,
+    /// The recording sent with it, for a voice message.
+    pub(super) voice: Option<PendingVoice>,
     pub(super) failed: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct PendingVoice {
+    pub(super) ogg: Vec<u8>,
+    pub(super) duration_ms: u64,
+    pub(super) waveform: Vec<u8>,
 }
 
 pub(super) struct PendingFile {
@@ -842,9 +851,48 @@ impl OpenChannel {
             reply,
             options,
             files,
+            voice: None,
             failed: false,
         });
         self.start_send(discord, done, &nonce);
+    }
+
+    /// Shows a voice message at once and sends it in the background.
+    pub fn send_voice(
+        &mut self,
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        ogg: Vec<u8>,
+        duration_ms: u64,
+        waveform: Vec<u8>,
+        silent: bool,
+    ) -> Result<(), &'static str> {
+        if ogg.is_empty() || duration_ms == 0 {
+            return Err("Dislarp could not prepare the voice message.");
+        }
+        if waveform.is_empty() || waveform.len() > 256 {
+            return Err("Dislarp could not prepare the voice message's waveform.");
+        }
+        let nonce = dislarp_discord::message::nonce();
+        self.sent.insert(nonce.clone());
+        self.pending.push(Pending {
+            nonce: nonce.clone(),
+            body: String::new(),
+            reply: None,
+            options: SendOptions {
+                quiet_reply: false,
+                silent,
+            },
+            files: Vec::new(),
+            voice: Some(PendingVoice {
+                ogg,
+                duration_ms,
+                waveform,
+            }),
+            failed: false,
+        });
+        self.start_send(discord, done, &nonce);
+        Ok(())
     }
 
     fn start_send(&mut self, discord: &Discord, done: &UnboundedSender<Done>, nonce: &str) {
@@ -869,8 +917,25 @@ impl OpenChannel {
             .iter()
             .map(|file| (file.path.clone(), file.name.clone(), file.spoiler))
             .collect();
+        let voice = pending.voice.clone();
         tokio::spawn(async move {
             let result = async {
+                if let Some(voice) = voice {
+                    return discord
+                        .send_voice(
+                            &guild,
+                            &channel,
+                            dislarp_discord::service::VoiceUpload {
+                                nonce: &nonce,
+                                silent: options.silent,
+                                ogg: voice.ogg,
+                                duration_secs: voice.duration_ms as f64 / 1000.0,
+                                waveform: voice.waveform,
+                            },
+                        )
+                        .await
+                        .map_err(|error| error.to_string());
+                }
                 let mut read = Vec::with_capacity(files.len());
                 for (path, name, spoiler) in files {
                     let data = tokio::fs::read(&path)
@@ -1714,10 +1779,32 @@ impl OpenChannel {
                         tag: discord::server_tag(discord.server_tag(&original.author_id)),
                     })
                 }),
+                voice: pending
+                    .voice
+                    .as_ref()
+                    .map(|voice| crate::chat::VoiceMessage {
+                        duration_ms: voice.duration_ms,
+                        waveform: voice.waveform.clone().into(),
+                    }),
                 attachments: pending
-                    .files
+                    .voice
                     .iter()
-                    .map(|file| Attachment {
+                    .map(|voice| Attachment {
+                        name: "voice-message.ogg".into(),
+                        size: Some(voice.ogg.len() as u64),
+                        image: false,
+                        dimensions: None,
+                        preview: None,
+                        preview_failed: false,
+                        placement: Placement::Message,
+                        gif: None,
+                        url: None,
+                        spoiler: false,
+                        video: false,
+                        audio: true,
+                        description: None,
+                    })
+                    .chain(pending.files.iter().map(|file| Attachment {
                         name: file.name.clone(),
                         size: Some(file.size),
                         image: false,
@@ -1731,7 +1818,7 @@ impl OpenChannel {
                         video: false,
                         audio: false,
                         description: None,
-                    })
+                    }))
                     .collect(),
                 ..Default::default()
             }));

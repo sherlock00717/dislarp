@@ -50,6 +50,87 @@ fn window_key(app: &mut crate::app::App, key: keyboard::Key) {
 }
 
 #[test]
+fn voice_message_button_records_cancels_and_sends_in_the_composer() {
+    use dislarp_core::{
+        application::{Action, Navigation},
+        dislarp_discord::ready::permission,
+    };
+    let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    dislarp_core::silence_audio();
+    let room = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server(permission::ATTACH_FILES, |_, _| {});
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client.dispatch(Action::SelectRoom(room.into()));
+    app.client.apply(dislarp_core::chat::Event::Timeline {
+        room: room.into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    // Off by default, the microphone button is hidden.
+    assert!(!crate::composer::composer_look(app.ctx()).voice);
+    app.plugins.enable("voice-messages").unwrap();
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    assert!(crate::composer::composer_look(app.ctx()).voice);
+    let notice_before = app.client.state().notice.clone();
+    // Starting shows the recording bubble with Cancel and Send.
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
+    assert!(app.composer.recorder.is_some());
+    assert!(app.composer.capture.is_some());
+    assert!(shows(&app, "Cancel"));
+    assert!(shows(&app, "Send"));
+    // Cancel stops it without sending or showing an error.
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the recording bubble's Cancel");
+    });
+    assert!(app.composer.recorder.is_none());
+    assert!(app.composer.capture.is_none());
+    assert!(app.client.state().sending.is_none());
+    assert_eq!(app.client.state().notice, notice_before);
+    // Sending too soon shows the core's validation error.
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the recording bubble's Send");
+    });
+    assert!(app.composer.recorder.is_none());
+    assert_eq!(
+        app.client.state().notice.as_deref(),
+        Some("Record at least 0.1 seconds of audio first.")
+    );
+    // A real capture of the silent stand-in becomes a voice-message send.
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the recording bubble's Send");
+    });
+    assert!(app.composer.recorder.is_none());
+    assert!(app.composer.capture.is_none());
+    // The test window has no backend session, so the send effect reaches the
+    // backend and fails there (clearing the sending flag): it passed the
+    // plugin, length and permission checks and became a voice-message command.
+    assert_eq!(
+        app.client.state().sending.as_deref(),
+        None,
+        "the send was accepted and handed to the backend"
+    );
+    assert_ne!(
+        app.client.state().notice.as_deref(),
+        Some("Record at least 0.1 seconds of audio first.")
+    );
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+}
+
+#[test]
 fn shift_enter_breaks_the_line_and_enter_sends_both() {
     let (mut app, _folder) = preview();
     interact(&mut app, |ui| {

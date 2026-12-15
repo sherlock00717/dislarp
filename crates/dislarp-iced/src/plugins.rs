@@ -52,6 +52,11 @@ pub fn gif_provider_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry
     dislarp_core::gif_provider::set_enabled(plugins.is_enabled("gif-provider-switcher"));
 }
 
+/// Set the Voice Messages plugin's enabled state from the registry.
+pub fn voice_messages_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::voice_messages::set_enabled(plugins.is_enabled("voice-messages"));
+}
+
 /// Apply the saved plugin sub-settings from layout at startup: the Message
 /// Logger switches (its on/off follows the saved plugin state), the Send
 /// Stickers As Links switches, and the Translator settings and enabled state.
@@ -74,8 +79,14 @@ pub fn apply_saved_plugin_settings(
     if let Some(settings) = &layout.gif_provider {
         dislarp_core::gif_provider::set(settings.clone());
     }
+    if let Some(settings) = &layout.voice_messages
+        && let Err(error) = dislarp_core::voice_messages::set(*settings)
+    {
+        tracing::warn!(%error, "could not apply saved voice message settings");
+    }
     translator_from_plugins(plugins);
     gif_provider_from_plugins(plugins);
+    voice_messages_from_plugins(plugins);
 }
 
 /// Tests that change the shared Translator settings take this lock so the
@@ -87,6 +98,11 @@ pub(crate) static TRANSLATOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex:
 /// so the settings page test beside them sees its own values.
 #[cfg(test)]
 pub(crate) static GIF_PROVIDER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Tests that change the shared Voice Messages settings take this lock so
+/// the settings page test beside them sees its own values.
+#[cfg(test)]
+pub(crate) static VOICE_MESSAGES_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -111,6 +127,34 @@ mod tests {
         assert!(strip_tracking_from_plugins(&reg));
         reg.disable("clear-urls").unwrap();
         assert!(!strip_tracking_from_plugins(&reg));
+    }
+
+    #[test]
+    fn voice_messages_settings_and_enabled_state_restore() {
+        let _guard = VOICE_MESSAGES_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reg = registry();
+        let saved = dislarp_core::voice_messages::Settings {
+            max_duration_secs: 45,
+        };
+        let layout = crate::layout::Layout {
+            voice_messages: Some(saved),
+            ..Default::default()
+        };
+        let _ =
+            dislarp_core::voice_messages::set(dislarp_core::voice_messages::Settings::default());
+        dislarp_core::voice_messages::set_enabled(false);
+        apply_saved_plugin_settings(&layout, &reg);
+        assert_eq!(dislarp_core::voice_messages::settings(), saved);
+        assert!(!dislarp_core::voice_messages::enabled());
+        reg.enable("voice-messages").unwrap();
+        voice_messages_from_plugins(&reg);
+        assert!(dislarp_core::voice_messages::enabled());
+        reg.disable("voice-messages").unwrap();
+        voice_messages_from_plugins(&reg);
+        assert!(!dislarp_core::voice_messages::enabled());
+        dislarp_core::voice_messages::clear_settings();
     }
 
     #[test]

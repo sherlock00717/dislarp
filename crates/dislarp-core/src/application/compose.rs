@@ -463,6 +463,98 @@ impl Application {
         effects
     }
 
+    /// Sends a recorded voice message in the selected Discord conversation.
+    /// Refuses visibly when the plugin is off, the room can't take
+    /// attachments, the recording is too short or long, or another send is
+    /// still under way.
+    pub(super) fn send_voice(&mut self, samples: Vec<f32>) -> Vec<Effect> {
+        if !crate::voice_messages::enabled() {
+            self.state.notice = Some("Enable the Voice Messages plugin first.".into());
+            return vec![];
+        }
+        let Some(id) = self.state.selected.clone() else {
+            self.state.notice =
+                Some("Choose a Discord conversation to send a voice message.".into());
+            return vec![];
+        };
+        if Network::of(&id) != Network::Discord {
+            self.state.notice =
+                Some("Voice messages can be sent in Discord conversations only.".into());
+            return vec![];
+        }
+        if !self.state.can_write_in(&id) || self.state.sending.is_some() {
+            self.state.notice = Some("You can't send a voice message here right now.".into());
+            return vec![];
+        }
+        if !self
+            .state
+            .rooms
+            .iter()
+            .any(|room| room.id == id && room.can_attach)
+        {
+            self.state.notice = Some("You don't have permission to attach files here.".into());
+            return vec![];
+        }
+        if self.slowmode_holds(&id) {
+            return vec![];
+        }
+        let prepared = match crate::voice_messages::prepare(&samples) {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.state.notice = Some(error);
+                return vec![];
+            }
+        };
+        self.state.notice = None;
+        if self.state.preview {
+            let item = uuid::Uuid::new_v4().to_string();
+            let messages = self.samples.entry(id.clone()).or_default();
+            messages.push(Arc::new(ChatMessage {
+                id: item.clone(),
+                item,
+                author: "You".into(),
+                sender: "You".into(),
+                own: true,
+                voice: Some(chat::VoiceMessage {
+                    duration_ms: prepared.duration_ms,
+                    waveform: prepared.waveform.clone().into(),
+                }),
+                attachments: vec![chat::Attachment {
+                    name: "voice-message.ogg".into(),
+                    size: Some(prepared.ogg.len() as u64),
+                    image: false,
+                    dimensions: None,
+                    preview: None,
+                    preview_failed: false,
+                    placement: chat::Placement::Message,
+                    spoiler: false,
+                    video: false,
+                    audio: true,
+                    gif: None,
+                    url: None,
+                    description: None,
+                }],
+                ..sample_actions()
+            }));
+            self.state.messages = Arc::new(messages.clone());
+            return vec![];
+        }
+        self.state.sending = Some(id.clone());
+        let mut effects = if self.state.selected.as_ref() == Some(&id) {
+            self.jump_to_present()
+        } else {
+            vec![]
+        };
+        effects.push(Effect::Backend(Command::SendVoice {
+            room: id,
+            ogg: prepared.ogg,
+            duration_ms: prepared.duration_ms,
+            waveform: prepared.waveform,
+            silent: false,
+        }));
+        effects
+    }
+
     /// Adds files to the selected room's next message, saying why any can't go.
     pub(super) fn stage(&mut self, paths: Vec<PathBuf>) {
         // Checked here rather than with can_attach, which a full message also

@@ -140,6 +140,7 @@ fn live_events_echoes_and_failed_sends() {
             reply: None,
             options: Default::default(),
             files: vec![],
+            voice: None,
             failed: false,
         });
     }

@@ -1,8 +1,9 @@
 //! Voice-recording bubble: pulsing red dot, live waveform, timer, cancel/send.
 //!
-//! UI groundwork only: this widget is not wired into the composer and has
-//! no microphone button. The unit tests at the bottom are the dev preview
-//! harness; there is no runtime wiring for it yet.
+//! Wired into the composer when the Voice Messages plugin is on: the
+//! microphone button starts a capture (`voice_messages::Recording`), the
+//! composer maps this bubble's messages to its events, and Send finishes
+//! the recording and sends it as a Discord voice message.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};

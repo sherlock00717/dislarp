@@ -78,6 +78,9 @@ impl NewPoll {
 
 /// The message flag of `@silent`: no push or desktop notifications.
 const SUPPRESS_NOTIFICATIONS: u64 = 1 << 12;
+/// The message flag of a voice message, whose only attachment is its
+/// recording.
+const IS_VOICE_MESSAGE: u64 = 1 << 13;
 /// The type of a message reference that forwards the message, rather than
 /// replying to it.
 const FORWARD: u64 = 1;
@@ -628,6 +631,24 @@ impl Api {
             body["attachments"] = attachments(uploads);
         }
         reply_to(&mut body, guild, channel, &options);
+        let path = format!("/channels/{channel}/messages");
+        self.json(with_json(self.request(Method::POST, &path), &body))
+            .await
+    }
+
+    /// Sends a voice message: an already uploaded recording in `upload`,
+    /// with its length and waveform preview. Discord shows it as the
+    /// message's only attachment, with no content.
+    pub async fn send_voice(
+        &self,
+        channel: &str,
+        upload: &Upload,
+        duration_secs: f64,
+        waveform: &[u8],
+        nonce: &str,
+        silent: bool,
+    ) -> Result<Value> {
+        let body = voice_body(upload, duration_secs, waveform, nonce, silent)?;
         let path = format!("/channels/{channel}/messages");
         self.json(with_json(self.request(Method::POST, &path), &body))
             .await
@@ -2850,6 +2871,36 @@ fn attachments(uploads: &[Upload]) -> Value {
         .collect()
 }
 
+/// A voice message's body: the flag, no content, and its one attachment
+/// with `duration_secs` and the base64 waveform. Rejects a length that
+/// isn't a positive finite number and a waveform over Discord's 256 points.
+pub fn voice_body(
+    upload: &Upload,
+    duration_secs: f64,
+    waveform: &[u8],
+    nonce: &str,
+    silent: bool,
+) -> Result<Value> {
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
+        bail!("a voice message needs a positive length");
+    }
+    if waveform.is_empty() || waveform.len() > 256 {
+        bail!("a voice message's waveform needs 1 to 256 points");
+    }
+    use base64::Engine;
+    let mut body = message_body("", nonce);
+    let flags = IS_VOICE_MESSAGE | if silent { SUPPRESS_NOTIFICATIONS } else { 0 };
+    body["flags"] = flags.into();
+    body["attachments"] = json!([{
+        "id": "0",
+        "filename": upload.filename,
+        "uploaded_filename": upload.uploaded_filename,
+        "duration_secs": duration_secs,
+        "waveform": base64::engine::general_purpose::STANDARD.encode(waveform),
+    }]);
+    Ok(body)
+}
+
 /// A forum post as Discord's client asks for one: the thread, and its
 /// first message nested in it, which carries no nonce.
 fn post_body(
@@ -3030,6 +3081,29 @@ mod tests {
                 "layout_type": 1,
             })
         );
+    }
+
+    #[test]
+    fn a_voice_message_names_its_flag_duration_and_waveform() {
+        use super::{Upload, voice_body};
+        let upload = Upload {
+            filename: "voice-message.ogg".into(),
+            uploaded_filename: "uploads/1/voice-message.ogg".into(),
+        };
+        let body = voice_body(&upload, 1.25, &[0, 128, 255], "n1", false).unwrap();
+        assert_eq!(body["flags"], 8192);
+        assert_eq!(body["content"], "");
+        assert_eq!(body["nonce"], "n1");
+        assert_eq!(body["attachments"][0]["id"], "0");
+        assert_eq!(body["attachments"][0]["filename"], "voice-message.ogg");
+        assert_eq!(body["attachments"][0]["duration_secs"], 1.25);
+        assert_eq!(body["attachments"][0]["waveform"], "AID/");
+        let silent = voice_body(&upload, 1.0, &[1], "n2", true).unwrap();
+        assert_eq!(silent["flags"], 8192 | 4096);
+        assert!(voice_body(&upload, 0.0, &[1], "n", false).is_err());
+        assert!(voice_body(&upload, f64::NAN, &[1], "n", false).is_err());
+        assert!(voice_body(&upload, 1.0, &[], "n", false).is_err());
+        assert!(voice_body(&upload, 1.0, &[0; 257], "n", false).is_err());
     }
 
     #[test]

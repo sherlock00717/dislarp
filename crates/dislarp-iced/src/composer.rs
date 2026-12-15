@@ -63,6 +63,10 @@ pub struct Composer {
     pub suggest: crate::suggest::Suggest,
     /// The composer written in last, the channel's or the thread's.
     pub writing_last: Writing,
+    /// The recording bubble while a voice message records.
+    pub recorder: Option<crate::voice_recorder::Recorder>,
+    /// The microphone capture behind it; dropping it discards the recording.
+    pub capture: Option<dislarp_core::voice_messages::Recording>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -110,6 +114,10 @@ pub enum Event {
     CommandFileChosen(usize, String),
     /// The commands' list scrolled to this far down.
     CommandsScrolled(f32),
+    /// Start recording a voice message with the microphone.
+    RecordVoice,
+    /// The recording bubble's tick and buttons.
+    Recorder(crate::voice_recorder::Msg),
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -131,6 +139,9 @@ pub struct Look {
     pub attach: bool,
     /// The + opens a menu (threads or polls can start here).
     pub plus: bool,
+    /// The microphone button shows: the Voice Messages plugin is on and this
+    /// Discord conversation takes files.
+    pub voice: bool,
 }
 
 /// What the reply bar over a composer shows: whom it replies to, the first
@@ -244,6 +255,104 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::CommandsScrolled(offset) => {
             app.composer.suggest.command_offset = offset;
             Task::none()
+        }
+        Event::RecordVoice => start_recording(app),
+        Event::Recorder(msg) => recorder_event(app, msg),
+    }
+}
+
+/// Starts recording a voice message with the chosen microphone.
+fn start_recording(app: &mut App) -> Task<Message> {
+    if app.composer.capture.is_some() || !composer_look(app.ctx()).voice {
+        return Task::none();
+    }
+    let microphone = app.client.state().voice.microphone.clone();
+    let max = dislarp_core::voice_messages::settings().max_duration_secs;
+    app.composer.capture = Some(dislarp_core::voice_messages::Recording::start(
+        microphone.as_deref(),
+        max,
+    ));
+    app.composer.recorder = Some(crate::voice_recorder::Recorder::new());
+    Task::none()
+}
+
+/// Stops recording without sending or keeping anything.
+fn stop_recording(app: &mut App) {
+    app.composer.capture = None;
+    app.composer.recorder = None;
+}
+
+/// Handles the recording bubble's tick and buttons: polls the live level,
+/// finishes at the saved maximum, and sends or discards on the buttons.
+fn recorder_event(app: &mut App, msg: crate::voice_recorder::Msg) -> Task<Message> {
+    use crate::voice_recorder::Msg;
+    match msg {
+        Msg::Tick(now) => {
+            if !composer_look(app.ctx()).voice {
+                stop_recording(app);
+                return Task::none();
+            }
+            let failed = app
+                .composer
+                .capture
+                .as_ref()
+                .is_some_and(dislarp_core::voice_messages::Recording::failed);
+            if failed {
+                stop_recording(app);
+                app.client.dispatch(Action::Notice(
+                    "Dislarp could not record from the microphone.".into(),
+                ));
+                return app.sync();
+            }
+            if app
+                .composer
+                .capture
+                .as_ref()
+                .is_some_and(dislarp_core::voice_messages::Recording::full)
+            {
+                return finish_recording(app);
+            }
+            let level = app
+                .composer
+                .capture
+                .as_ref()
+                .map_or(0.0, dislarp_core::voice_messages::Recording::level);
+            if let Some(recorder) = &mut app.composer.recorder {
+                recorder.update(Msg::Tick(now));
+                recorder.update(Msg::Level(level));
+            }
+            Task::none()
+        }
+        Msg::Level(level) => {
+            if let Some(recorder) = &mut app.composer.recorder {
+                recorder.update(Msg::Level(level));
+            }
+            Task::none()
+        }
+        Msg::Cancel => {
+            stop_recording(app);
+            Task::none()
+        }
+        Msg::Send => finish_recording(app),
+    }
+}
+
+/// Finishes the recording and sends it as a voice message, or shows why it
+/// couldn't be recorded.
+fn finish_recording(app: &mut App) -> Task<Message> {
+    let Some(capture) = app.composer.capture.take() else {
+        app.composer.recorder = None;
+        return Task::none();
+    };
+    app.composer.recorder = None;
+    match capture.finish() {
+        Ok(samples) => {
+            app.client.dispatch(Action::SendVoice(samples));
+            app.sync()
+        }
+        Err(error) => {
+            app.client.dispatch(Action::Notice(error));
+            app.sync()
         }
     }
 }
@@ -812,6 +921,9 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         ("Unencrypted room. Reading only in this build.", false)
     };
     let hint = hint.to_owned();
+    let voice = enabled
+        && dislarp_core::voice_messages::enabled()
+        && room.is_some_and(|room| discord && room.can_attach);
     Look {
         enabled,
         locked,
@@ -821,6 +933,7 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
         request,
         attach: state.can_attach(),
         plus: ctx.app.can_start_threads() || ctx.app.can_create_polls(),
+        voice,
     }
 }
 
@@ -1163,7 +1276,7 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             opens(Tab::Stickers).filter(|_| state.can_pick_stickers()),
         )));
     }
-    let emoji = buttons.push(lift(keyed_button(
+    let mut emoji = buttons.push(lift(keyed_button(
         ctx,
         KeySlot::Emoji,
         Icon::Smile,
@@ -1172,6 +1285,16 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         tint(Tab::Emoji),
         opens(Tab::Emoji),
     )));
+    if look.voice {
+        emoji = emoji.push(lift(composer_button(
+            ctx,
+            Icon::Mic,
+            "Record a voice message",
+            22,
+            theme.secondary,
+            Some(Message::Write(Event::RecordVoice)),
+        )));
+    }
     // A theme's prompt before the words, such as `$`.
     let prompt = ctx
         .themes
@@ -1187,16 +1310,27 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             )
             .padding(Padding::ZERO.bottom(12))
         });
-    let mut line = row![lift(plus)];
-    if let Some(prompt) = prompt {
-        line = line.push(prompt);
-    }
-    let line = line
-        .push(field)
-        .push(emoji)
-        .spacing(6)
-        .align_y(Alignment::End)
-        .padding(Padding::ZERO.left(INSET).right(8));
+    let line: Element<'a, Message> = if let Some(recorder) = &ctx.composer.recorder {
+        container(
+            recorder
+                .view(theme)
+                .map(|msg| Message::Write(Event::Recorder(msg))),
+        )
+        .width(Length::Fill)
+        .padding(Padding::ZERO.left(INSET).right(8))
+        .into()
+    } else {
+        let mut line = row![lift(plus)];
+        if let Some(prompt) = prompt {
+            line = line.push(prompt);
+        }
+        line.push(field)
+            .push(emoji)
+            .spacing(6)
+            .align_y(Alignment::End)
+            .padding(Padding::ZERO.left(INSET).right(8))
+            .into()
+    };
     let ground = if look.enabled {
         theme.token_colour("composer", theme.composer)
     } else {

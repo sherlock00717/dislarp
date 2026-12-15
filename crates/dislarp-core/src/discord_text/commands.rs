@@ -140,6 +140,7 @@ pub fn command(
     let room = match &command {
         Command::Open(room)
         | Command::Send { room, .. }
+        | Command::SendVoice { room, .. }
         | Command::Edit { room, .. }
         | Command::React { room, .. }
         | Command::Reactors { room, .. }
@@ -252,12 +253,16 @@ pub fn command(
         return;
     }
     // Discord ends the typing a message follows.
-    if matches!(command, Command::Send { .. }) {
+    if matches!(command, Command::Send { .. } | Command::SendVoice { .. }) {
         channels.typed = None;
     }
     let Some(channel) = channels.shown_mut(&room) else {
         let again = "Open this conversation again, then retry.";
         let _ = match command {
+            Command::SendVoice { room, .. } => events.send(Event::VoiceSent {
+                room,
+                result: Err(again.into()),
+            }),
             Command::Send { room, body, .. } => events.send(Event::SendResult {
                 room,
                 body,
@@ -296,6 +301,20 @@ pub fn command(
             let result = channel.send(discord, done, body.clone(), reply, options, files);
             publish(channel, discord, done, events);
             let _ = events.send(Event::SendResult { room, body, result });
+        }
+        Command::SendVoice {
+            room,
+            ogg,
+            duration_ms,
+            waveform,
+            silent,
+        } => {
+            let result = channel.send_voice(discord, done, ogg, duration_ms, waveform, silent);
+            publish(channel, discord, done, events);
+            let _ = events.send(Event::VoiceSent {
+                room,
+                result: result.map_err(str::to_owned),
+            });
         }
         Command::Edit { room, item, body } => {
             if let Err(error) = channel.edit(discord, done, item.clone(), body) {

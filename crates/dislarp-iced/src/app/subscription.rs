@@ -204,6 +204,13 @@ impl App {
         subscriptions.push(crate::away::away_subscription(self));
         subscriptions.extend(crate::peek::subscription(self));
         subscriptions.extend(crate::menus::subscription(self));
+        if let Some(recorder) = &self.composer.recorder {
+            subscriptions.push(
+                recorder
+                    .subscription()
+                    .map(|msg| Message::Write(crate::composer::Event::Recorder(msg))),
+            );
+        }
         subscriptions.push(crate::keybinds::window_talk_keys());
         if self.call.grab.is_some() || self.call.resize.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {

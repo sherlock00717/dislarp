@@ -2524,6 +2524,16 @@ pub enum Command {
         options: SendOptions,
         files: Vec<OutgoingFile>,
     },
+    /// Send a voice message in `room`: the encoded Ogg/Opus recording, its
+    /// length in milliseconds, its waveform preview and whether it notifies
+    /// nobody. Discord only.
+    SendVoice {
+        room: String,
+        ogg: Vec<u8>,
+        duration_ms: u64,
+        waveform: Vec<u8>,
+        silent: bool,
+    },
     Edit {
         room: String,
         item: String,
@@ -4609,6 +4619,7 @@ impl Command {
             | Command::Aside(_) => Route::Discord,
             Command::Open(_) | Command::CloseRoom | Command::FindPeople { .. } => Route::Every,
             Command::Send { room, .. }
+            | Command::SendVoice { room, .. }
             | Command::Edit { room, .. }
             | Command::React { room, .. }
             | Command::Reactors { room, .. }
@@ -5358,6 +5369,11 @@ pub enum Event {
         after: Option<String>,
         limit: u32,
         result: Result<Vec<Reactor>, String>,
+    },
+    /// [`Command::SendVoice`]'s recording went to `room`, or why it didn't.
+    VoiceSent {
+        room: String,
+        result: Result<(), String>,
     },
     /// [`Command::SendPoll`]'s poll went up in `room`, or why it didn't.
     PollPosted {

@@ -1041,6 +1041,15 @@ fn keep_note(notes: &Notes, user: &str, note: &str) {
     notes.insert(user.to_owned(), note.to_owned());
 }
 
+/// A voice message's recording and send options.
+pub struct VoiceUpload<'a> {
+    pub nonce: &'a str,
+    pub silent: bool,
+    pub ogg: Vec<u8>,
+    pub duration_secs: f64,
+    pub waveform: Vec<u8>,
+}
+
 impl Discord {
     /// Connects on the current Tokio runtime and keeps reconnecting until
     /// Discord rejects the token.
@@ -1827,6 +1836,35 @@ impl Discord {
             .await;
         if sent.is_err() {
             self.discard(&uploads).await;
+        }
+        let value = sent?;
+        self.write_names().learn_message(server(guild), &value);
+        message::parse(&value).ok_or_else(|| anyhow!("could not understand Discord's answer"))
+    }
+
+    /// Sends a voice message in `channel` from `voice`: uploads the
+    /// Ogg/Opus recording, then posts it with its length and waveform.
+    /// Throws the upload away if the message fails.
+    pub async fn send_voice(
+        &self,
+        guild: &str,
+        channel: &str,
+        voice: VoiceUpload<'_>,
+    ) -> Result<Message> {
+        let VoiceUpload {
+            nonce,
+            silent,
+            ogg,
+            duration_secs,
+            waveform,
+        } = voice;
+        let upload = self.api.upload(channel, "voice-message.ogg", ogg).await?;
+        let sent = self
+            .api
+            .send_voice(channel, &upload, duration_secs, &waveform, nonce, silent)
+            .await;
+        if sent.is_err() {
+            self.discard(std::slice::from_ref(&upload)).await;
         }
         let value = sent?;
         self.write_names().learn_message(server(guild), &value);

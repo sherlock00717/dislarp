@@ -584,6 +584,146 @@ fn a_slowmode_waits_after_a_message_and_holds_one_sent_too_soon() {
     ));
 }
 
+/// A voice message is refused while the plugin is off, too short or too
+/// long, or when the room can't take attachments; a valid recording
+/// becomes one backend command with its Ogg file, duration and waveform.
+#[test]
+#[cfg(feature = "discord")]
+fn voice_messages_are_encoded_sent_and_refused_clearly() {
+    let _guard = crate::voice_messages::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::voice_messages::set_enabled(false);
+    crate::voice_messages::clear_settings();
+    let room = "discord:10:11";
+    let tone = |seconds: f32| -> Vec<f32> {
+        let count = (crate::voice_messages::SAMPLE_RATE as f32 * seconds) as usize;
+        (0..count)
+            .map(|i| {
+                0.4 * (std::f32::consts::TAU * 440.0 * i as f32
+                    / crate::voice_messages::SAMPLE_RATE as f32)
+                    .sin()
+            })
+            .collect()
+    };
+    let mut app = discord_server();
+    app.dispatch(Action::Open(room.into()));
+    app.apply(Event::Timeline {
+        room: room.into(),
+        messages: timeline(vec![]),
+    });
+    app.state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|listed| listed.id == room)
+        .unwrap()
+        .can_attach = true;
+    // Off by default: refused visibly, with no backend effect.
+    assert!(app.dispatch(Action::SendVoice(tone(0.2))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Enable the Voice Messages plugin first.")
+    );
+    crate::voice_messages::set_enabled(true);
+    // Too short: refused visibly.
+    assert!(app.dispatch(Action::SendVoice(tone(0.02))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Record at least 0.1 seconds of audio first.")
+    );
+    app.state.notice = None;
+    // Without ATTACH_FILES, a voice message is refused.
+    let listed = app
+        .state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|listed| listed.id == room)
+        .unwrap();
+    let can_attach = listed.can_attach;
+    listed.can_attach = false;
+    assert!(app.dispatch(Action::SendVoice(tone(0.2))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("You don't have permission to attach files here.")
+    );
+    app.state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|listed| listed.id == room)
+        .unwrap()
+        .can_attach = can_attach;
+    // A valid recording becomes one backend command with an Ogg file and waveform.
+    app.dispatch(Action::SetDraft("keep me".into()));
+    let effects = app.dispatch(Action::SendVoice(tone(0.2)));
+    let Some(Effect::Backend(Command::SendVoice {
+        room: sent_room,
+        ogg,
+        duration_ms,
+        waveform,
+        silent,
+    })) = effects.into_iter().next()
+    else {
+        panic!("expected SendVoice");
+    };
+    assert_eq!(sent_room, room);
+    assert!(ogg.starts_with(b"OggS"));
+    assert!((190..=210).contains(&duration_ms));
+    assert!(!waveform.is_empty() && waveform.len() <= 256);
+    assert!(!silent);
+    assert_eq!(app.state.draft(), "keep me", "voice leaves the draft alone");
+    assert_eq!(app.state.sending.as_deref(), Some(room));
+    // One send at a time.
+    assert!(app.dispatch(Action::SendVoice(tone(0.2))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("You can't send a voice message here right now.")
+    );
+    // A failed send shows its error and frees the composer.
+    app.apply(Event::VoiceSent {
+        room: room.into(),
+        result: Err("Discord refused the voice message.".into()),
+    });
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Discord refused the voice message.")
+    );
+    assert!(app.state.sending.is_none());
+    assert_eq!(app.state.draft(), "keep me");
+    // A sent one finishes and leaves the draft.
+    assert!(matches!(
+        app.dispatch(Action::SendVoice(tone(0.2))).first(),
+        Some(Effect::Backend(Command::SendVoice { .. }))
+    ));
+    app.apply(Event::VoiceSent {
+        room: room.into(),
+        result: Ok(()),
+    });
+    assert!(app.state.sending.is_none());
+    assert_eq!(app.state.draft(), "keep me");
+    // Saved maximum length is enforced before encoding.
+    crate::voice_messages::set(crate::voice_messages::Settings {
+        max_duration_secs: 5,
+    })
+    .unwrap();
+    assert!(app.dispatch(Action::SendVoice(tone(6.0))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Voice messages can be at most 5 seconds.")
+    );
+    crate::voice_messages::clear_settings();
+    // Matrix conversations don't take voice messages.
+    let mut matrix = connected();
+    assert!(matrix.dispatch(Action::SendVoice(tone(0.2))).is_empty());
+    assert_eq!(
+        matrix.state.notice.as_deref(),
+        Some("Voice messages can be sent in Discord conversations only.")
+    );
+    crate::voice_messages::set_enabled(false);
+}
+
 /// An edit keeps mentioning someone the message mentioned even when they're
 /// no longer among the people to suggest (they left the server): their
 /// `@Name` goes back as `<@id>`, not as plain text. A name that only starts

@@ -70,7 +70,9 @@ impl Application {
                 self.state.voice.error = Some("Voice is unavailable. Reconnect and retry.".into());
                 return;
             }
-            Command::Send { room, .. } | Command::Edit { room, .. } => {
+            Command::Send { room, .. }
+            | Command::SendVoice { room, .. }
+            | Command::Edit { room, .. } => {
                 if self.state.sending.as_ref() == Some(room) {
                     self.state.sending = None;
                 }

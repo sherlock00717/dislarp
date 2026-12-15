@@ -1890,6 +1890,11 @@ pub enum Action {
     StartDm(Contact),
     CloseNewDm,
     Send,
+    /// Send a recorded voice message (mono 48 kHz samples) in the selected
+    /// Discord conversation, when the Voice Messages plugin is enabled.
+    SendVoice(Vec<f32>),
+    /// Show a notice in the composer's strip, as a recording error does.
+    Notice(String),
     Reply(String),
     /// Open this message of this account's for editing in place.
     Edit(String),
@@ -3849,6 +3854,11 @@ impl Application {
             Action::MentionQuery(query) => self.mention_query(query),
             Action::SetDraft(body) => self.set_draft(body),
             Action::Send => self.send(),
+            Action::SendVoice(samples) => self.send_voice(samples),
+            Action::Notice(message) => {
+                self.state.notice = Some(message);
+                vec![]
+            }
             Action::Reply(item) => self.reply(item),
             Action::Edit(item) => self.begin_edit(item),
             Action::SetEditText(text) => self.set_edit_text(text),
@@ -5429,6 +5439,18 @@ impl Application {
                     self.aside_history(direction, history);
                 } else if self.state.selected.as_ref() == Some(&room) {
                     return self.history_loaded(direction, history);
+                }
+            }
+            Event::VoiceSent { room, result } => {
+                if self.state.sending.as_ref() == Some(&room) {
+                    self.state.sending = None;
+                }
+                match result {
+                    Ok(()) => {
+                        self.slowmode_starts(&room);
+                        self.state.notice = None;
+                    }
+                    Err(error) => self.state.notice = Some(error),
                 }
             }
             Event::SendResult { room, body, result } => {

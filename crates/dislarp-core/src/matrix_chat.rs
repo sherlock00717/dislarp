@@ -605,6 +605,7 @@ impl Matrix {
             // Dislarp shows only Discord's polls.
             Command::Vote { .. }
             | Command::SendPoll { .. }
+            | Command::SendVoice { .. }
             | Command::EndPoll { .. }
             | Command::Voters { .. } => {}
             // Dislarp pins only Discord's messages.

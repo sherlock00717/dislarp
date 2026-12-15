@@ -740,6 +740,52 @@ impl Plugin for GifProviderSwitcherPlugin {
     }
 }
 
+/// Built-in plugin: Voice Messages (Privacy class). Toggling it lets the
+/// person record a voice message with the chosen microphone and send it as
+/// a Discord voice message.
+pub struct VoiceMessagesPlugin {
+    manifest: PluginManifest,
+}
+
+impl Default for VoiceMessagesPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl VoiceMessagesPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: PluginManifest {
+                id: "voice-messages".to_string(),
+                name: "Voice Messages".to_string(),
+                version: "1.0.0".to_string(),
+                class: PluginClass::Privacy,
+                permissions: vec![PluginPermission::Network, PluginPermission::Storage],
+                enabled_by_default: false,
+                implemented: true,
+            },
+        }
+    }
+}
+
+impl Plugin for VoiceMessagesPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        true
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::voice_messages::set_enabled(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::voice_messages::set_enabled(false);
+        Ok(())
+    }
+}
+
 /// Generic built-in plugin whose behaviour is driven by its manifest.
 /// Used for plugins whose logic is delivered in later phases; the host API,
 /// permissions and enable/disable state are fully functional now.
@@ -864,15 +910,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             permissions: vec![Network, Storage],
             enabled_by_default: false,
             implemented: true,
-        },
-        PluginManifest {
-            id: "voice-messages".into(),
-            name: "Voice Messages".into(),
-            version: "1.0.0".into(),
-            class: Privacy,
-            permissions: vec![Network, Storage],
-            enabled_by_default: false,
-            implemented: false,
         },
         PluginManifest {
             id: "embed-more-images".into(),
@@ -1176,6 +1213,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(MessageLoggerPlugin::new()));
     registry.register(Box::new(TranslatorPlugin::new()));
     registry.register(Box::new(GifProviderSwitcherPlugin::new()));
+    registry.register(Box::new(VoiceMessagesPlugin::new()));
     for m in remaining_manifests() {
         registry.register(Box::new(SimplePlugin::new(m)));
     }
@@ -1446,6 +1484,28 @@ mod tests {
         assert!(!reg.is_enabled("staff-tag"));
         assert!(!reg.is_enabled("direct-file-download"));
         assert!(reg.is_enabled("clear-urls"));
+    }
+
+    #[test]
+    fn voice_messages_plugin_is_implemented_and_toggles_the_module() {
+        let _guard = crate::voice_messages::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("voice-messages"));
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "voice-messages")
+            .unwrap();
+        assert_eq!(manifest.class, PluginClass::Privacy);
+        assert!(!manifest.enabled_by_default);
+        assert!(!crate::voice_messages::enabled());
+        reg.enable("voice-messages").unwrap();
+        assert!(crate::voice_messages::enabled());
+        reg.disable("voice-messages").unwrap();
+        assert!(!crate::voice_messages::enabled());
     }
 
     #[test]

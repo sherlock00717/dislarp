@@ -49,6 +49,10 @@ pub enum Event {
     GifProviderField(String, String),
     /// Clear the saved GIF Provider Switcher key, choice and timeout.
     ClearGifProvider,
+    /// Voice Messages maximum length field changed.
+    VoiceMessageMaxDuration(String),
+    /// Clear the saved Voice Messages settings.
+    ClearVoiceMessages,
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
@@ -153,6 +157,7 @@ impl Settings {
                 crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
                 crate::plugins::translator_from_plugins(cx.plugins);
                 crate::plugins::gif_provider_from_plugins(cx.plugins);
+                crate::plugins::voice_messages_from_plugins(cx.plugins);
                 if id == "message-logger" {
                     let settings = dislarp_core::message_logger::settings();
                     cx.layout.message_logger = Some(settings.clone());
@@ -168,6 +173,7 @@ impl Settings {
                         self.plugin_import_error = None;
                         crate::plugins::translator_from_plugins(cx.plugins);
                         crate::plugins::gif_provider_from_plugins(cx.plugins);
+                        crate::plugins::voice_messages_from_plugins(cx.plugins);
                         if id == "message-logger" {
                             let settings = dislarp_core::message_logger::settings();
                             cx.layout.message_logger = Some(settings.clone());
@@ -354,6 +360,44 @@ impl Settings {
                 cx.layout.gif_provider = Some(settings.clone());
                 cx.keep("gif_provider", &settings);
                 self.plugin_note = Some("Cleared the saved GIF provider settings.".to_string());
+                cx.touch();
+            }
+            Event::VoiceMessageMaxDuration(value) => {
+                let mut settings = dislarp_core::voice_messages::settings();
+                match value.trim().parse::<u64>() {
+                    Ok(seconds)
+                        if (dislarp_core::voice_messages::MIN_MAX_DURATION_SECS
+                            ..=dislarp_core::voice_messages::MAX_MAX_DURATION_SECS)
+                            .contains(&seconds) =>
+                    {
+                        settings.max_duration_secs = seconds;
+                    }
+                    _ => {
+                        self.plugin_note = Some(format!(
+                            "Maximum voice message length must be between {} and {} seconds.",
+                            dislarp_core::voice_messages::MIN_MAX_DURATION_SECS,
+                            dislarp_core::voice_messages::MAX_MAX_DURATION_SECS
+                        ));
+                        cx.touch();
+                        return Task::none();
+                    }
+                }
+                if let Err(error) = dislarp_core::voice_messages::set(settings) {
+                    self.plugin_note = Some(error);
+                    cx.touch();
+                    return Task::none();
+                }
+                cx.layout.voice_messages = Some(settings);
+                cx.keep("voice_messages", settings);
+                self.plugin_note = None;
+                cx.touch();
+            }
+            Event::ClearVoiceMessages => {
+                dislarp_core::voice_messages::clear_settings();
+                let settings = dislarp_core::voice_messages::settings();
+                cx.layout.voice_messages = Some(settings);
+                cx.keep("voice_messages", settings);
+                self.plugin_note = Some("Cleared the saved voice message settings.".to_string());
                 cx.touch();
             }
             Event::SendStickersAsLinksSetting(setting, on) => {
@@ -1256,6 +1300,46 @@ impl<'a> Page<'a> {
                     if !on {
                         parts.push(
                             text("Enable the GIF Provider Switcher plugin to use another GIF provider.")
+                                .size(12)
+                                .color(theme.muted)
+                                .into(),
+                        );
+                    }
+                    if let Some(note) = &self.s.plugin_note {
+                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
+                    }
+                }
+                if m.id == "voice-messages" {
+                    let settings = dislarp_core::voice_messages::settings();
+                    parts.push(
+                        text("Record from your microphone and send the recording to Discord as a voice message. Audio stays in memory until you press Send, then only the recording and waveform go to Discord; nothing is saved to disk. Only the maximum length is saved in layout.json on this device.")
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    );
+                    parts.push(
+                        text_input(
+                            "Maximum voice message seconds (5-600)",
+                            &settings.max_duration_secs.to_string(),
+                        )
+                        .on_input(|value| {
+                            crate::app::settings(SettingsEvent::Plugins(
+                                Event::VoiceMessageMaxDuration(value),
+                            ))
+                        })
+                        .padding(6)
+                        .into(),
+                    );
+                    parts.push(
+                        button(text("Clear saved voice message settings").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::ClearVoiceMessages,
+                            )))
+                            .into(),
+                    );
+                    if !on {
+                        parts.push(
+                            text("Enable the Voice Messages plugin to record and send voice messages.")
                                 .size(12)
                                 .color(theme.muted)
                                 .into(),
