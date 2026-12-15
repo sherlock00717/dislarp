@@ -16,7 +16,7 @@ log below.
   default, explicit opt-in, a warning dialog before enabling that states the
   Discord policy risk and possible account consequences, never activated
   silently.
-- PRIVACY plugins (MessageLogger, Translator, GifProviderSwitcher): opt-in,
+- PRIVACY plugins (MessageLogger, Translator, GifProviderSwitcher, VoiceMessages): opt-in,
   local-only where possible, consent dialog before any content leaves the
   machine, retention and size limits, a clear-all button, a disclosure of what
   is stored or sent. No API keys in the repo; the user supplies their own.
@@ -443,3 +443,102 @@ The first full run failed clippy on an assigning clone in
 `settings/plugins.rs` (fixed to a move). The second failed the existing
 Translator settings test because the taller Plugins page pushed its error line
 below the test window; that test now sets a 3400 px test window.
+
+## Task 9 — Voice Messages
+
+Status: DONE-VERIFIED (code and tests; a real microphone capture and a
+real Discord upload are NEEDS-OWNER-TEST because no device or
+credentials are used here)
+
+What was found:
+- The `voice-messages` manifest was an unimplemented Planned entry
+  (class PRIVACY, off by default). The Ogg container muxer and the
+  Discord voice message format (the `IS_VOICE_MESSAGE` flag, one
+  attachment with `duration_secs` and a base64 `waveform`) were in
+  the tree, but there was no recording capture, no send path, no
+  plugin behaviour, no settings or UI.
+
+What was changed:
+- `crates/dislarp-core/src/voice_messages.rs` (new): in-memory
+  microphone capture at 48 kHz mono (`Recording`, 20 ms reads, live
+  level, stops at a maximum or on drop), the saved settings (maximum
+  length, default 120, valid 5-600 s, `set`/`validate`/
+  `clear_settings`), the waveform preview (one RMS byte per 100 ms,
+  at most 256 points) and `prepare`, which requires the plugin on,
+  valid settings, at least 0.1 s of audio and at most the saved
+  maximum, encodes Ogg/Opus with `ogg_mux::mux_recording`, and
+  refuses above the 8 MiB cap.
+- Core plugin: new `VoiceMessagesPlugin` (Privacy class, Network +
+  Storage permissions, off by default, implemented), registered in
+  `register_builtins`; the old unimplemented manifest was removed,
+  so the plugin total stays 14.
+- `crates/dislarp-discord/src/api.rs`: `IS_VOICE_MESSAGE` (8192)
+  and `voice_body`, which builds the message with no content, the
+  flag (plus `@silent`'s 4096 when silent) and one attachment with
+  the uploaded filename, `duration_secs` and the base64
+  waveform; `Api::send_voice` posts it to
+  `/channels/{channel}/messages`, refusing a length that isn't a
+  positive finite number and a waveform outside 1 to 256 points.
+- `crates/dislarp-discord/src/service.rs`: `Discord::send_voice`
+  uploads the Ogg/Opus recording as `voice-message.ogg` and then
+  sends it, and throws the upload away if the send fails.
+- Core chat: `Command::SendVoice { room, ogg, duration_ms,
+  waveform, silent }` and `Event::VoiceSent { room, result }`; the
+  command routes like `Send` (Discord only, retry/cancel like other
+  sends) and the event reports the result, with failures
+  surfaced in the composer's notice.
+- `crates/dislarp-core/src/discord_text/open_channel.rs`:
+  `OpenChannel::send_voice` queues a voice pending (validating the
+  Ogg, the duration and the waveform), uploads and sends it in
+  the background, and shows the recording as one attachment and a
+  voice message in the optimistic row.
+- Application: `Action::SendVoice(Vec<f32>)` and
+  `Action::Notice`, and `Application::send_voice`, which refuses
+  while the plugin is off, when no Discord conversation is chosen,
+  when the room can't take attachments, while a send is in flight,
+  when slowmode holds, and before encoding when the recording is
+  too short or too long for the saved maximum.
+- Composer (iced): the microphone button in the composer row, shown
+  only when the plugin is on and the open Discord conversation
+  allows attachments; it starts a capture with the chosen
+  microphone and the saved maximum, and the existing
+  voice-recording bubble shows the live level, the timer, Cancel
+  (discard) and Send (finish and send); the recording finishes by
+  itself at the maximum.
+- Settings: the Voice Messages disclosure in the privacy consent
+  dialog and on the Plugins page, a maximum length field (5-600,
+  invalid values refused with a visible note and not saved), a
+  clear control, and `layout.voice_messages` persistence and
+  restore.
+- Tests added: 9 core tests (the `voice_messages` module tests,
+  `voice_messages_plugin_is_implemented_and_toggles_the_module`,
+  and `voice_messages_are_encoded_sent_and_refused_clearly`),
+  1 Discord API test
+  (`a_voice_message_names_its_flag_duration_and_waveform`), and 3
+  iced tests (`voice_messages_consent_settings_and_visible_errors`,
+  `voice_message_button_records_cancels_and_sends_in_the_composer`,
+  and `voice_messages_settings_and_enabled_state_restore`). All
+  pass.
+
+Judgement calls:
+- Discord is the only network target; the recording stays in
+  memory until Send, and Cancel or closing the recording
+  discards it.
+- The 8 MiB Ogg cap is below Discord's default 20 MiB so an
+  oversized recording is refused before upload.
+- The microphone button needs the open Discord conversation to
+  allow attachments, like a send.
+- Real microphone capture and a real Discord upload are
+  NEEDS-OWNER-TEST.
+
+## Full gate after task 9 (debug `scripts/check`)
+
+- fmt: rc=0
+- doc-links: rc=0
+- clippy: rc=0
+- test: rc=101, only the known upstream test
+  `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  fails. Totals: 2384 passed, 1 failed, 141 ignored (was 2371
+  passed before task 9: +13 tests).
+- build: rc=0
+- smoke: rc=0

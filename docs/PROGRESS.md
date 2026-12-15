@@ -282,7 +282,7 @@ DEFECT, BLOCKED.
 | C. RISKY plugins | PARTIALLY IMPLEMENTED | Only `send-stickers-as-links` is `class: Risky` (the fake-nitro and fake-profile-themes manifests are `class: Safe`); send-stickers-as-links is now implemented (its rules live in `crates/dislarp-core/src/send_stickers_as_links.rs`: animated stickers are sent as links only when "send animated stickers" is on, and links go in a channel without embed permission only when "ignore embed permissions" is on). Risky machinery in `crates/dislarp-core/src/plugins.rs` (`acknowledge_risky`, `is_risky_acknowledged`, `revoke_risky_acknowledgement`, `risky_plugins`; enable is gated on acknowledgement for send-stickers-as-links). |
 | D. Background video | PARTIALLY IMPLEMENTED | Core model/state exist (`crates/dislarp-core/src/background_video.rs`, `layout.rs` pref); `check_source` validates a chosen file; Settings > Appearance (WINDOW BACKGROUND) has video controls (choose, enable, opacity, mute, volume, loop, clear); the view plays the decoded video animation behind the chat. Volume/muted are set in Settings (Mute, Volume), and looping beyond the decoded window is wired: the view sets the decoded animation's play count from the background video's `looping` (0 for forever, 1 for a single pass). |
 | E. HTTPS plugin-pack fetching | PARTIALLY IMPLEMENTED | Core fetch (`PluginRegistry::fetch_plugin_pack`, `fetch_plugin_pack_index`) and index parsing (`PluginPackIndexEntry`, `parse_plugin_pack_index`, `PLUGIN_PACK_INDEX_URL`) are in `crates/dislarp-core/src/plugins.rs`; the index address is a constant that must be published there. The reuse of the preview+confirm install path in the UI is still pending. |
-| F. VoiceMessages | NOT IMPLEMENTED | Plugin id `voice-messages`, `implemented: false`; no implementation. Behavior spec (ROADMAP): allows recording and sending voice messages (like mobile) via the upload button; class PRIVACY; deferred (the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or voice-message attachment upload path). |
+| F. VoiceMessages | COMPLETE AND VERIFIED (owner test pending for a real microphone and real Discord upload) | Plugin id `voice-messages`, Privacy class, `implemented: true`, off by default. `crates/dislarp-core/src/voice_messages.rs` records 48 kHz mono audio in memory, validates 0.1 s to the saved maximum (5-600 s, default 120), encodes Ogg/Opus with the existing `ogg_mux`, builds a waveform of at most 256 points and refuses before sending when off, short, long or over 8 MiB. The composer shows a microphone button in Discord conversations that allow attachments; the recording bubble has live level and Cancel/Send. Discord sends `flags: IS_VOICE_MESSAGE` with the uploaded `voice-message.ogg`, `duration_secs` and base64 `waveform`. Consent disclosure, maximum-length setting in layout.json, clear-all control and visible validation errors are wired. |
 
 ## Phase Six: Windows build and release packaging
 
@@ -331,7 +331,7 @@ New tests added in this session:
 
 | Item | Status | Notes |
 | --- | --- | --- |
-| Unimplemented / placeholder functionality | NOT IMPLEMENTED / documented above | Translator (behavior spec recorded, no provider/key strategy), HTTPS plugin fetch, VoiceMessages (behavior spec recorded, deferred; the OGG container muxer and the Opus encoding of recordings are in place, but no recording capture or upload path), manual sort, folder drag are not implemented. |
+| Unimplemented / placeholder functionality | PARTIALLY IMPLEMENTED / documented above | Translator, GIF Provider Switcher, Message Logger, HTTPS plugin-pack fetch and VoiceMessages are implemented with tests (see `docs/DECISIONS.md` tasks 4-9). Manual sort/drag reorder of DMs and servers and folder drag-reorder remain open. |
 | Dead or duplicated implementations | CLEAN | No new dead code found in edited files (clippy clean). |
 | Stale upstream identifiers | CLEAN | No `dislarp.com` or `dislarp/themes` references remain outside vendor. |
 | Incorrect update feeds | CLEAN | Feed constants point at the Dislarp repository; release builds cannot update. |
@@ -728,3 +728,32 @@ background video tests (`check_source_accepts_a_video_file`,
   `only_apng_and_gif_are_highlight_candidates` in
   `crates/dislarp-iced/src/picker/stickers.rs` covers the same
   rule for the picker tiles.
+
+## VoiceMessages (task 9, 2026-12-15)
+
+- The `voice-messages` plugin is now implemented (not data-only). Its
+  manifest is Privacy class, `implemented: true`, `enabled_by_default:
+  false`, and enabling still asks for privacy consent.
+- `crates/dislarp-core/src/voice_messages.rs`: in-memory microphone capture
+  at 48 kHz mono (`Recording`), waveform preview (one RMS byte per 100 ms,
+  at most 256 points), length limits (0.1 s minimum; maximum saved 5-600 s,
+  default 120), Ogg/Opus encoding through `ogg_mux::mux_recording`, 8 MiB
+  size cap, and `set`/`validate`/`clear_settings`.
+- Discord: `api::voice_body` / `api::send_voice` post the message with
+  `IS_VOICE_MESSAGE` (8192), the single uploaded attachment, `duration_secs`
+  and base64 `waveform`; `service::send_voice` uploads and discards on
+  failure. `Command::SendVoice` and `Event::VoiceSent` queue an optimistic
+  voice row, retry/cancel like other sends, and surface failures in the
+  composer notice.
+- Composer: the microphone button appears only when the plugin is on and the
+  open Discord conversation allows attachments. The existing
+  `voice_recorder` bubble is wired to capture, live level, auto-finish at the
+  maximum, Cancel and Send (which validates and sends the recording).
+- Settings > Plugins: Voice Messages disclosure, maximum length field (5-600,
+  invalid values refused with a visible note and not saved), clear saved
+  setting, and layout.json persistence/restore.
+- Tests added: 9 core tests (`voice_messages` module, plugin toggle, composer
+  send/refusals), 1 Discord API body test, and 3 iced tests (consent +
+  settings + restart restore, composer recording cancel/short-error/send,
+  plugin restore). Real microphone capture, real Discord upload and the
+  on-screen look of the bubble are NEEDS-OWNER-TEST.
