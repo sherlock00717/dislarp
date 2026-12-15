@@ -42,9 +42,14 @@ pub fn fake_nitro_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) 
     ));
 }
 
+/// Set the Translator plugin's enabled state from the registry.
+pub fn translator_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::translator::set_enabled(plugins.is_enabled("translator"));
+}
+
 /// Apply the saved plugin sub-settings from layout at startup: the Message
-/// Logger switches (its on/off follows the saved plugin state) and the Send
-/// Stickers As Links switches.
+/// Logger switches (its on/off follows the saved plugin state), the Send
+/// Stickers As Links switches, and the Translator settings and enabled state.
 pub fn apply_saved_plugin_settings(
     layout: &crate::layout::Layout,
     plugins: &dislarp_core::plugins::PluginRegistry,
@@ -58,6 +63,10 @@ pub fn apply_saved_plugin_settings(
     if let Some(settings) = &layout.send_stickers_as_links {
         dislarp_core::send_stickers_as_links::set(settings.clone());
     }
+    if let Some(settings) = &layout.translator {
+        dislarp_core::translator::set(settings.clone());
+    }
+    translator_from_plugins(plugins);
 }
 
 #[cfg(test)]
@@ -169,6 +178,36 @@ mod tests {
         dislarp_core::plugins::fake_nitro::set_fake_nitro(false);
         dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
         dislarp_core::send_stickers_as_links::set_enabled(false);
+    }
+
+    #[test]
+    fn translator_settings_and_enabled_state_restore() {
+        let mut reg = registry();
+        let translator_settings = dislarp_core::translator::Settings {
+            endpoint: "https://translate.example.org/translate".into(),
+            api_key: "user-supplied-key".into(),
+            target_language: "fr".into(),
+            max_chars: 120,
+            ..Default::default()
+        };
+        let layout = crate::layout::Layout {
+            translator: Some(translator_settings.clone()),
+            ..Default::default()
+        };
+        apply_saved_plugin_settings(&layout, &reg);
+        // The plugin is off in the registry, so it stays off while its fields
+        // come back.
+        assert_eq!(dislarp_core::translator::settings(), translator_settings);
+        assert!(!dislarp_core::translator::enabled());
+        reg.enable("translator").unwrap();
+        apply_saved_plugin_settings(&layout, &reg);
+        assert!(dislarp_core::translator::enabled());
+        reg.disable("translator").unwrap();
+        translator_from_plugins(&reg);
+        assert!(!dislarp_core::translator::enabled());
+        // Leave the shared settings at defaults for the tests beside this one.
+        dislarp_core::translator::set(dislarp_core::translator::Settings::default());
+        dislarp_core::translator::set_enabled(false);
     }
 
     #[test]

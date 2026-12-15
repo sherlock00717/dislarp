@@ -206,10 +206,68 @@ plugin-pack fetch show their existing fetch error, never fetch from Yapfast.
 - smoke: rc=0
 
 Still open (next tasks):
-- Translator and Gif Provider Switcher are still unimplemented (Planned list,
-  no toggles). They need their provider/key design and the consent-before-send
-  flow.
+- Gif Provider Switcher is still unimplemented (Planned list, no toggle). It
+  needs its provider/key design and the consent-before-send flow.
 - Online plugin-pack fetch is implemented in core but not wired to the New
   Plugins page; install still goes through file/paste preview and confirm.
 - Visual appearance of the new dialogs and Messages page was exercised through
   the headless simulator only; how it looks on screen is NEEDS-OWNER-TEST.
+
+### Task 6 — Translator PRIVACY plugin
+
+Status: DONE-VERIFIED (code and tests; real provider call is
+NEEDS-OWNER-TEST because no network service or key is used here)
+
+Checked upstream first: no translation feature exists in the tree (only
+unrelated geometry `translation` terms and the unimplemented `translator`
+manifest in `crates/dislarp-core/src/plugins.rs`). A small core module was
+added following the Message Logger / Send Stickers patterns.
+
+What was changed:
+- `crates/dislarp-core/src/translator.rs`: user-supplied `Settings` (endpoint,
+  API key, source/target language, timeout 1-60 s default 15, max text length
+  1-5000 chars default 2000), enabled flag off by default, validation,
+  length check, LibreTranslate-style JSON body, response parsing with service
+  errors, one HTTPS-only client (at most 3 redirects, configured timeout,
+  response capped at 64 KiB), bounded in-memory cache (50 entries) with
+  `clear_cache`, and `translate` which only runs on explicit call. No key or
+  endpoint is built in. `validate`/`check_length` run before any request.
+- Core plugin: new `TranslatorPlugin` (Privacy class, Network + Storage
+  permissions, off by default, implemented), registered in
+  `register_builtins`; removed the old unimplemented manifest so the plugin
+  total stays 14 and no dead toggle exists.
+- `crates/dislarp-iced/src/layout.rs`: `translator` settings saved in
+  `layout.json` and restored at startup by `apply_saved_plugin_settings`.
+- `crates/dislarp-iced/src/plugins.rs`: `translator_from_plugins` syncs the
+  runtime flag when the plugin is toggled or consent accepted.
+- `settings/mod.rs`: the existing privacy consent dialog now has Translator
+  disclosure: only text the person explicitly translates, source/target
+  language and API key go to the HTTPS endpoint they set; nothing is
+  automatic; cache is in memory at most 50 entries; no built-in key/endpoint.
+- `settings/plugins.rs`: Translator area with endpoint, API key, languages,
+  timeout and max length fields, cache count and Clear translation cache,
+  an explicit text box and Translate button, visible error and result lines.
+  Invalid numeric input shows a visible note and is not saved.
+- Tests added: 9 core `translator::tests` (defaults off, missing endpoint/key,
+  missing languages, timeout/length limits, empty text, request body, response
+  and HTTP error parsing, cache cap + clear, translate fails before any
+  request) plus `translator_plugin_is_implemented_and_off_by_default`,
+  `translator_settings_and_enabled_state_restore`, and
+  `translator_plugin_consent_saved_settings_and_visible_errors` (cancel leaves
+  off, consent text, enable, missing endpoint/key errors, fields saved to
+  layout.json with the user's key, invalid timeout note, clear cache, restart
+  restore). All pass.
+
+Judgement calls:
+- Provider protocol is LibreTranslate-compatible JSON POST (`q`, `source`,
+  `target`, `format`, `api_key`) since the repo has no translation provider
+  convention; endpoint must start with `https://`.
+- The API key is shown as a plain field because iced's text input has no
+  password mode; the label says it is saved on this device.
+- Enabling the plugin is consent-gated but does not itself send anything;
+  pressing Translate while the plugin is off shows "Translate is off: enable
+  the Translator plugin first." and sends nothing.
+- The cache lives only in memory and is cleared on restart; the disclosure
+  and cache count state this.
+- Real translation through a live provider endpoint and how the section looks
+  on screen are NEEDS-OWNER-TEST.

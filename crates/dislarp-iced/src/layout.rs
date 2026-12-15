@@ -170,6 +170,8 @@ pub struct Layout {
     pub message_logger: Option<dislarp_core::message_logger::Settings>,
     /// Send Stickers As Links switches, restored at startup.
     pub send_stickers_as_links: Option<dislarp_core::send_stickers_as_links::Settings>,
+    /// Translator endpoint, key, languages and limits, restored at startup.
+    pub translator: Option<dislarp_core::translator::Settings>,
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,

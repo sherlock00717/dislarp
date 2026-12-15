@@ -630,6 +630,53 @@ impl Plugin for MessageLoggerPlugin {
     }
 }
 
+/// Built-in plugin: Translator (Privacy class). Toggling it turns the
+/// Translator's explicit translate action on or off; its endpoint, key,
+/// languages and limits live in the core module and are supplied by the
+/// person.
+pub struct TranslatorPlugin {
+    manifest: PluginManifest,
+}
+
+impl Default for TranslatorPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TranslatorPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: PluginManifest {
+                id: "translator".to_string(),
+                name: "Translator".to_string(),
+                version: "1.0.0".to_string(),
+                class: PluginClass::Privacy,
+                permissions: vec![PluginPermission::Network, PluginPermission::Storage],
+                enabled_by_default: false,
+                implemented: true,
+            },
+        }
+    }
+}
+
+impl Plugin for TranslatorPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        true
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::translator::set_enabled(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::translator::set_enabled(false);
+        Ok(())
+    }
+}
+
 /// Generic built-in plugin whose behaviour is driven by its manifest.
 /// Used for plugins whose logic is delivered in later phases; the host API,
 /// permissions and enable/disable state are fully functional now.
@@ -745,15 +792,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             permissions: vec![Network],
             enabled_by_default: true,
             implemented: true,
-        },
-        PluginManifest {
-            id: "translator".into(),
-            name: "Translator".into(),
-            version: "1.0.0".into(),
-            class: Privacy,
-            permissions: vec![Network],
-            enabled_by_default: false,
-            implemented: false,
         },
         PluginManifest {
             id: "send-stickers-as-links".into(),
@@ -1082,6 +1120,7 @@ pub fn clean_text(text: &str) -> String {
 pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(DirectFileDownloadPlugin::new()));
     registry.register(Box::new(MessageLoggerPlugin::new()));
+    registry.register(Box::new(TranslatorPlugin::new()));
     for m in remaining_manifests() {
         registry.register(Box::new(SimplePlugin::new(m)));
     }
@@ -1130,6 +1169,27 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         assert!(reg.is_implemented("direct-file-download"));
+    }
+
+    #[test]
+    fn translator_plugin_is_implemented_and_off_by_default() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("translator"));
+        assert!(!reg.is_enabled("translator"));
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "translator")
+            .cloned()
+            .expect("translator manifest");
+        assert_eq!(manifest.class, PluginClass::Privacy);
+        assert!(!manifest.enabled_by_default);
+        assert!(!crate::translator::enabled());
+        reg.enable("translator").unwrap();
+        assert!(crate::translator::enabled());
+        reg.disable("translator").unwrap();
+        assert!(!crate::translator::enabled());
     }
 
     #[test]

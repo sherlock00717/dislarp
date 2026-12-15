@@ -32,6 +32,16 @@ pub enum Event {
     MessageLoggerList(String, String),
     /// Clear the Message Logger's kept messages.
     ClearMessageLogger,
+    /// A Translator settings field changed.
+    TranslatorField(String, String),
+    /// The text typed into Translator's explicit translate box.
+    TranslatorInput(String),
+    /// Translate the typed text now (the person pressed Translate).
+    TranslateSubmit,
+    /// The result of a translation request.
+    TranslateDone(Result<String, String>),
+    /// Clear Translator's in-memory cache.
+    ClearTranslatorCache,
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
@@ -123,6 +133,7 @@ impl Settings {
                     tracing::warn!(%e, plugin = %id, "plugin disable failed");
                 }
                 crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
+                crate::plugins::translator_from_plugins(cx.plugins);
                 if id == "message-logger" {
                     let settings = dislarp_core::message_logger::settings();
                     cx.layout.message_logger = Some(settings.clone());
@@ -136,6 +147,7 @@ impl Settings {
                         self.plugin_import_error = Some(e);
                     } else {
                         self.plugin_import_error = None;
+                        crate::plugins::translator_from_plugins(cx.plugins);
                         if id == "message-logger" {
                             let settings = dislarp_core::message_logger::settings();
                             cx.layout.message_logger = Some(settings.clone());
@@ -186,6 +198,98 @@ impl Settings {
             Event::ClearMessageLogger => {
                 dislarp_core::message_logger::clear();
                 self.plugin_note = Some("Cleared the Message Logger's kept messages.".to_string());
+            }
+            Event::TranslatorField(which, value) => {
+                let mut settings = dislarp_core::translator::settings();
+                match which.as_str() {
+                    "endpoint" => settings.endpoint = value.trim().to_string(),
+                    "api_key" => settings.api_key = value.trim().to_string(),
+                    "source" => settings.source_language = value.trim().to_string(),
+                    "target" => settings.target_language = value.trim().to_string(),
+                    "timeout" => match value.trim().parse::<u64>() {
+                        Ok(seconds)
+                            if (dislarp_core::translator::MIN_TIMEOUT_SECS
+                                ..=dislarp_core::translator::MAX_TIMEOUT_SECS)
+                                .contains(&seconds) =>
+                        {
+                            settings.timeout_secs = seconds;
+                        }
+                        _ => {
+                            self.plugin_note = Some(format!(
+                                "Timeout must be between {} and {} seconds.",
+                                dislarp_core::translator::MIN_TIMEOUT_SECS,
+                                dislarp_core::translator::MAX_TIMEOUT_SECS
+                            ));
+                            cx.touch();
+                            return Task::none();
+                        }
+                    },
+                    "max_chars" => match value.trim().parse::<usize>() {
+                        Ok(chars)
+                            if (dislarp_core::translator::MIN_MAX_CHARS
+                                ..=dislarp_core::translator::MAX_MAX_CHARS)
+                                .contains(&chars) =>
+                        {
+                            settings.max_chars = chars;
+                        }
+                        _ => {
+                            self.plugin_note = Some(format!(
+                                "Maximum text length must be between {} and {} characters.",
+                                dislarp_core::translator::MIN_MAX_CHARS,
+                                dislarp_core::translator::MAX_MAX_CHARS
+                            ));
+                            cx.touch();
+                            return Task::none();
+                        }
+                    },
+                    _ => return Task::none(),
+                }
+                dislarp_core::translator::set(settings.clone());
+                cx.layout.translator = Some(settings.clone());
+                cx.keep("translator", &settings);
+                self.plugin_note = None;
+            }
+            Event::TranslatorInput(value) => {
+                self.plugin_translate_input = value;
+            }
+            Event::TranslateSubmit => {
+                let text = self.plugin_translate_input.clone();
+                let settings = dislarp_core::translator::settings();
+                self.plugin_translate_result = None;
+                if !dislarp_core::translator::enabled() {
+                    self.plugin_translate_error =
+                        Some("Translate is off: enable the Translator plugin first.".to_string());
+                    cx.touch();
+                    return Task::none();
+                }
+                if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
+                    self.plugin_translate_error = Some(error);
+                    cx.touch();
+                    return Task::none();
+                }
+                self.plugin_translate_error = None;
+                cx.touch();
+                return Task::perform(
+                    async move { dislarp_core::translator::translate(&text, &settings).await },
+                    |result| {
+                        crate::app::settings(SettingsEvent::Plugins(Event::TranslateDone(result)))
+                    },
+                );
+            }
+            Event::TranslateDone(result) => match result {
+                Ok(translated) => {
+                    self.plugin_translate_result = Some(translated);
+                    self.plugin_translate_error = None;
+                }
+                Err(error) => {
+                    self.plugin_translate_result = None;
+                    self.plugin_translate_error = Some(error);
+                }
+            },
+            Event::ClearTranslatorCache => {
+                dislarp_core::translator::clear_cache();
+                self.plugin_translate_result = None;
+                self.plugin_note = Some("Cleared the translation cache.".to_string());
             }
             Event::SendStickersAsLinksSetting(setting, on) => {
                 if let Some(settings) = send_stickers_as_links_setting(&setting, on) {
@@ -717,6 +821,127 @@ impl<'a> Page<'a> {
                             )))
                             .into(),
                     );
+                    if let Some(note) = &self.s.plugin_note {
+                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
+                    }
+                }
+                if m.id == "translator" {
+                    let settings = dislarp_core::translator::settings();
+                    parts.push(
+                        text("Sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Your endpoint and key are saved in layout.json on this device; the translation cache holds at most 50 texts in memory until Dislarp closes or you clear it.")
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    );
+                    for (which, label, value) in [
+                        (
+                            "endpoint",
+                            "Endpoint URL (https://...)",
+                            settings.endpoint.clone(),
+                        ),
+                        (
+                            "api_key",
+                            "API key (saved on this device)",
+                            settings.api_key.clone(),
+                        ),
+                        (
+                            "source",
+                            "Source language (or auto)",
+                            settings.source_language.clone(),
+                        ),
+                        (
+                            "target",
+                            "Target language",
+                            settings.target_language.clone(),
+                        ),
+                    ] {
+                        let which = which.to_string();
+                        parts.push(
+                            text_input(label, &value)
+                                .on_input(move |value| {
+                                    crate::app::settings(SettingsEvent::Plugins(
+                                        Event::TranslatorField(which.clone(), value),
+                                    ))
+                                })
+                                .padding(6)
+                                .into(),
+                        );
+                    }
+                    for (which, label, value) in [
+                        (
+                            "timeout",
+                            "Timeout seconds (1-60)",
+                            settings.timeout_secs.to_string(),
+                        ),
+                        (
+                            "max_chars",
+                            "Max text characters (1-5000)",
+                            settings.max_chars.to_string(),
+                        ),
+                    ] {
+                        let which = which.to_string();
+                        parts.push(
+                            text_input(label, &value)
+                                .on_input(move |value| {
+                                    crate::app::settings(SettingsEvent::Plugins(
+                                        Event::TranslatorField(which.clone(), value),
+                                    ))
+                                })
+                                .padding(6)
+                                .into(),
+                        );
+                    }
+                    parts.push(
+                        text(format!(
+                            "Translation cache on this device: {} of {} entries (memory only).",
+                            dislarp_core::translator::cache_len(),
+                            dislarp_core::translator::CACHE_CAP
+                        ))
+                        .size(12)
+                        .color(theme.muted)
+                        .into(),
+                    );
+                    parts.push(
+                        button(text("Clear translation cache").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::ClearTranslatorCache,
+                            )))
+                            .into(),
+                    );
+                    parts.push(
+                        text("Translate a message")
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    );
+                    parts.push(
+                        text_input("Text to translate", &self.s.plugin_translate_input)
+                            .on_input(|value| {
+                                crate::app::settings(SettingsEvent::Plugins(
+                                    Event::TranslatorInput(value),
+                                ))
+                            })
+                            .padding(6)
+                            .into(),
+                    );
+                    parts.push(
+                        button(text("Translate").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::TranslateSubmit,
+                            )))
+                            .into(),
+                    );
+                    if let Some(error) = &self.s.plugin_translate_error {
+                        parts.push(text(error.clone()).size(12).color(theme.danger_text).into());
+                    }
+                    if let Some(result) = &self.s.plugin_translate_result {
+                        parts.push(
+                            text(format!("Translation: {result}"))
+                                .size(13)
+                                .color(theme.text)
+                                .into(),
+                        );
+                    }
                     if let Some(note) = &self.s.plugin_note {
                         parts.push(text(note.clone()).size(12).color(theme.muted).into());
                     }

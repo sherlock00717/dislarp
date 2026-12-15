@@ -267,6 +267,11 @@ pub struct Settings {
     pub plugin_privacy_pending: Option<String>,
     /// A short note from the Plugins page, such as a cleared log.
     pub plugin_note: Option<String>,
+    /// Translator's explicit translate box, its last result and its last
+    /// error.
+    pub plugin_translate_input: String,
+    pub plugin_translate_result: Option<String>,
+    pub plugin_translate_error: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -795,6 +800,8 @@ impl<'a> Page<'a> {
         {
             let disclosure = if manifest.id == "message-logger" {
                 "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
+            } else if manifest.id == "translator" {
+                "Translator sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
             } else {
                 "This privacy plugin is off by default. It keeps its data on this device, and asks for consent before any content leaves the machine."
             };

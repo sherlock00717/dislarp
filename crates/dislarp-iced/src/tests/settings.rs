@@ -2780,3 +2780,120 @@ fn send_stickers_switches_survive_a_restart() {
     dislarp_core::send_stickers_as_links::set(Default::default());
     dislarp_core::send_stickers_as_links::set_enabled(false);
 }
+
+/// Translator is opt-in and consent-gated; its endpoint and key are saved on
+/// this device and restored after a restart; missing settings and bad limits
+/// show visible errors and never send anything.
+#[test]
+fn translator_plugin_consent_saved_settings_and_visible_errors() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    let translate_result = |app: &App| {
+        app.win
+            .settings
+            .get()
+            .expect("Settings")
+            .plugin_translate_result
+            .clone()
+    };
+    // Off by default; enabling asks for consent and discloses what is sent.
+    interact(&mut app, |ui| {
+        ui.click("Translator").expect("the Translator switch");
+    });
+    assert!(!app.plugins.is_enabled("translator"));
+    assert!(shows(&app, "Enable Translator?"));
+    assert!(shows(
+        &app,
+        "Translator sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("translator"));
+    assert!(!shows(&app, "Enable Translator?"));
+    interact(&mut app, |ui| {
+        ui.click("Translator").expect("the Translator switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable").expect("the dialog's Enable");
+    });
+    assert!(app.plugins.is_enabled("translator"));
+    // Translate pressed with no endpoint set: a clear message, no result.
+    interact(&mut app, |ui| {
+        ui.click("Text to translate").expect("the translate box");
+        ui.typewrite("Hello");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Translate").expect("the Translate button");
+    });
+    assert!(shows(&app, "Set a translation endpoint first."));
+    assert!(translate_result(&app).is_none());
+    // Endpoint set, key still empty: a clear message about the key.
+    interact(&mut app, |ui| {
+        ui.click("Endpoint URL (https://...)")
+            .expect("the endpoint field");
+        ui.typewrite("https://translate.example.org/translate");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Translate").expect("the Translate button");
+    });
+    assert!(shows(&app, "Set your translation API key first."));
+    assert!(translate_result(&app).is_none());
+    // The user supplies their own key; it is saved in layout.json.
+    interact(&mut app, |ui| {
+        ui.click("API key (saved on this device)")
+            .expect("the API key field");
+        ui.typewrite("user-supplied-key");
+    });
+    let saved = stored(&folder);
+    assert_eq!(
+        saved["translator"]["endpoint"],
+        "https://translate.example.org/translate"
+    );
+    assert_eq!(saved["translator"]["api_key"], "user-supplied-key");
+    // A timeout outside 1-60 is refused with a visible note and not saved.
+    interact(&mut app, |ui| {
+        let mut found = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::TextInput {
+                state,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && state.text() == "15"
+            {
+                found = Some(bounds.center());
+            }
+            None::<()>
+        });
+        let at = found.expect("the timeout field");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+        ui.typewrite("0");
+    });
+    assert!(shows(&app, "Timeout must be between 1 and 60 seconds."));
+    assert_eq!(stored(&folder)["translator"]["timeout_secs"], 15);
+    // Clearing the in-memory cache works and says so.
+    interact(&mut app, |ui| {
+        ui.click("Clear translation cache")
+            .expect("the clear-cache button");
+    });
+    assert!(shows(&app, "Cleared the translation cache."));
+    assert_eq!(dislarp_core::translator::cache_len(), 0);
+    // The plugin and its settings come back after a restart.
+    let mut reopened = start(&folder, true);
+    assert!(reopened.plugins.is_enabled("translator"));
+    let restored = reopened
+        .layout
+        .translator
+        .clone()
+        .expect("the Translator settings restore");
+    assert_eq!(restored.endpoint, "https://translate.example.org/translate");
+    assert_eq!(restored.api_key, "user-supplied-key");
+    assert_eq!(restored.timeout_secs, 15);
+    // Leave the shared state at defaults for the tests beside this one.
+    reopened.plugins.disable("translator").unwrap();
+    dislarp_core::translator::set(dislarp_core::translator::Settings::default());
+    dislarp_core::translator::set_enabled(false);
+    dislarp_core::translator::clear_cache();
+}
