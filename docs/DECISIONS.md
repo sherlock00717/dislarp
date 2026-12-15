@@ -376,3 +376,70 @@ Judgement calls:
 
 The first full run failed clippy on a redundant clone in a test
 (`gif_provider.rs:760`). It was removed and the gate re-run passed clippy.
+
+### Task 8 — Online plugin-pack fetch on the Plugins page
+
+Status: DONE-VERIFIED (code and tests; a real download from the published
+index is NEEDS-OWNER-TEST because the index files are not published yet)
+
+What was found:
+- Core already had HTTPS-only index fetch, pack fetch with optional SHA-256
+  check, timeout and size limits, and an index parser. None of it was wired
+  to the Plugins page, so online packs could only be installed by file or
+  pasted JSON.
+- `fetch_plugin_pack_entry` accepted an index entry without a SHA-256, which
+  did not meet the decision that the hash is verified before parsing.
+
+What was changed:
+- `crates/dislarp-core/src/plugins.rs`: new pure `verify_pack_sha256(url,
+  bytes, expected)` used by `fetch_plugin_pack`; `fetch_plugin_pack_entry`
+  now refuses an entry with no SHA-256 before any request, and still checks
+  the hash before returning bytes. Tests added:
+  `pack_sha256_is_checked_without_parsing` (match, mismatch, no expected) and
+  `online_pack_fetch_requires_sha256_and_https_before_network` (no hash and
+  non-HTTPS URL fail before network).
+- `crates/dislarp-iced/src/settings/mod.rs`: `plugins` module is
+  `pub(crate)` for the settings test; new state `plugin_index_entries`,
+  `plugin_index_loading`, `plugin_index_error`.
+- `crates/dislarp-iced/src/settings/plugins.rs`: Online packs section on the
+  Plugins page: "Load online packs" fetches the index over HTTPS; each entry
+  shows name/version/kind/id, its SHA-256 (or "none (fetch refused)") and a
+  Fetch button; a failed index fetch or pack fetch shows its error; Fetch
+  refuses an entry without a hash before any request; a fetched pack's bytes
+  are size-capped, hash-checked again before parsing, parsed, and shown in
+  the existing Preview card (with permissions and hash) for explicit
+  Install; nothing installs or updates automatically.
+- Test added in `crates/dislarp-iced/src/tests/settings.rs`:
+  `online_pack_fetch_verifies_sha_before_preview_and_needs_confirm`. It
+  checks the section and disclosure text, a visible index error, index
+  entries and hashes, refusal of a hash-less entry before any request, a
+  verified pack shown in Preview with its permissions and no install before
+  Install, a mismatched download refused before parsing with no preview, and
+  Install registering the pack and its manifest. Passes.
+
+Judgement calls:
+- Only the index path requires a SHA-256; the generic core helpers keep an
+  optional hash for other callers, but the UI refuses hash-less index entries.
+- A verified online pack is held only in the existing preview state until
+  Install; its verified hash is copied into the pack's preview hash so the
+  card shows what was checked.
+- Real index and pack downloads from `sherlock00717/dislarp` remain
+  NEEDS-OWNER-TEST until the owner publishes `plugin-packs/index.json` and the
+  packs it names. Online pack installs still never execute downloaded code.
+
+## Full gate after task 8 (debug `scripts/check`)
+
+- fmt: rc=0
+- doc-links: rc=0
+- clippy: rc=0
+- test: rc=101, only the known upstream test
+  `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  fails. Totals: 2371 passed, 1 failed, 141 ignored (was 2368 passed before
+  task 8: +3 tests).
+- build: rc=0
+- smoke: rc=0
+
+The first full run failed clippy on an assigning clone in
+`settings/plugins.rs` (fixed to a move). The second failed the existing
+Translator settings test because the taller Plugins page pushed its error line
+below the test window; that test now sets a 3400 px test window.
