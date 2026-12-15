@@ -57,6 +57,17 @@ pub enum Event {
     ImportPath(String),
     LoadPath,
     ImportPaste(String),
+    /// Fetch the online plugin-pack index over HTTPS.
+    FetchIndex,
+    /// The online index request's answer.
+    IndexLoaded(Result<Vec<dislarp_core::plugins::PluginPackIndexEntry>, String>),
+    /// Fetch one index entry's pack, after its SHA-256 is checked.
+    FetchEntry(dislarp_core::plugins::PluginPackIndexEntry),
+    /// One online pack's download result.
+    EntryFetched(
+        dislarp_core::plugins::PluginPackIndexEntry,
+        Result<Vec<u8>, String>,
+    ),
     PreviewConfirm,
     PreviewCancel,
     RemovePack(String),
@@ -387,6 +398,113 @@ impl Settings {
                 self.plugin_paste = s;
                 self.try_preview_paste();
             }
+            Event::FetchIndex => {
+                if self.plugin_index_loading {
+                    return Task::none();
+                }
+                self.plugin_index_loading = true;
+                self.plugin_index_error = None;
+                cx.touch();
+                return Task::perform(
+                    dislarp_core::plugins::PluginRegistry::fetch_plugin_pack_index(),
+                    |result| {
+                        crate::app::settings(SettingsEvent::Plugins(Event::IndexLoaded(result)))
+                    },
+                );
+            }
+            Event::IndexLoaded(result) => {
+                self.plugin_index_loading = false;
+                match result {
+                    Ok(entries) => {
+                        self.plugin_index_entries = entries;
+                        self.plugin_index_error = None;
+                    }
+                    Err(error) => {
+                        self.plugin_index_error = Some(error);
+                    }
+                }
+            }
+            Event::FetchEntry(entry) => {
+                if entry
+                    .sha256
+                    .as_deref()
+                    .is_none_or(|sha| sha.trim().is_empty())
+                {
+                    self.plugin_index_error = Some(format!(
+                        "Pack {} has no SHA-256 in the index; refusing to fetch an unverified pack.",
+                        sanitize_field(&entry.name, 128)
+                    ));
+                    cx.touch();
+                    return Task::none();
+                }
+                self.plugin_index_error = None;
+                cx.touch();
+                return Task::perform(
+                    async move {
+                        let entry = entry.clone();
+                        let result =
+                            dislarp_core::plugins::PluginRegistry::fetch_plugin_pack_entry(&entry)
+                                .await;
+                        (entry, result)
+                    },
+                    |(entry, result)| {
+                        crate::app::settings(SettingsEvent::Plugins(Event::EntryFetched(
+                            entry, result,
+                        )))
+                    },
+                );
+            }
+            Event::EntryFetched(entry, result) => {
+                if let Err(error) = &result {
+                    self.plugin_preview = None;
+                    self.plugin_index_error = Some(error.clone());
+                    cx.touch();
+                    return Task::none();
+                }
+                let Ok(bytes) = result else {
+                    return Task::none();
+                };
+                if bytes.len() > MAX_PACK_BYTES {
+                    self.plugin_preview = None;
+                    self.plugin_index_error = Some(format!(
+                        "plugin pack too large: {} bytes (max {})",
+                        bytes.len(),
+                        MAX_PACK_BYTES
+                    ));
+                    cx.touch();
+                    return Task::none();
+                }
+                // Check the hash again before any parsing of the bytes.
+                if let Err(error) = dislarp_core::plugins::verify_pack_sha256(
+                    &entry.url,
+                    &bytes,
+                    entry.sha256.as_deref(),
+                ) {
+                    self.plugin_preview = None;
+                    self.plugin_index_error = Some(error);
+                    cx.touch();
+                    return Task::none();
+                }
+                match std::str::from_utf8(&bytes) {
+                    Ok(json) => match dislarp_core::plugins::parse_plugin_pack_str(json) {
+                        Ok(mut pack) => {
+                            pack.sha256 = entry.sha256;
+                            self.plugin_preview = Some(pack);
+                            self.plugin_index_error = None;
+                            self.plugin_import_error = None;
+                        }
+                        Err(error) => {
+                            self.plugin_preview = None;
+                            self.plugin_index_error = Some(error);
+                        }
+                    },
+                    Err(error) => {
+                        self.plugin_preview = None;
+                        self.plugin_index_error =
+                            Some(format!("plugin pack is not valid UTF-8: {error}"));
+                    }
+                }
+            }
             Event::PreviewConfirm => {
                 if let Some(pack) = self.plugin_preview.take() {
                     // Register first: a pack that validation or duplicate
@@ -596,6 +714,62 @@ impl<'a> Page<'a> {
                 .color(theme.muted)
                 .into(),
         );
+
+        // Online packs: HTTPS only, hash checked before parsing, preview and
+        // explicit Install, never automatically updated.
+        parts.push(text("Online packs").size(14).color(theme.text).into());
+        parts.push(
+            text("Loads the pack index from the Dislarp repository over HTTPS. Nothing downloads until you press Fetch, the SHA-256 is verified before the pack is read, and each pack is shown for preview and explicit Install. Nothing updates by itself.")
+                .size(12)
+                .color(theme.muted)
+                .into(),
+        );
+        let load_label = if self.s.plugin_index_loading {
+            "Loading online packs…"
+        } else {
+            "Load online packs"
+        };
+        let load = button(text(load_label).size(12));
+        let load = if self.s.plugin_index_loading {
+            load
+        } else {
+            load.on_press(crate::app::settings(SettingsEvent::Plugins(
+                Event::FetchIndex,
+            )))
+        };
+        parts.push(load.into());
+        if let Some(err) = &self.s.plugin_index_error {
+            parts.push(text(err.clone()).size(12).color(theme.danger_text).into());
+        }
+        for entry in &self.s.plugin_index_entries {
+            let name = sanitize_field(&entry.name, 128);
+            let version = sanitize_field(&entry.version, 32);
+            let id = sanitize_field(&entry.id, 64);
+            let sha = entry
+                .sha256
+                .as_deref()
+                .map(|sha| sanitize_field(sha, 64))
+                .unwrap_or_else(|| "none (fetch refused)".to_string());
+            parts.push(
+                text(format!("{} v{} · {:?} · {}", name, version, entry.kind, id))
+                    .size(13)
+                    .color(theme.text)
+                    .into(),
+            );
+            parts.push(
+                text(format!("SHA-256: {sha}"))
+                    .size(11)
+                    .color(theme.muted)
+                    .into(),
+            );
+            parts.push(
+                button(text("Fetch").size(12))
+                    .on_press(crate::app::settings(SettingsEvent::Plugins(
+                        Event::FetchEntry(entry.clone()),
+                    )))
+                    .into(),
+            );
+        }
 
         // Import section
         parts.push(text("Import a pack").size(14).color(theme.text).into());

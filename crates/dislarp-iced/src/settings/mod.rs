@@ -22,7 +22,7 @@ mod font;
 pub mod keybinds;
 mod organization;
 mod pages;
-mod plugins;
+pub(crate) mod plugins;
 pub(crate) mod theme_creator;
 mod theme_keys;
 pub(crate) mod theme_marketplace;
@@ -255,6 +255,12 @@ pub struct Settings {
     pub keybind_warning: Option<String>,
     /// Pending imported pack preview (install not yet confirmed).
     pub plugin_preview: Option<dislarp_core::plugins::PluginPackManifest>,
+    /// The online plugin-pack index, once loaded.
+    pub plugin_index_entries: Vec<dislarp_core::plugins::PluginPackIndexEntry>,
+    /// Whether the online plugin-pack index is being fetched now.
+    pub plugin_index_loading: bool,
+    /// Why the last online index or pack fetch failed.
+    pub plugin_index_error: Option<String>,
     /// Last plugin import error message.
     pub plugin_import_error: Option<String>,
     /// Paste buffer for importing a pack from JSON.

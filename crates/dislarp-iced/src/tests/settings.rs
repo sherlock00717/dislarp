@@ -2791,6 +2791,10 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
+    // The Plugins page is now taller than 2400 px; give this test room for
+    // the Translator section and its error line.
+    app.shell.frame.height = 3400.0;
+    crate::window_bar::fit_window(&mut app);
     let translate_result = |app: &App| {
         app.win
             .settings
@@ -3030,4 +3034,107 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
     reopened.plugins.disable("gif-provider-switcher").unwrap();
     dislarp_core::gif_provider::set(dislarp_core::gif_provider::Settings::default());
     dislarp_core::gif_provider::set_enabled(false);
+}
+
+#[test]
+fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
+    use crate::settings::plugins::Event as PluginEvent;
+    use dislarp_core::plugins::{PackKind, PluginPackIndexEntry};
+
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    assert!(shows(&app, "Online packs"));
+    assert!(shows(&app, "Load online packs"));
+    assert!(shows(
+        &app,
+        "Loads the pack index from the Dislarp repository over HTTPS. Nothing downloads until you press Fetch, the SHA-256 is verified before the pack is read, and each pack is shown for preview and explicit Install. Nothing updates by itself."
+    ));
+    // A failed index fetch shows its error.
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::IndexLoaded(Err("could not download the index".into())),
+    )));
+    assert!(shows(&app, "could not download the index"));
+    // Loaded index entries show, with their hash or the missing-hash note.
+    let pack_json = br#"{"id":"online-pack","name":"Online Pack","version":"1.0.0","kind":"plugin","plugins":[{"id":"online-plugin","name":"Online Plugin","version":"1.0.0","class":"Safe","permissions":["Ui"],"enabled_by_default":false}]}"#;
+    let hash = dislarp_core::plugins::verify_pack_sha256(
+        "https://example.com/online.json",
+        pack_json,
+        None,
+    )
+    .unwrap();
+    let entry = PluginPackIndexEntry {
+        id: "online-pack".into(),
+        name: "Online Pack".into(),
+        version: "1.0.0".into(),
+        kind: PackKind::Plugin,
+        url: "https://example.com/online.json".into(),
+        sha256: Some(hash.clone()),
+    };
+    let no_sha = PluginPackIndexEntry {
+        id: "no-sha".into(),
+        name: "No Hash Pack".into(),
+        version: "1.0.0".into(),
+        kind: PackKind::Plugin,
+        url: "https://example.com/no.json".into(),
+        sha256: None,
+    };
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::IndexLoaded(Ok(vec![entry.clone(), no_sha.clone()])),
+    )));
+    assert!(shows(&app, "Online Pack v1.0.0 · Plugin · online-pack"));
+    assert!(shows(&app, "No Hash Pack v1.0.0 · Plugin · no-sha"));
+    assert!(shows(&app, &format!("SHA-256: {hash}")));
+    assert!(shows(&app, "SHA-256: none (fetch refused)"));
+    assert!(shows(&app, "Fetch"));
+    // An entry without a hash is refused visibly, before any request.
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::FetchEntry(no_sha),
+    )));
+    assert!(shows(
+        &app,
+        "Pack No Hash Pack has no SHA-256 in the index; refusing to fetch an unverified pack."
+    ));
+    assert!(app.plugins.packs().is_empty());
+    // A verified download is parsed and shown for preview and explicit
+    // Install; nothing installs itself.
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::EntryFetched(entry.clone(), Ok(pack_json.to_vec())),
+    )));
+    assert!(shows(&app, "Preview"));
+    assert!(shows(&app, "Name: Online Pack"));
+    assert!(shows(
+        &app,
+        "  - Online Plugin (v1.0.0, Pack) permissions: Ui"
+    ));
+    assert!(app.plugins.packs().is_empty());
+    // Bytes that do not match the index hash are refused before parsing.
+    let wrong_hash = dislarp_core::plugins::verify_pack_sha256(&entry.url, b"{}", None).unwrap();
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::EntryFetched(entry.clone(), Ok(b"{}".to_vec())),
+    )));
+    assert!(shows(
+        &app,
+        &format!(
+            "SHA-256 mismatch for {}: expected {hash}, got {wrong_hash}",
+            entry.url
+        )
+    ));
+    assert!(
+        app.win
+            .settings
+            .get()
+            .expect("Settings")
+            .plugin_preview
+            .is_none()
+    );
+    assert!(app.plugins.packs().is_empty());
+    // Explicit Install registers the pack and its manifest.
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::EntryFetched(entry, Ok(pack_json.to_vec())),
+    )));
+    interact(&mut app, |ui| {
+        ui.click("Install").expect("the Preview Install button");
+    });
+    assert!(app.plugins.packs().iter().any(|p| p.id == "online-pack"));
+    assert!(app.plugins.list().iter().any(|m| m.id == "online-plugin"));
 }

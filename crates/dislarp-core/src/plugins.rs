@@ -436,21 +436,20 @@ impl PluginRegistry {
         let bytes = fetch_url_bytes(&client, url, MAX_PACK_BYTES as u64)
             .await
             .map_err(|e| format!("could not download {url}: {e}"))?;
-        let hash = sha256_hex(&bytes);
-        if let Some(expected) = expected_sha256
-            && !expected.eq_ignore_ascii_case(&hash)
-        {
-            return Err(format!(
-                "SHA-256 mismatch for {url}: expected {expected}, got {hash}"
-            ));
-        }
+        let hash = verify_pack_sha256(url, &bytes, expected_sha256)?;
         Ok((bytes, hash))
     }
 
-    /// Fetch the pack an index entry names, verifying its SHA-256 when the
-    /// index entry has one.
+    /// Fetch the pack an index entry names. The entry must carry a SHA-256,
+    /// and the downloaded bytes must match it before they are returned.
     pub async fn fetch_plugin_pack_entry(entry: &PluginPackIndexEntry) -> Result<Vec<u8>, String> {
-        let (bytes, _hash) = Self::fetch_plugin_pack(&entry.url, entry.sha256.as_deref()).await?;
+        let expected = entry.sha256.as_deref().ok_or_else(|| {
+            format!(
+                "plugin pack {} has no SHA-256 in the index; refusing to fetch an unverified pack",
+                entry.id
+            )
+        })?;
+        let (bytes, _hash) = Self::fetch_plugin_pack(&entry.url, Some(expected)).await?;
         Ok(bytes)
     }
 
@@ -529,6 +528,24 @@ async fn fetch_url_bytes(
         }
     }
     Ok(bytes)
+}
+
+/// Checks downloaded pack bytes against the expected SHA-256 (when given)
+/// and returns the lowercase hex hash. Called before any parsing of bytes.
+pub fn verify_pack_sha256(
+    url: &str,
+    bytes: &[u8],
+    expected_sha256: Option<&str>,
+) -> Result<String, String> {
+    let hash = sha256_hex(bytes);
+    if let Some(expected) = expected_sha256
+        && !expected.eq_ignore_ascii_case(&hash)
+    {
+        return Err(format!(
+            "SHA-256 mismatch for {url}: expected {expected}, got {hash}"
+        ));
+    }
+    Ok(hash)
 }
 
 /// The lowercase hex SHA-256 of `bytes`.
@@ -1787,6 +1804,56 @@ mod tests {
             r#"[{"id":"a","name":"A","version":"1.0.0","kind":"plugin","url":"https://example.com/a.json","sha256":"zz"}]"#
         )
         .is_err());
+    }
+
+    fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(future)
+    }
+
+    #[test]
+    fn pack_sha256_is_checked_without_parsing() {
+        let bytes = br#"{"id":"x"}"#;
+        let hash = sha256_hex(bytes);
+        assert_eq!(
+            verify_pack_sha256("https://example.com/x.json", bytes, Some(&hash)).unwrap(),
+            hash
+        );
+        let wrong = "0".repeat(64);
+        let error =
+            verify_pack_sha256("https://example.com/x.json", bytes, Some(&wrong)).unwrap_err();
+        assert!(error.contains("SHA-256 mismatch"));
+        assert!(error.contains(&wrong));
+        // Without an expected hash the computed hash is still returned.
+        assert_eq!(
+            verify_pack_sha256("https://example.com/x.json", bytes, None).unwrap(),
+            hash
+        );
+    }
+
+    #[test]
+    fn online_pack_fetch_requires_sha256_and_https_before_network() {
+        let entry = PluginPackIndexEntry {
+            id: "no-sha".into(),
+            name: "No SHA".into(),
+            version: "1.0.0".into(),
+            kind: PackKind::Plugin,
+            url: "https://example.com/pack.json".into(),
+            sha256: None,
+        };
+        let error = block_on(PluginRegistry::fetch_plugin_pack_entry(&entry)).unwrap_err();
+        assert!(error.contains("no SHA-256"));
+        assert!(error.contains("refusing to fetch"));
+        let entry = PluginPackIndexEntry {
+            url: "http://example.com/pack.json".into(),
+            sha256: Some("0".repeat(64)),
+            ..entry
+        };
+        let error = block_on(PluginRegistry::fetch_plugin_pack_entry(&entry)).unwrap_err();
+        assert!(error.contains("HTTPS"));
     }
 
     #[test]
