@@ -313,13 +313,13 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    fn tmp_path() -> PathBuf {
-        std::env::temp_dir().join(format!("dislarp-org-{}.json", std::process::id()))
+    fn tmp_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("dislarp-org-{}-{name}.json", std::process::id()))
     }
 
     #[test]
     fn folder_crud_persists() {
-        let path = tmp_path();
+        let path = tmp_path("folder-crud");
         let _ = std::fs::remove_file(&path);
         {
             let mut s = OrganizationState::new();
@@ -449,7 +449,7 @@ mod tests {
 
     #[test]
     fn pin_dm_persists() {
-        let path = tmp_path();
+        let path = tmp_path("pin-dm");
         let _ = std::fs::remove_file(&path);
         {
             let mut s = OrganizationState::new();
@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn pin_order_persists() {
-        let path = tmp_path();
+        let path = tmp_path("pin-order");
         let _ = std::fs::remove_file(&path);
         {
             let mut s = OrganizationState::new();
