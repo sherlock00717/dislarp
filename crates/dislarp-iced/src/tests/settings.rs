@@ -2533,3 +2533,95 @@ fn discords_bar_in_dislarps_own_can_be_turned_off() {
     );
     assert_eq!(crate::window_bar::header_tools(&app), Some(true));
 }
+
+/// Local folders and pins are saved in the layout on this device only; they
+/// never change Discord's server folders, and the page says so.
+#[test]
+fn local_folder_and_pin_actions_stay_local_and_never_change_discord_folders() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Organization);
+    assert!(shows(
+        &app,
+        "Local-only: saved on this device and never sent to Discord."
+    ));
+    assert!(shows(
+        &app,
+        "The server rail's folders are Discord's own; dragging servers there changes Discord, not these local folders."
+    ));
+    let discord_before: Vec<_> = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .map(|server| (server.id.clone(), server.folder.clone()))
+        .collect();
+    interact(&mut app, |ui| {
+        ui.click("Add folder").expect("the add-folder button");
+    });
+    assert_eq!(app.layout.organization.folders.len(), 1);
+    assert_eq!(app.layout.organization.folder_order.len(), 1);
+    interact(&mut app, |ui| {
+        let at = super::last(ui, "Add");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+    });
+    let folder_id = app.layout.organization.folder_order[0].clone();
+    let local = &app.layout.organization.folders[&folder_id];
+    assert_eq!(
+        local.server_ids.len(),
+        1,
+        "a preview server is in the local folder"
+    );
+    interact(&mut app, |ui| {
+        let at = super::last(ui, "Pin");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+    });
+    assert_eq!(
+        app.layout.organization.dm_pins.len(),
+        1,
+        "a DM is pinned locally"
+    );
+    let discord_after: Vec<_> = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .map(|server| (server.id.clone(), server.folder.clone()))
+        .collect();
+    assert_eq!(
+        discord_before, discord_after,
+        "Discord's server folders are untouched"
+    );
+    let saved = stored(&folder);
+    assert_eq!(
+        saved["organization"]["folders"]
+            .as_object()
+            .map(|f| f.len()),
+        Some(1),
+        "the local folder is in layout.json"
+    );
+    assert_eq!(
+        saved["organization"]["dm_pins"]
+            .as_object()
+            .map(|p| p.len()),
+        Some(1),
+        "the local pin is in layout.json"
+    );
+    assert!(saved.get("guild_folders").is_none());
+    let mut reopened = start(&folder, true);
+    open(&mut reopened, Section::Organization);
+    assert!(
+        reopened
+            .layout
+            .organization
+            .folders
+            .contains_key(&folder_id),
+        "the local folder comes back after a restart"
+    );
+    assert_eq!(
+        reopened.layout.organization.dm_pins.len(),
+        1,
+        "the local pin comes back after a restart"
+    );
+}

@@ -132,8 +132,14 @@ impl<'a> Page<'a> {
         let all_server_ids: Vec<String> = state.servers.iter().map(|s| s.id.clone()).collect();
         let mut parts: Vec<Element<'a, Message>> = vec![form::title(theme, "Folders & DMs")];
         parts.push(
-            text("Local-only server folders and DM pins/categories.")
+            text("Local-only: saved on this device and never sent to Discord.")
                 .size(13)
+                .color(theme.muted)
+                .into(),
+        );
+        parts.push(
+            text("The server rail's folders are Discord's own; dragging servers there changes Discord, not these local folders.")
+                .size(12)
                 .color(theme.muted)
                 .into(),
         );
