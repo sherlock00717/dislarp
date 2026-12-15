@@ -288,3 +288,91 @@ Judgement calls:
 The first full run also hit a race in `organization::tests::pin_order_persists`:
 three persistence tests shared one temp file name. They now use separate
 names per test (`61dceee9`), and the re-run passed.
+
+### Task 7 — GIF Provider Switcher PRIVACY plugin
+
+Status: DONE-VERIFIED (code and tests; real Tenor/Giphy calls are
+NEEDS-OWNER-TEST because no provider key or service is used here)
+
+What was found:
+- The manifest `gif-provider-switcher` existed as an unimplemented Planned
+  entry (class Safe, Network, no toggle). The GIF picker always asked
+  Discord's `/gifs/*` proxy (`crates/dislarp-discord/src/api.rs`).
+- Upstream had no provider-choice code; media hosts for Tenor and Giphy were
+  already allowed for picture downloads (`provider_media`).
+
+What was changed:
+- `crates/dislarp-core/src/gif_provider.rs` (new): provider choice
+  (Discord default, Tenor, Giphy), the person's own API key, timeout 1-60 s
+  (default 15), query length limit 100 characters, result limit 20, response
+  cap 256 KiB. Builds HTTPS request URLs for Tenor v1 and Giphy v1
+  search/trending (key and query percent-encoded), parses their answers into
+  the picker's GIFs (non-HTTPS and incomplete entries skipped), reports
+  provider error messages, refuses before any request when the plugin is off
+  or settings/query are invalid, and never includes the API key in an error.
+  No keys or endpoints with keys are built in.
+- Core plugin: new `GifProviderSwitcherPlugin` (Privacy class, Network +
+  Storage permissions, off by default, implemented), registered in
+  `register_builtins`; removed the old unimplemented manifest so the plugin
+  total stays 14 and no dead toggle exists.
+- `crates/dislarp-core/src/discord_text/gifs.rs`: when the plugin is on and a
+  provider other than Discord is chosen, `GifCategories`, `Gifs` (search and
+  trending) and suggestions are answered by the chosen provider without
+  asking Discord; suggestions come back empty and `GifPicked` is not sent to
+  Discord. With the plugin off or set to Discord, the path is unchanged.
+- `crates/dislarp-iced/src/layout.rs`: `gif_provider` settings saved in
+  `layout.json` and restored at startup by `apply_saved_plugin_settings`.
+- `crates/dislarp-iced/src/plugins.rs`: `gif_provider_from_plugins` syncs the
+  runtime flag when the plugin is toggled or consent accepted.
+- `settings/mod.rs`: privacy consent dialog now has GIF Provider Switcher
+  disclosure: search words and the person's API key go to the chosen provider
+  over HTTPS; Discord does not get those searches; choice and key are saved
+  in layout.json; results stay in memory until the picker closes; no key is
+  built in.
+- `settings/plugins.rs`: GIF Provider Switcher area with Use Discord / Use
+  Tenor / Use Giphy buttons, current provider line, API key field (saved on
+  this device), timeout field, and Clear saved GIF provider (resets choice,
+  key and timeout to defaults). Missing key gives a visible note when a
+  provider is chosen; an invalid timeout shows a visible note and is not
+  saved.
+- Tests added: 8 core `gif_provider::tests` (defaults and off, provider ids,
+  missing key/timeout errors, query length, request URLs with encoded key and
+  query for both providers, refused Discord/query/long inputs, Tenor parsing,
+  Giphy parsing, response and provider error parsing, search refused before
+  network when off/unconfigured, active only when on and not Discord) plus
+  `gif_provider_switcher_plugin_is_implemented_and_off_by_default`,
+  `gif_provider_settings_and_enabled_state_restore`, and
+  `gif_provider_switcher_consent_saved_settings_and_visible_errors` (cancel
+  leaves off, consent text, enable, missing Tenor key note, key saved to
+  layout.json, Giphy and Discord choices, invalid timeout note, clear resets
+  saved settings, restart restore). All pass.
+
+Judgement calls:
+- Provider protocol: Tenor v1 (`api.tenor.com/v1/search` and `/trending`) and
+  Giphy v1 (`api.giphy.com/v1/gifs/search` and `/trending`), as the deferred
+  notes named those services. Both need the person's own key.
+- The plugin is class Privacy now because it can send search words and a key
+  to a third-party service; enabling is consent-gated and still off by
+  default. Choosing Discord needs no key and makes no provider request.
+- Suggestions and pick reporting are not sent to Discord while a third-party
+  provider is active. Discord account favourites stay Discord's own feature.
+- Provider choice/key/timeout are saved in layout.json like the Translator's.
+  "Clear saved GIF provider" is the clear-all control; GIF results are held
+  only by the picker in memory until it closes.
+- Real searches through Tenor and Giphy with an owner key and how the section
+  looks on screen are NEEDS-OWNER-TEST.
+
+## Full gate after task 7 (debug `scripts/check`)
+
+- fmt: rc=0
+- doc-links: rc=0
+- clippy: rc=0
+- test: rc=101, only the known upstream test
+  `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  fails. Totals: 2368 passed, 1 failed, 141 ignored (was 2354 passed before
+  task 7: +14 tests).
+- build: rc=0
+- smoke: rc=0
+
+The first full run failed clippy on a redundant clone in a test
+(`gif_provider.rs:760`). It was removed and the gate re-run passed clippy.
