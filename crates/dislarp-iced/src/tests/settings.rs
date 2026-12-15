@@ -2786,6 +2786,9 @@ fn send_stickers_switches_survive_a_restart() {
 /// show visible errors and never send anything.
 #[test]
 fn translator_plugin_consent_saved_settings_and_visible_errors() {
+    let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
     let translate_result = |app: &App| {
@@ -2811,6 +2814,10 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     });
     assert!(!app.plugins.is_enabled("translator"));
     assert!(!shows(&app, "Enable Translator?"));
+    assert!(shows(
+        &app,
+        "Enable the Translator plugin to translate messages."
+    ));
     interact(&mut app, |ui| {
         ui.click("Translator").expect("the Translator switch");
     });

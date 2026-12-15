@@ -256,12 +256,6 @@ impl Settings {
                 let text = self.plugin_translate_input.clone();
                 let settings = dislarp_core::translator::settings();
                 self.plugin_translate_result = None;
-                if !dislarp_core::translator::enabled() {
-                    self.plugin_translate_error =
-                        Some("Translate is off: enable the Translator plugin first.".to_string());
-                    cx.touch();
-                    return Task::none();
-                }
                 if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
                     self.plugin_translate_error = Some(error);
                     cx.touch();
@@ -908,37 +902,47 @@ impl<'a> Page<'a> {
                             )))
                             .into(),
                     );
-                    parts.push(
-                        text("Translate a message")
-                            .size(12)
-                            .color(theme.muted)
-                            .into(),
-                    );
-                    parts.push(
-                        text_input("Text to translate", &self.s.plugin_translate_input)
-                            .on_input(|value| {
-                                crate::app::settings(SettingsEvent::Plugins(
-                                    Event::TranslatorInput(value),
-                                ))
-                            })
-                            .padding(6)
-                            .into(),
-                    );
-                    parts.push(
-                        button(text("Translate").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::TranslateSubmit,
-                            )))
-                            .into(),
-                    );
-                    if let Some(error) = &self.s.plugin_translate_error {
-                        parts.push(text(error.clone()).size(12).color(theme.danger_text).into());
-                    }
-                    if let Some(result) = &self.s.plugin_translate_result {
+                    if on {
                         parts.push(
-                            text(format!("Translation: {result}"))
-                                .size(13)
-                                .color(theme.text)
+                            text("Translate a message")
+                                .size(12)
+                                .color(theme.muted)
+                                .into(),
+                        );
+                        parts.push(
+                            text_input("Text to translate", &self.s.plugin_translate_input)
+                                .on_input(|value| {
+                                    crate::app::settings(SettingsEvent::Plugins(
+                                        Event::TranslatorInput(value),
+                                    ))
+                                })
+                                .padding(6)
+                                .into(),
+                        );
+                        parts.push(
+                            button(text("Translate").size(12))
+                                .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                    Event::TranslateSubmit,
+                                )))
+                                .into(),
+                        );
+                        if let Some(error) = &self.s.plugin_translate_error {
+                            parts
+                                .push(text(error.clone()).size(12).color(theme.danger_text).into());
+                        }
+                        if let Some(result) = &self.s.plugin_translate_result {
+                            parts.push(
+                                text(format!("Translation: {result}"))
+                                    .size(13)
+                                    .color(theme.text)
+                                    .into(),
+                            );
+                        }
+                    } else {
+                        parts.push(
+                            text("Enable the Translator plugin to translate messages.")
+                                .size(12)
+                                .color(theme.muted)
                                 .into(),
                         );
                     }

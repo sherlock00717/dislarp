@@ -264,9 +264,10 @@ Judgement calls:
   convention; endpoint must start with `https://`.
 - The API key is shown as a plain field because iced's text input has no
   password mode; the label says it is saved on this device.
-- Enabling the plugin is consent-gated but does not itself send anything;
-  pressing Translate while the plugin is off shows "Translate is off: enable
-  the Translator plugin first." and sends nothing.
+- Enabling the plugin is consent-gated but does not itself send anything.
+  While the plugin is off, the translate box and button are not shown; the
+  page says "Enable the Translator plugin to translate messages." instead, so
+  a disabled plugin has no action that can send text.
 - The cache lives only in memory and is cleared on restart; the disclosure
   and cache count state this.
 - Real translation through a live provider endpoint and how the section looks

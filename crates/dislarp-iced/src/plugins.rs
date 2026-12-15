@@ -69,6 +69,11 @@ pub fn apply_saved_plugin_settings(
     translator_from_plugins(plugins);
 }
 
+/// Tests that change the shared Translator settings take this lock so the
+/// settings page test beside them sees its own values.
+#[cfg(test)]
+pub(crate) static TRANSLATOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +187,9 @@ mod tests {
 
     #[test]
     fn translator_settings_and_enabled_state_restore() {
+        let _guard = TRANSLATOR_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut reg = registry();
         let translator_settings = dislarp_core::translator::Settings {
             endpoint: "https://translate.example.org/translate".into(),
