@@ -17,6 +17,45 @@ pub(super) fn command(
     let Command::Discord(command) = command else {
         return Some(command);
     };
+    // With the GIF Provider Switcher on and a provider other than Discord
+    // chosen, searches, trending GIFs and suggestions go to that provider
+    // instead of Discord's GIF proxy; a pick is not reported to Discord.
+    if let Some(settings) = crate::gif_provider::active() {
+        match &command {
+            DiscordCommand::GifCategories => {
+                let events = events.clone();
+                tokio::spawn(async move {
+                    let result = match crate::gif_provider::search(&settings, None).await {
+                        Ok(gifs) => Ok((Vec::new(), gifs.into_iter().next())),
+                        Err(error) => Err(format!("Couldn't load GIFs: {error}")),
+                    };
+                    let _ = events.send(Event::GifCategories(result));
+                });
+                return None;
+            }
+            DiscordCommand::Gifs(query) => {
+                let query = query.clone();
+                let events = events.clone();
+                tokio::spawn(async move {
+                    let result = crate::gif_provider::search(&settings, query.as_deref())
+                        .await
+                        .map_err(|error| format!("Couldn't load GIFs: {error}"));
+                    let _ = events.send(Event::Gifs { query, result });
+                });
+                return None;
+            }
+            DiscordCommand::GifSuggestions(query) => {
+                // The third-party providers have no search suggestions here.
+                let _ = events.send(Event::GifSuggestions {
+                    query: query.clone(),
+                    terms: Vec::new(),
+                });
+                return None;
+            }
+            DiscordCommand::GifPicked { .. } => return None,
+            _ => {}
+        }
+    }
     let discord = match (&command, discord) {
         (
             DiscordCommand::GifCategories

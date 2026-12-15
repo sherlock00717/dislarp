@@ -2904,3 +2904,130 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     dislarp_core::translator::set_enabled(false);
     dislarp_core::translator::clear_cache();
 }
+
+#[test]
+fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
+    let _guard = crate::plugins::GIF_PROVIDER_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    // Off by default; enabling asks for consent and discloses what is sent.
+    interact(&mut app, |ui| {
+        ui.click("GIF Provider Switcher")
+            .expect("the GIF Provider Switcher switch");
+    });
+    assert!(!app.plugins.is_enabled("gif-provider-switcher"));
+    assert!(shows(&app, "Enable GIF Provider Switcher?"));
+    assert!(shows(
+        &app,
+        "GIF Provider Switcher lets the GIF picker use Tenor or Giphy with your own API key instead of Discord. When you pick one, the picker sends your search words and your API key to that provider over HTTPS, and Discord does not get those searches. Your provider choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("gif-provider-switcher"));
+    assert!(!shows(&app, "Enable GIF Provider Switcher?"));
+    assert!(shows(
+        &app,
+        "Enable the GIF Provider Switcher plugin to use another GIF provider."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("GIF Provider Switcher")
+            .expect("the GIF Provider Switcher switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable").expect("the dialog's Enable");
+    });
+    assert!(app.plugins.is_enabled("gif-provider-switcher"));
+    // Choosing Tenor with no key shows a clear error and saves the choice.
+    interact(&mut app, |ui| {
+        ui.click("Use Tenor").expect("the Use Tenor button");
+    });
+    assert!(shows(&app, "Set your Tenor API key first."));
+    assert_eq!(stored(&folder)["gif_provider"]["provider"], "tenor");
+    // The user supplies their own key; it is saved in layout.json.
+    interact(&mut app, |ui| {
+        ui.click("GIF provider API key (saved on this device)")
+            .expect("the GIF provider API key field");
+        ui.typewrite("user-supplied-key");
+    });
+    let saved = stored(&folder);
+    assert_eq!(saved["gif_provider"]["provider"], "tenor");
+    assert_eq!(saved["gif_provider"]["api_key"], "user-supplied-key");
+    assert!(!shows(&app, "Set your Tenor API key first."));
+    // Giphy with the key still set is accepted; choosing Discord clears it.
+    interact(&mut app, |ui| {
+        ui.click("Use Giphy").expect("the Use Giphy button");
+    });
+    assert_eq!(stored(&folder)["gif_provider"]["provider"], "giphy");
+    assert!(shows(&app, "Current GIF provider: Giphy"));
+    interact(&mut app, |ui| {
+        ui.click("Use Discord").expect("the Use Discord button");
+    });
+    assert_eq!(stored(&folder)["gif_provider"]["provider"], "discord");
+    assert!(shows(&app, "Current GIF provider: Discord"));
+    // A timeout outside 1-60 is refused with a visible note and not saved.
+    interact(&mut app, |ui| {
+        let mut found = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::TextInput {
+                state,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && state.text() == "15"
+            {
+                // The GIF provider field comes after the Translator's one.
+                found = Some(bounds.center());
+            }
+            None::<()>
+        });
+        let at = found.expect("the GIF provider timeout field");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+        ui.typewrite("0");
+    });
+    assert!(shows(&app, "Timeout must be between 1 and 60 seconds."));
+    assert_eq!(stored(&folder)["gif_provider"]["timeout_secs"], 15);
+    // Clearing resets the saved key, choice and timeout.
+    interact(&mut app, |ui| {
+        ui.click("Use Tenor").expect("the Use Tenor button");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Clear saved GIF provider")
+            .expect("the clear button");
+    });
+    assert!(shows(&app, "Cleared the saved GIF provider settings."));
+    let cleared = stored(&folder);
+    assert_eq!(cleared["gif_provider"]["provider"], "discord");
+    assert_eq!(cleared["gif_provider"]["api_key"], "");
+    assert_eq!(cleared["gif_provider"]["timeout_secs"], 15);
+    // Set Tenor and a key again, then check the restart restores both.
+    interact(&mut app, |ui| {
+        ui.click("Use Tenor").expect("the Use Tenor button");
+    });
+    interact(&mut app, |ui| {
+        ui.click("GIF provider API key (saved on this device)")
+            .expect("the GIF provider API key field");
+        ui.typewrite("user-supplied-key");
+    });
+    assert!(shows(&app, "Current GIF provider: Tenor"));
+    let mut reopened = start(&folder, true);
+    assert!(reopened.plugins.is_enabled("gif-provider-switcher"));
+    let restored = reopened
+        .layout
+        .gif_provider
+        .clone()
+        .expect("the GIF Provider Switcher settings restore");
+    assert_eq!(
+        restored.provider,
+        dislarp_core::gif_provider::Provider::Tenor
+    );
+    assert_eq!(restored.api_key, "user-supplied-key");
+    assert_eq!(restored.timeout_secs, 15);
+    // Leave the shared state at defaults for the tests beside this one.
+    reopened.plugins.disable("gif-provider-switcher").unwrap();
+    dislarp_core::gif_provider::set(dislarp_core::gif_provider::Settings::default());
+    dislarp_core::gif_provider::set_enabled(false);
+}

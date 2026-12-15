@@ -677,6 +677,52 @@ impl Plugin for TranslatorPlugin {
     }
 }
 
+/// Built-in plugin: GIF Provider Switcher (Privacy class). Toggling it lets
+/// the GIF picker use the person's chosen Tenor or Giphy provider with their
+/// own key instead of Discord; its settings live in the core module.
+pub struct GifProviderSwitcherPlugin {
+    manifest: PluginManifest,
+}
+
+impl Default for GifProviderSwitcherPlugin {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GifProviderSwitcherPlugin {
+    pub fn new() -> Self {
+        Self {
+            manifest: PluginManifest {
+                id: "gif-provider-switcher".to_string(),
+                name: "GIF Provider Switcher".to_string(),
+                version: "1.0.0".to_string(),
+                class: PluginClass::Privacy,
+                permissions: vec![PluginPermission::Network, PluginPermission::Storage],
+                enabled_by_default: false,
+                implemented: true,
+            },
+        }
+    }
+}
+
+impl Plugin for GifProviderSwitcherPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        true
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::gif_provider::set_enabled(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::gif_provider::set_enabled(false);
+        Ok(())
+    }
+}
+
 /// Generic built-in plugin whose behaviour is driven by its manifest.
 /// Used for plugins whose logic is delivered in later phases; the host API,
 /// permissions and enable/disable state are fully functional now.
@@ -814,15 +860,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
         PluginManifest {
             id: "embed-more-images".into(),
             name: "Embed More Images".into(),
-            version: "1.0.0".into(),
-            class: Safe,
-            permissions: vec![Network],
-            enabled_by_default: false,
-            implemented: false,
-        },
-        PluginManifest {
-            id: "gif-provider-switcher".into(),
-            name: "GIF Provider Switcher".into(),
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Network],
@@ -1121,6 +1158,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(DirectFileDownloadPlugin::new()));
     registry.register(Box::new(MessageLoggerPlugin::new()));
     registry.register(Box::new(TranslatorPlugin::new()));
+    registry.register(Box::new(GifProviderSwitcherPlugin::new()));
     for m in remaining_manifests() {
         registry.register(Box::new(SimplePlugin::new(m)));
     }
@@ -1190,6 +1228,30 @@ mod tests {
         assert!(crate::translator::enabled());
         reg.disable("translator").unwrap();
         assert!(!crate::translator::enabled());
+    }
+
+    #[test]
+    fn gif_provider_switcher_plugin_is_implemented_and_off_by_default() {
+        let _guard = crate::gif_provider::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("gif-provider-switcher"));
+        assert!(!reg.is_enabled("gif-provider-switcher"));
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "gif-provider-switcher")
+            .cloned()
+            .expect("gif provider switcher manifest");
+        assert_eq!(manifest.class, PluginClass::Privacy);
+        assert!(!manifest.enabled_by_default);
+        assert!(!crate::gif_provider::enabled());
+        reg.enable("gif-provider-switcher").unwrap();
+        assert!(crate::gif_provider::enabled());
+        reg.disable("gif-provider-switcher").unwrap();
+        assert!(!crate::gif_provider::enabled());
     }
 
     #[test]

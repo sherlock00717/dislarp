@@ -802,6 +802,8 @@ impl<'a> Page<'a> {
                 "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
             } else if manifest.id == "translator" {
                 "Translator sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
+            } else if manifest.id == "gif-provider-switcher" {
+                "GIF Provider Switcher lets the GIF picker use Tenor or Giphy with your own API key instead of Discord. When you pick one, the picker sends your search words and your API key to that provider over HTTPS, and Discord does not get those searches. Your provider choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own."
             } else {
                 "This privacy plugin is off by default. It keeps its data on this device, and asks for consent before any content leaves the machine."
             };

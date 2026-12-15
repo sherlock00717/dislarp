@@ -42,6 +42,13 @@ pub enum Event {
     TranslateDone(Result<String, String>),
     /// Clear Translator's in-memory cache.
     ClearTranslatorCache,
+    /// Choose the GIF Provider Switcher's provider ("discord", "tenor" or
+    /// "giphy").
+    GifProviderUse(String),
+    /// A GIF Provider Switcher settings field changed.
+    GifProviderField(String, String),
+    /// Clear the saved GIF Provider Switcher key, choice and timeout.
+    ClearGifProvider,
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
@@ -134,6 +141,7 @@ impl Settings {
                 }
                 crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
                 crate::plugins::translator_from_plugins(cx.plugins);
+                crate::plugins::gif_provider_from_plugins(cx.plugins);
                 if id == "message-logger" {
                     let settings = dislarp_core::message_logger::settings();
                     cx.layout.message_logger = Some(settings.clone());
@@ -148,6 +156,7 @@ impl Settings {
                     } else {
                         self.plugin_import_error = None;
                         crate::plugins::translator_from_plugins(cx.plugins);
+                        crate::plugins::gif_provider_from_plugins(cx.plugins);
                         if id == "message-logger" {
                             let settings = dislarp_core::message_logger::settings();
                             cx.layout.message_logger = Some(settings.clone());
@@ -284,6 +293,57 @@ impl Settings {
                 dislarp_core::translator::clear_cache();
                 self.plugin_translate_result = None;
                 self.plugin_note = Some("Cleared the translation cache.".to_string());
+            }
+            Event::GifProviderUse(provider) => {
+                let Some(provider) = dislarp_core::gif_provider::Provider::from_id(&provider)
+                else {
+                    return Task::none();
+                };
+                let mut settings = dislarp_core::gif_provider::settings();
+                settings.provider = provider;
+                dislarp_core::gif_provider::set(settings.clone());
+                cx.layout.gif_provider = Some(settings.clone());
+                cx.keep("gif_provider", &settings);
+                self.plugin_note = dislarp_core::gif_provider::validate(&settings).err();
+                cx.touch();
+            }
+            Event::GifProviderField(which, value) => {
+                let mut settings = dislarp_core::gif_provider::settings();
+                match which.as_str() {
+                    "api_key" => settings.api_key = value.trim().to_string(),
+                    "timeout" => match value.trim().parse::<u64>() {
+                        Ok(seconds)
+                            if (dislarp_core::gif_provider::MIN_TIMEOUT_SECS
+                                ..=dislarp_core::gif_provider::MAX_TIMEOUT_SECS)
+                                .contains(&seconds) =>
+                        {
+                            settings.timeout_secs = seconds;
+                        }
+                        _ => {
+                            self.plugin_note = Some(format!(
+                                "Timeout must be between {} and {} seconds.",
+                                dislarp_core::gif_provider::MIN_TIMEOUT_SECS,
+                                dislarp_core::gif_provider::MAX_TIMEOUT_SECS
+                            ));
+                            cx.touch();
+                            return Task::none();
+                        }
+                    },
+                    _ => return Task::none(),
+                }
+                dislarp_core::gif_provider::set(settings.clone());
+                cx.layout.gif_provider = Some(settings.clone());
+                cx.keep("gif_provider", &settings);
+                self.plugin_note = dislarp_core::gif_provider::validate(&settings).err();
+                cx.touch();
+            }
+            Event::ClearGifProvider => {
+                let settings = dislarp_core::gif_provider::Settings::default();
+                dislarp_core::gif_provider::set(settings.clone());
+                cx.layout.gif_provider = Some(settings.clone());
+                cx.keep("gif_provider", &settings);
+                self.plugin_note = Some("Cleared the saved GIF provider settings.".to_string());
+                cx.touch();
             }
             Event::SendStickersAsLinksSetting(setting, on) => {
                 if let Some(settings) = send_stickers_as_links_setting(&setting, on) {
@@ -941,6 +1001,87 @@ impl<'a> Page<'a> {
                     } else {
                         parts.push(
                             text("Enable the Translator plugin to translate messages.")
+                                .size(12)
+                                .color(theme.muted)
+                                .into(),
+                        );
+                    }
+                    if let Some(note) = &self.s.plugin_note {
+                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
+                    }
+                }
+                if m.id == "gif-provider-switcher" {
+                    let settings = dislarp_core::gif_provider::settings();
+                    parts.push(
+                        text("When you choose Tenor or Giphy, the GIF picker sends your search words and your API key to that provider over HTTPS instead of Discord. Discord does not get those searches. Your choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own.")
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    );
+                    parts.push(
+                        text(format!(
+                            "Current GIF provider: {}",
+                            settings.provider.label()
+                        ))
+                        .size(12)
+                        .color(theme.muted)
+                        .into(),
+                    );
+                    parts.push(
+                        row![
+                            button(text("Use Discord").size(12)).on_press(crate::app::settings(
+                                SettingsEvent::Plugins(Event::GifProviderUse(
+                                    "discord".to_string()
+                                ),)
+                            )),
+                            button(text("Use Tenor").size(12)).on_press(crate::app::settings(
+                                SettingsEvent::Plugins(Event::GifProviderUse("tenor".to_string()),)
+                            )),
+                            button(text("Use Giphy").size(12)).on_press(crate::app::settings(
+                                SettingsEvent::Plugins(Event::GifProviderUse("giphy".to_string()),)
+                            )),
+                        ]
+                        .spacing(6)
+                        .into(),
+                    );
+                    parts.push(
+                        text_input(
+                            "GIF provider API key (saved on this device)",
+                            &settings.api_key,
+                        )
+                        .on_input(|value| {
+                            crate::app::settings(SettingsEvent::Plugins(Event::GifProviderField(
+                                "api_key".to_string(),
+                                value,
+                            )))
+                        })
+                        .padding(6)
+                        .into(),
+                    );
+                    parts.push(
+                        text_input(
+                            "GIF provider timeout seconds (1-60)",
+                            &settings.timeout_secs.to_string(),
+                        )
+                        .on_input(|value| {
+                            crate::app::settings(SettingsEvent::Plugins(Event::GifProviderField(
+                                "timeout".to_string(),
+                                value,
+                            )))
+                        })
+                        .padding(6)
+                        .into(),
+                    );
+                    parts.push(
+                        button(text("Clear saved GIF provider").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::ClearGifProvider,
+                            )))
+                            .into(),
+                    );
+                    if !on {
+                        parts.push(
+                            text("Enable the GIF Provider Switcher plugin to use another GIF provider.")
                                 .size(12)
                                 .color(theme.muted)
                                 .into(),

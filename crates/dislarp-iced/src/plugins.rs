@@ -47,6 +47,11 @@ pub fn translator_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) 
     dislarp_core::translator::set_enabled(plugins.is_enabled("translator"));
 }
 
+/// Set the GIF Provider Switcher plugin's enabled state from the registry.
+pub fn gif_provider_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::gif_provider::set_enabled(plugins.is_enabled("gif-provider-switcher"));
+}
+
 /// Apply the saved plugin sub-settings from layout at startup: the Message
 /// Logger switches (its on/off follows the saved plugin state), the Send
 /// Stickers As Links switches, and the Translator settings and enabled state.
@@ -66,13 +71,22 @@ pub fn apply_saved_plugin_settings(
     if let Some(settings) = &layout.translator {
         dislarp_core::translator::set(settings.clone());
     }
+    if let Some(settings) = &layout.gif_provider {
+        dislarp_core::gif_provider::set(settings.clone());
+    }
     translator_from_plugins(plugins);
+    gif_provider_from_plugins(plugins);
 }
 
 /// Tests that change the shared Translator settings take this lock so the
 /// settings page test beside them sees its own values.
 #[cfg(test)]
 pub(crate) static TRANSLATOR_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Tests that change the shared GIF Provider Switcher settings take this lock
+/// so the settings page test beside them sees its own values.
+#[cfg(test)]
+pub(crate) static GIF_PROVIDER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -216,6 +230,42 @@ mod tests {
         // Leave the shared settings at defaults for the tests beside this one.
         dislarp_core::translator::set(dislarp_core::translator::Settings::default());
         dislarp_core::translator::set_enabled(false);
+    }
+
+    #[test]
+    fn gif_provider_settings_and_enabled_state_restore() {
+        let _guard = GIF_PROVIDER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reg = registry();
+        let gif_settings = dislarp_core::gif_provider::Settings {
+            provider: dislarp_core::gif_provider::Provider::Tenor,
+            api_key: "user-supplied-key".into(),
+            timeout_secs: 20,
+        };
+        let layout = crate::layout::Layout {
+            gif_provider: Some(gif_settings.clone()),
+            ..Default::default()
+        };
+        apply_saved_plugin_settings(&layout, &reg);
+        // The plugin is off in the registry, so it stays off while its fields
+        // come back.
+        assert_eq!(dislarp_core::gif_provider::settings(), gif_settings);
+        assert!(!dislarp_core::gif_provider::enabled());
+        assert!(dislarp_core::gif_provider::active().is_none());
+        reg.enable("gif-provider-switcher").unwrap();
+        apply_saved_plugin_settings(&layout, &reg);
+        assert!(dislarp_core::gif_provider::enabled());
+        assert_eq!(
+            dislarp_core::gif_provider::active().map(|s| s.provider),
+            Some(dislarp_core::gif_provider::Provider::Tenor)
+        );
+        reg.disable("gif-provider-switcher").unwrap();
+        gif_provider_from_plugins(&reg);
+        assert!(!dislarp_core::gif_provider::enabled());
+        // Leave the shared settings at defaults for the tests beside this one.
+        dislarp_core::gif_provider::set(dislarp_core::gif_provider::Settings::default());
+        dislarp_core::gif_provider::set_enabled(false);
     }
 
     #[test]
