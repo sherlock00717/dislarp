@@ -1089,7 +1089,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
         id: "fake-nitro".into(),
         name: "FakeNitro".into(),
         version: "1.0.0".into(),
-        class: PluginClass::Safe,
+        class: PluginClass::Risky,
         permissions: vec![PluginPermission::Ui, PluginPermission::Network],
         enabled_by_default: false,
         implemented: true,
@@ -1099,7 +1099,7 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
         id: "fake-profile-themes".into(),
         name: "Fake Profile Themes".into(),
         version: "1.0.0".into(),
-        class: PluginClass::Safe,
+        class: PluginClass::Risky,
         permissions: vec![PluginPermission::Ui, PluginPermission::Network],
         enabled_by_default: false,
         implemented: true,
@@ -1314,10 +1314,16 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         assert!(!crate::plugins::fake_nitro::enabled());
+        // Both fake plugins are risky: no enable without acknowledgement.
+        assert!(reg.enable("fake-nitro").is_err());
+        assert!(reg.enable("fake-profile-themes").is_err());
+        assert!(!crate::plugins::fake_nitro::enabled());
+        reg.acknowledge_risky("fake-nitro").unwrap();
         reg.enable("fake-nitro").unwrap();
         assert!(crate::plugins::fake_nitro::enabled());
         reg.disable("fake-nitro").unwrap();
         assert!(!crate::plugins::fake_nitro::enabled());
+        reg.acknowledge_risky("fake-profile-themes").unwrap();
         reg.enable("fake-profile-themes").unwrap();
         assert!(crate::plugins::fake_nitro::enabled());
         reg.disable("fake-profile-themes").unwrap();
@@ -1437,8 +1443,22 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         let risky = reg.risky_plugins();
-        assert_eq!(risky.len(), 1);
-        assert!(risky.iter().any(|m| m.id == "send-stickers-as-links"));
+        assert_eq!(risky.len(), 3);
+        for id in [
+            "send-stickers-as-links",
+            "fake-nitro",
+            "fake-profile-themes",
+        ] {
+            assert!(risky.iter().any(|m| m.id == id), "{id} is risky");
+        }
+        // Risky plugins are off by default.
+        for id in [
+            "send-stickers-as-links",
+            "fake-nitro",
+            "fake-profile-themes",
+        ] {
+            assert!(!reg.is_enabled(id), "{id} is off by default");
+        }
     }
 
     #[test]

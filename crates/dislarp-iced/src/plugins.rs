@@ -16,11 +16,30 @@ pub fn strip_tracking_from_plugins(plugins: &dislarp_core::plugins::PluginRegist
     strip_tracking_from_clear_urls(plugins.is_enabled("clear-urls"))
 }
 
+/// Whether a Risky plugin is on and was acknowledged through its warning
+/// dialog. A stored enable without the acknowledgement does not count.
+pub fn risky_enabled(plugins: &dislarp_core::plugins::PluginRegistry, id: &str) -> bool {
+    plugins.is_enabled(id) && plugins.is_risky_acknowledged(id)
+}
+
 /// Set the Send Stickers As Links plugin's enabled state from the
 /// registry, so core call sites (`pick_sticker`) can tell whether the
 /// plugin's rules apply.
 pub fn send_stickers_as_links_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
-    dislarp_core::send_stickers_as_links::set_enabled(plugins.is_enabled("send-stickers-as-links"));
+    dislarp_core::send_stickers_as_links::set_enabled(risky_enabled(
+        plugins,
+        "send-stickers-as-links",
+    ));
+}
+
+/// Set the fake-Nitro overrides from the registry at startup: each applies
+/// only when its plugin is on and was acknowledged.
+pub fn fake_nitro_from_plugins(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::plugins::fake_nitro::set_fake_nitro(risky_enabled(plugins, "fake-nitro"));
+    dislarp_core::plugins::fake_nitro::set_fake_profile_themes(risky_enabled(
+        plugins,
+        "fake-profile-themes",
+    ));
 }
 
 #[cfg(test)]
@@ -94,5 +113,43 @@ mod tests {
             assert!(strip_tracking_from_plugins(&reg));
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn risky_overrides_need_enabled_and_acknowledged() {
+        let mut reg = registry();
+        fake_nitro_from_plugins(&reg);
+        send_stickers_as_links_from_plugins(&reg);
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        assert!(!dislarp_core::send_stickers_as_links::enabled());
+        // A stored enable without the acknowledgement leaves them off.
+        reg.acknowledge_risky("fake-nitro").unwrap();
+        reg.enable("fake-nitro").unwrap();
+        assert!(reg.is_enabled("fake-nitro"));
+        fake_nitro_from_plugins(&reg);
+        assert!(dislarp_core::plugins::fake_nitro::enabled());
+        reg.disable("fake-nitro").unwrap();
+        fake_nitro_from_plugins(&reg);
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        reg.revoke_risky_acknowledgement("fake-nitro");
+        assert!(!risky_enabled(&reg, "fake-nitro"));
+        reg.acknowledge_risky("fake-profile-themes").unwrap();
+        reg.enable("fake-profile-themes").unwrap();
+        fake_nitro_from_plugins(&reg);
+        assert!(dislarp_core::plugins::fake_nitro::enabled());
+        reg.revoke_risky_acknowledgement("fake-profile-themes");
+        fake_nitro_from_plugins(&reg);
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        reg.acknowledge_risky("send-stickers-as-links").unwrap();
+        reg.enable("send-stickers-as-links").unwrap();
+        send_stickers_as_links_from_plugins(&reg);
+        assert!(dislarp_core::send_stickers_as_links::enabled());
+        reg.revoke_risky_acknowledgement("send-stickers-as-links");
+        send_stickers_as_links_from_plugins(&reg);
+        assert!(!dislarp_core::send_stickers_as_links::enabled());
+        // Leave the shared overrides off for the tests beside this one.
+        dislarp_core::plugins::fake_nitro::set_fake_nitro(false);
+        dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
+        dislarp_core::send_stickers_as_links::set_enabled(false);
     }
 }

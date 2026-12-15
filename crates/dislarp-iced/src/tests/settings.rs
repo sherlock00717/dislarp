@@ -2625,3 +2625,50 @@ fn local_folder_and_pin_actions_stay_local_and_never_change_discord_folders() {
         "the local pin comes back after a restart"
     );
 }
+
+/// Enabling a risky plugin asks first: the warning dialog states the Discord
+/// policy risk and the account consequences; Cancel leaves it off; Enable
+/// anyway turns it on, remembers the choice, and it comes back after a
+/// restart.
+#[test]
+fn risky_plugin_enable_asks_with_a_warning_dialog() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    interact(&mut app, |ui| {
+        ui.click("FakeNitro").expect("the FakeNitro switch");
+    });
+    assert!(!app.plugins.is_enabled("fake-nitro"));
+    assert!(shows(&app, "Enable FakeNitro?"));
+    assert!(shows(
+        &app,
+        "This plugin is risky. It may break Discord's Terms of Service. Discord can suspend, disable or ban your account. Use it only if you accept that risk."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("fake-nitro"));
+    assert!(!shows(&app, "Enable FakeNitro?"));
+    assert!(!app.plugins.is_risky_acknowledged("fake-nitro"));
+    interact(&mut app, |ui| {
+        ui.click("FakeNitro").expect("the FakeNitro switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable anyway")
+            .expect("the dialog's Enable anyway");
+    });
+    assert!(app.plugins.is_enabled("fake-nitro"));
+    assert!(app.plugins.is_risky_acknowledged("fake-nitro"));
+    assert!(dislarp_core::plugins::fake_nitro::enabled());
+    assert!(!shows(&app, "Enable FakeNitro?"));
+    let mut reopened = start(&folder, true);
+    assert!(reopened.plugins.is_enabled("fake-nitro"));
+    assert!(
+        dislarp_core::plugins::fake_nitro::enabled(),
+        "the fake-Nitro override is back after a restart"
+    );
+    // Leave the shared override off for the tests beside this one.
+    reopened.plugins.disable("fake-nitro").unwrap();
+    dislarp_core::plugins::fake_nitro::set_fake_nitro(false);
+    dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
+    dislarp_core::send_stickers_as_links::set_enabled(false);
+}

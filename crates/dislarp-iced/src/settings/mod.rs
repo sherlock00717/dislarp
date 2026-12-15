@@ -261,6 +261,8 @@ pub struct Settings {
     pub plugin_paste: String,
     /// File path buffer for importing a pack from disk.
     pub plugin_path: String,
+    /// A Risky plugin waiting for the warning dialog's answer.
+    pub plugin_risky_pending: Option<String>,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -739,6 +741,49 @@ impl<'a> Page<'a> {
                 review,
                 width,
                 crate::app::settings(Event::Marketplace(theme_marketplace::Event::CancelReview)),
+            ));
+        }
+        if let Some(id) = settings.plugin_risky_pending.as_deref()
+            && let Some(manifest) = self.cx.plugins.list().into_iter().find(|m| m.id == id)
+        {
+            let body = column![
+                text(format!("Enable {}?", manifest.name))
+                    .size(20)
+                    .font(BOLD)
+                    .color(theme.text),
+                text("This plugin is risky. It may break Discord's Terms of Service. Discord can suspend, disable or ban your account. Use it only if you accept that risk.")
+                    .size(15)
+                    .color(theme.secondary),
+                row![
+                    Space::new().width(Length::Fill),
+                    controls::action(
+                        theme,
+                        "Cancel",
+                        controls::Kind::Ghost,
+                        Some(crate::app::settings(Event::Plugins(
+                            plugins::Event::RiskyCancel
+                        ))),
+                    ),
+                    controls::action(
+                        theme,
+                        "Enable anyway",
+                        controls::Kind::Danger,
+                        Some(crate::app::settings(Event::Plugins(
+                            plugins::Event::RiskyConfirm
+                        ))),
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12)
+            .padding(20);
+            let width = (self.cx.look.window.width - 32.0).min(440.0);
+            layers.push(crate::dialog::dialog(
+                theme,
+                body.into(),
+                width,
+                crate::app::settings(Event::Plugins(plugins::Event::RiskyCancel)),
             ));
         }
         if layers.len() == 1 {

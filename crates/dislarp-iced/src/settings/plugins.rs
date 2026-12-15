@@ -6,7 +6,7 @@
 //! step before install, and are limited to theme/keybind content (Ui
 //! permission) only.
 
-use dislarp_core::plugins::{MAX_PACK_BYTES, register_builtins, sanitize_field};
+use dislarp_core::plugins::{MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field};
 use iced::{
     Element, Task,
     widget::{button, column, row, text, text_input},
@@ -22,6 +22,9 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum Event {
     Toggle(String, bool),
+    /// The risky-plugin warning dialog's answers.
+    RiskyConfirm,
+    RiskyCancel,
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
@@ -79,6 +82,20 @@ impl Settings {
         }
         match event {
             Event::Toggle(id, on) => {
+                // A Risky plugin needs the warning dialog first: never enable
+                // it silently. Its answer acknowledges, then enables.
+                if on {
+                    let risky = cx
+                        .plugins
+                        .list()
+                        .iter()
+                        .any(|m| m.id == id && m.class == PluginClass::Risky);
+                    if risky && !cx.plugins.is_risky_acknowledged(&id) {
+                        self.plugin_risky_pending = Some(id);
+                        cx.touch();
+                        return Task::none();
+                    }
+                }
                 if id == "clear-urls" {
                     cx.dispatch(dislarp_core::application::Action::StripTracking(on));
                 }
@@ -90,6 +107,21 @@ impl Settings {
                 } else if let Err(e) = cx.plugins.disable(&id) {
                     tracing::warn!(%e, plugin = %id, "plugin disable failed");
                 }
+            }
+            Event::RiskyConfirm => {
+                if let Some(id) = self.plugin_risky_pending.take() {
+                    if let Err(e) = cx.plugins.acknowledge_risky(&id) {
+                        self.plugin_import_error = Some(e);
+                    } else if let Err(e) = cx.plugins.enable(&id) {
+                        tracing::warn!(%e, plugin = %id, "plugin enable failed");
+                        self.plugin_import_error = Some(e);
+                    } else {
+                        self.plugin_import_error = None;
+                    }
+                }
+            }
+            Event::RiskyCancel => {
+                self.plugin_risky_pending = None;
             }
             Event::MessageLoggerSetting(setting, on) => {
                 if let Some(settings) = message_logger_setting(&setting, on) {

@@ -75,3 +75,51 @@ What was changed:
   page shows the separation text.
 
 Verification: see the command output in the task report.
+
+### Task 2 — ClearURLs is the single URL-cleaning control
+
+Status: DONE-VERIFIED (already implemented; checked, no code change needed)
+
+Checked:
+- `clear-urls` is `enabled_by_default: true` in `crates/dislarp-core/src/plugins.rs:741`.
+- The only cleaning path is `application::compose::outgoing_body`
+  (`crates/dislarp-core/src/application/compose.rs:216`) calling
+  `links::without_tracking`, which uses `urls_outside_code`, so URLs in code
+  spans and code blocks are left alone.
+- Settings > Messages shows only a pointer to Settings > Plugins
+  (`crates/dislarp-iced/src/settings/pages/messages.rs:91`); the old switch is
+  gone.
+- The Plugins toggle dispatches `Action::StripTracking` and startup maps the
+  saved plugin state to the core setting (`crates/dislarp-iced/src/app/mod.rs:423`).
+- Tests pass: `strip_tracking_driven_by_clear_urls_plugin_state` (core) and the
+  six plugin mapping/persistence tests (iced).
+
+### Task 3 — RISKY plugins: off by default, warning dialog before enabling
+
+Status: DONE-VERIFIED
+
+What was wrong:
+- FakeNitro and FakeProfileThemes were `class: Safe`, so no acknowledgement was
+  needed to enable them. Only SendStickersAsLinks was `Risky`.
+- The Plugins page turned a plugin on at once; the only "dialog" was a text
+  line and a failed enable.
+- After a restart the fake-Nitro overrides were not rebuilt from the saved
+  plugin state (only ClearURLs and SendStickersAsLinks were mapped at startup).
+
+What was changed:
+- `crates/dislarp-core/src/plugins.rs`: FakeNitro and FakeProfileThemes
+  manifests are `PluginClass::Risky`; all three risky plugins are off by
+  default and `PluginRegistry::enable` refuses them without acknowledgement.
+- `crates/dislarp-iced/src/settings/plugins.rs` and `settings/mod.rs`: the
+  Plugins toggle for an unacknowledged risky plugin opens a modal warning
+  dialog: "This plugin is risky. It may break Discord's Terms of Service.
+  Discord can suspend, disable or ban your account. Use it only if you accept
+  that risk." Cancel leaves the plugin off; Enable anyway acknowledges, saves,
+  and enables it.
+- `crates/dislarp-iced/src/plugins.rs` and `app/mod.rs`: startup applies the
+  fake-Nitro and FakeProfileThemes overrides only when their plugin is saved
+  as on AND acknowledged; SendStickersAsLinks uses the same rule.
+- Tests: core `risky_plugins_listed`, `fake_nitro_plugins_toggle_override`;
+  iced `risky_overrides_need_enabled_and_acknowledged` and
+  `risky_plugin_enable_asks_with_a_warning_dialog` (dialog text, Cancel,
+  Enable anyway, save, restart). All pass.

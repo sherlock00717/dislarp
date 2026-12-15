@@ -424,6 +424,7 @@ impl App {
                 crate::plugins::strip_tracking_from_plugins(&app.plugins),
             ));
         crate::plugins::send_stickers_as_links_from_plugins(&app.plugins);
+        crate::plugins::fake_nitro_from_plugins(&app.plugins);
         app.follow_protected();
         app.sync_cues();
         app.follow_popups();
