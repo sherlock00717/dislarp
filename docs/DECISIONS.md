@@ -192,3 +192,24 @@ What was changed:
 Owner action (NEEDS-OWNER-TEST): the two JSON files do not exist in the
 Dislarp repository yet. Until they are published, the marketplace and online
 plugin-pack fetch show their existing fetch error, never fetch from Yapfast.
+
+## Full gate after tasks 1-5 (debug `scripts/check`)
+
+- fmt: rc=0
+- doc-links: rc=0
+- clippy: rc=0
+- test: rc=101, only the known upstream test
+  `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  fails. Totals: 2342 passed, 1 failed, 141 ignored (was 2334 passed before
+  these tasks: +8 tests).
+- build: rc=0
+- smoke: rc=0
+
+Still open (next tasks):
+- Translator and Gif Provider Switcher are still unimplemented (Planned list,
+  no toggles). They need their provider/key design and the consent-before-send
+  flow.
+- Online plugin-pack fetch is implemented in core but not wired to the New
+  Plugins page; install still goes through file/paste preview and confirm.
+- Visual appearance of the new dialogs and Messages page was exercised through
+  the headless simulator only; how it looks on screen is NEEDS-OWNER-TEST.
