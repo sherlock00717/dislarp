@@ -1,0 +1,10 @@
+[
+  {
+    "id": "dislarp-theme-pack",
+    "name": "Dislarp Theme Pack",
+    "version": "1.0.0",
+    "kind": "theme",
+    "url": "https://raw.githubusercontent.com/sherlock00717/dislarp/main/docs/plugin-packs/theme-pack.json",
+    "sha256": "ab5dd92b6f6eea494c3961b07a1de239df872396310af18240ab135e354c6744"
+  }
+]

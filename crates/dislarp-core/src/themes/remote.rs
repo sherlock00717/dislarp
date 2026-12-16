@@ -548,6 +548,14 @@ mod tests {
         assert!(!CATALOG_URL.contains("yapfast"));
     }
 
+    #[test]
+    fn the_repository_catalog_file_is_valid() {
+        let catalog = read_catalog(include_bytes!("../../../../themes/catalog.json"))
+            .expect("themes/catalog.json is a valid catalog");
+        assert!(catalog.themes.is_empty());
+        assert!(catalog.skipped.is_empty());
+    }
+
     fn manifest(id: &str) -> String {
         format!(
             r##"{{ "theme_api": 1, "id": "{id}", "name": "Plum", "version": "1.0.0",

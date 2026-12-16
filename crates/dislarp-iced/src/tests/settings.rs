@@ -3159,11 +3159,25 @@ fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
         &app,
         "Loads the pack index from the Dislarp repository over HTTPS. Nothing downloads until you press Fetch, the SHA-256 is verified before the pack is read, and each pack is shown for preview and explicit Install. Nothing updates by itself."
     ));
-    // A failed index fetch shows its error.
+    // A failed index fetch shows its error, including 404 and offline.
     let _ = app.update(crate::app::settings(Event::Plugins(
-        PluginEvent::IndexLoaded(Err("could not download the index".into())),
+        PluginEvent::IndexLoaded(Err(
+            "could not download https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json answered 404 Not Found".into(),
+        )),
     )));
-    assert!(shows(&app, "could not download the index"));
+    assert!(shows(
+        &app,
+        "could not download https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json answered 404 Not Found"
+    ));
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        PluginEvent::IndexLoaded(Err(
+            "could not download https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: could not reach https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: error sending request".into(),
+        )),
+    )));
+    assert!(shows(
+        &app,
+        "could not download https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: could not reach https://raw.githubusercontent.com/sherlock00717/dislarp/main/plugin-packs/index.json: error sending request"
+    ));
     // Loaded index entries show, with their hash or the missing-hash note.
     let pack_json = br#"{"id":"online-pack","name":"Online Pack","version":"1.0.0","kind":"plugin","plugins":[{"id":"online-plugin","name":"Online Plugin","version":"1.0.0","class":"Safe","permissions":["Ui"],"enabled_by_default":false}]}"#;
     let hash = dislarp_core::plugins::verify_pack_sha256(
@@ -3267,4 +3281,37 @@ fn background_video_view_handles_bad_file_and_pause_states() {
         app.shell.minimized = minimized;
         let _ = app.view();
     }
+}
+
+/// The theme marketplace shows a clear notice with Retry and Add from URL
+/// when the catalog is a 404 or GitHub is offline.
+#[test]
+fn theme_marketplace_shows_404_and_offline_notices() {
+    use crate::settings::theme_marketplace::{Event as Market, Tab};
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Themes);
+    let _ = app.update(crate::app::settings(Event::Marketplace(Market::Tab(
+        Tab::Marketplace,
+    ))));
+    let _ = app.update(crate::app::settings(Event::Marketplace(
+        Market::CatalogLoaded(Err(
+            "The marketplace couldn't be loaded. The theme catalog isn't published yet.".into(),
+        )),
+    )));
+    assert!(shows(&app, "The marketplace can't be shown right now"));
+    assert!(shows(
+        &app,
+        "The marketplace couldn't be loaded. The theme catalog isn't published yet."
+    ));
+    assert!(shows(&app, "Try again"));
+    assert!(shows(&app, "Add from URL"));
+    let _ = app.update(crate::app::settings(Event::Marketplace(
+        Market::CatalogLoaded(Err(
+            "The marketplace couldn't be loaded. GitHub couldn't be reached: offline.".into(),
+        )),
+    )));
+    assert!(shows(
+        &app,
+        "The marketplace couldn't be loaded. GitHub couldn't be reached: offline."
+    ));
 }

@@ -1627,6 +1627,20 @@ mod tests {
     }
 
     #[test]
+    fn the_repository_plugin_pack_index_is_valid() {
+        let index = include_str!("../../../plugin-packs/index.json");
+        let entries = parse_plugin_pack_index(index).expect("a valid plugin-pack index");
+        let entry = entries
+            .iter()
+            .find(|entry| entry.id == "dislarp-theme-pack")
+            .expect("the sample theme pack entry");
+        let pack = include_bytes!("../../../docs/plugin-packs/theme-pack.json");
+        let actual = verify_pack_sha256(&entry.url, pack, entry.sha256.as_deref())
+            .expect("the sample pack matches the index hash");
+        assert_eq!(Some(actual), entry.sha256);
+    }
+
+    #[test]
     fn risky_plugins_listed() {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
