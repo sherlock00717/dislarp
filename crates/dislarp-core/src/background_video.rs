@@ -83,6 +83,13 @@ pub fn check_source(source: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the background video should play: only while the window has
+/// focus and is not minimized. Otherwise the first frame stays as a still
+/// picture and the player asks for no redraws.
+pub fn plays(focused: bool, minimized: bool) -> bool {
+    focused && !minimized
+}
+
 impl BackgroundVideo {
     pub fn new(source: impl Into<String>) -> Self {
         Self {
@@ -297,5 +304,30 @@ mod tests {
     #[test]
     fn check_source_rejects_a_url() {
         assert!(check_source("https://example.com/bg.mp4").is_err());
+    }
+
+    #[test]
+    fn check_source_rejects_an_oversized_file() {
+        let path = tmp_file("huge.mp4", b"\x00\x00\x00\x18ftypisom");
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_len(MAX_BACKGROUND_BYTES + 1).unwrap();
+        let error = check_source(&path.to_string_lossy()).unwrap_err();
+        assert!(error.contains("MiB"), "{error}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn disabled_video_is_not_usable() {
+        let mut v = BackgroundVideo::new("x.mp4");
+        v.enabled = false;
+        assert!(!v.is_usable());
+    }
+
+    #[test]
+    fn animation_plays_only_while_focused_and_not_minimized() {
+        assert!(plays(true, false));
+        assert!(!plays(false, false));
+        assert!(!plays(true, true));
+        assert!(!plays(false, true));
     }
 }

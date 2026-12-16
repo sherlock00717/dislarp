@@ -130,6 +130,39 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     dislarp_core::voice_messages::set_enabled(false);
 }
 
+/// The microphone button needs the conversation's attach permission too: a
+/// channel Alice may only read or write in does not offer voice messages.
+#[test]
+fn voice_message_button_is_hidden_without_attach_permission() {
+    use dislarp_core::{
+        application::{Action, Navigation},
+        dislarp_discord::ready::permission,
+    };
+    let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    let room = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server(
+        permission::VIEW_CHANNEL | permission::SEND_MESSAGES,
+        |_, _| {},
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client.dispatch(Action::SelectRoom(room.into()));
+    app.client.apply(dislarp_core::chat::Event::Timeline {
+        room: room.into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    app.plugins.enable("voice-messages").unwrap();
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    assert!(!crate::composer::composer_look(app.ctx()).voice);
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+}
+
 #[test]
 fn shift_enter_breaks_the_line_and_enter_sends_both() {
     let (mut app, _folder) = preview();

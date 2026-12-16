@@ -24,15 +24,16 @@ impl OggPacket {
 /// Muxes `packets` into an Ogg stream.
 pub fn mux(packets: &[OggPacket]) -> Vec<u8> {
     let mut writer = PacketWriter::new(Vec::new());
-    let serial = 0u32;
+    // RFC 7845: a nonzero serial number, and each of OpusHead and OpusTags
+    // on its own page, with the first audio packet after them. opusinfo
+    // rejects a page that carries OpusTags and audio together.
+    let serial = 0x4449_534c;
     let last = packets.len().saturating_sub(1);
     for (i, packet) in packets.iter().enumerate() {
-        let end = if i == 0 {
-            // The Opus identification header must be alone on the
-            // first page; FFmpeg's Opus demuxer relies on that.
-            PacketWriteEndInfo::EndPage
-        } else if i == last {
+        let end = if i == last {
             PacketWriteEndInfo::EndStream
+        } else if i < 2 {
+            PacketWriteEndInfo::EndPage
         } else {
             PacketWriteEndInfo::NormalPacket
         };
@@ -46,10 +47,18 @@ pub fn mux(packets: &[OggPacket]) -> Vec<u8> {
 /// The Opus identification header packet (OpusHead) for a Discord voice
 /// message: version 1, 1 channel, 48000 Hz, gain 0, channel mapping 0.
 pub fn opus_head() -> Vec<u8> {
+    // 312 samples is libopus's default 48 kHz encoder delay; an encoder
+    // writes its own value through `opus_head_with_preskip`.
+    opus_head_with_preskip(312)
+}
+
+/// The Opus identification header with the encoder's pre-skip, in samples
+/// at 48 kHz.
+pub fn opus_head_with_preskip(preskip: u16) -> Vec<u8> {
     let mut header = b"OpusHead".to_vec();
     header.extend_from_slice(&1u8.to_le_bytes()); // version
     header.extend_from_slice(&1u8.to_le_bytes()); // channels
-    header.extend_from_slice(&0u16.to_le_bytes()); // preskip
+    header.extend_from_slice(&preskip.to_le_bytes()); // preskip
     header.extend_from_slice(&48000u32.to_le_bytes()); // input sample rate
     header.extend_from_slice(&0i16.to_le_bytes()); // gain
     header.extend_from_slice(&0u8.to_le_bytes()); // channel mapping
@@ -82,8 +91,9 @@ pub fn encode_recording(samples: &[f32]) -> anyhow::Result<Vec<OggPacket>> {
     // plus the packet's header.
     const MAX_PACKET: usize = 1500;
     let mut encoder = Encoder::new(1, opus::Application::Voice, 32_000)?;
+    let preskip = encoder.lookahead()?;
     let mut packets = vec![
-        OggPacket::new(opus_head(), 0),
+        OggPacket::new(opus_head_with_preskip(preskip), 0),
         OggPacket::new(opus_tags(), 0),
     ];
     let mut buffer = vec![0u8; MAX_PACKET];
@@ -177,7 +187,7 @@ mod tests {
             let mut expected = b"OpusHead".to_vec();
             expected.extend_from_slice(&1u8.to_le_bytes());
             expected.extend_from_slice(&1u8.to_le_bytes());
-            expected.extend_from_slice(&0u16.to_le_bytes());
+            expected.extend_from_slice(&312u16.to_le_bytes());
             expected.extend_from_slice(&48000u32.to_le_bytes());
             expected.extend_from_slice(&0i16.to_le_bytes());
             expected.extend_from_slice(&0u8.to_le_bytes());
@@ -218,7 +228,7 @@ mod tests {
         let samples = tone(1);
         let packets = encode_recording(&samples).expect("encode a recording");
         assert_eq!(packets.len(), 2 + 48000 / 960);
-        assert_eq!(packets[0].data, opus_head());
+        assert_eq!(packets[0].data, opus_head_with_preskip(312));
         assert_eq!(packets[1].data, opus_tags());
         for (index, packet) in packets.iter().enumerate().skip(2) {
             assert!(!packet.data.is_empty());

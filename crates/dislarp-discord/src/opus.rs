@@ -53,6 +53,7 @@ const SET_BITRATE: c_int = 4002;
 const SET_VBR: c_int = 4006;
 const SET_INBAND_FEC: c_int = 4012;
 const SET_PACKET_LOSS_PERC: c_int = 4014;
+const GET_LOOKAHEAD: c_int = 4027;
 
 /// What an encoder is tuned for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,6 +118,19 @@ impl Encoder {
     /// Changes the bit rate, in bit/s, from the next frame on.
     pub fn set_bitrate(&mut self, bitrate: i32) -> Result<()> {
         set(self, SET_BITRATE, bitrate, "the bitrate")
+    }
+
+    /// Encoder delay in samples at 48 kHz; an Ogg Opus header's pre-skip.
+    pub fn lookahead(&self) -> Result<u16> {
+        let mut value: c_int = 0;
+        // SAFETY: GET_LOOKAHEAD writes one int through the pointer, and
+        // `self` owns the encoder pointer it is called with.
+        let outcome =
+            unsafe { opus_encoder_ctl(self.raw.as_ptr(), GET_LOOKAHEAD, &mut value as *mut c_int) };
+        if outcome < 0 {
+            bail!("Opus couldn't read the encoder delay ({outcome})");
+        }
+        u16::try_from(value).map_err(|_| anyhow::anyhow!("Opus gave an invalid encoder delay"))
     }
 
     /// Spends the bit rate on every frame (`true`), or on average, as

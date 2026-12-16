@@ -2144,11 +2144,14 @@ const threadCreates: Record<string, unknown>[] = [];
 /** A message's `attachments` as the files uploaded for them, which leave
  *  the uploads; undefined if one wasn't uploaded. */
 function takeUploads(attachments: any[] | undefined, channel: string): File[] | undefined {
-  const named = (attachments ?? []).map((attachment) => attachment.uploaded_filename);
-  if (named.some((name) => !uploads.get(name)?.data)) return undefined;
-  return named.map((name) => {
-    const upload = uploads.get(name)!;
-    uploads.delete(name);
+  const list = attachments ?? [];
+  if (list.some((attachment) => !uploads.get(attachment.uploaded_filename)?.data)) return undefined;
+  return list.map((attachment) => {
+    const upload = uploads.get(attachment.uploaded_filename)!;
+    uploads.delete(attachment.uploaded_filename);
+    const voice = typeof attachment.duration_secs === "number" && typeof attachment.waveform === "string"
+      ? { seconds: attachment.duration_secs, waveform: new Uint8Array(Buffer.from(attachment.waveform, "base64")) }
+      : undefined;
     return addFile({
       id: nextId(Date.now()),
       channel,
@@ -2156,6 +2159,7 @@ function takeUploads(attachments: any[] | undefined, channel: string): File[] | 
       contentType: contentType(upload.filename),
       data: upload.data!,
       ...imageSize(upload.data!),
+      ...(voice ? { voice } : {}),
     });
   });
 }
@@ -6810,6 +6814,7 @@ async function api(req: Request, path: string, origin: string): Promise<Response
         files: attached,
         stickers,
         poll,
+        ...(typeof body.flags === "number" ? { flags: body.flags } : {}),
       });
       // An env's favourite GIF comes with its embed, so a recording doesn't
       // show its link for the moment before the embed would come.

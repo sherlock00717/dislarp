@@ -719,10 +719,21 @@ impl App {
                 size.width.max(0.0) as u32,
                 size.height.max(0.0) as u32,
             ) {
-                // A looping video plays its frames again after the
-                // decoded window; one that doesn't stops after a pass.
-                if let Some(animation) = picture.animation.as_mut() {
-                    animation.plays = bg.loop_plays();
+                // Pause on focus loss and when minimized, and honor the
+                // Animate / Reduced Motion setting. A paused video keeps
+                // its first frame as a still picture and asks for no
+                // redraws; if decoding fails nothing is drawn here and the
+                // theme or background image underneath is the fallback.
+                if dislarp_core::background_video::plays(self.shell.focused, self.shell.minimized)
+                    && crate::pictures::plays(self)
+                {
+                    // A looping video plays its frames again after the
+                    // decoded window; one that doesn't stops after a pass.
+                    if let Some(animation) = picture.animation.as_mut() {
+                        animation.plays = bg.loop_plays();
+                    }
+                } else {
+                    picture.animation = None;
                 }
                 let picture = std::sync::Arc::new(picture);
                 // Cover scales the picture to the window; Contain does not.

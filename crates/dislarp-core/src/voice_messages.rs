@@ -328,13 +328,24 @@ mod tests {
     #[cfg(feature = "discord")]
     use base64::Engine;
 
-    fn locked() -> std::sync::MutexGuard<'static, ()> {
+    struct Reset {
+        _guard: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            set_enabled(false);
+            clear_settings();
+        }
+    }
+
+    fn locked() -> Reset {
         let guard = TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_enabled(false);
         clear_settings();
-        guard
+        Reset { _guard: guard }
     }
 
     fn tone(seconds: f32, amplitude: f32) -> Vec<f32> {
@@ -439,6 +450,69 @@ mod tests {
             .decode(prepared.waveform_base64())
             .unwrap();
         assert_eq!(decoded, prepared.waveform);
+    }
+
+    /// The encoded Ogg/Opus file opens in independent readers (opusinfo and
+    /// ffprobe), not only in this crate's own muxer. Skipped only when neither
+    /// tool is installed on the running machine.
+    #[cfg(feature = "discord")]
+    #[test]
+    fn prepared_ogg_is_readable_by_an_independent_reader() {
+        use std::process::Command;
+        let _guard = locked();
+        set_enabled(true);
+        let prepared = prepare(&tone(0.3, 0.5)).unwrap();
+        let path = std::env::temp_dir().join(format!(
+            "dislarp-voice-reader-{}-{:?}.ogg",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&path, &prepared.ogg).unwrap();
+        let mut checked = false;
+        if let Ok(output) = Command::new("opusinfo").arg(&path).output() {
+            checked = true;
+            assert!(
+                output.status.success(),
+                "opusinfo failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(text.contains("Channels: 1"), "opusinfo: {text}");
+            assert!(text.contains("48000"), "opusinfo: {text}");
+        }
+        if let Ok(output) = Command::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_name,channels,sample_rate",
+                "-of",
+                "default=noprint_wrappers=1",
+            ])
+            .arg(&path)
+            .output()
+        {
+            checked = true;
+            assert!(
+                output.status.success(),
+                "ffprobe failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let text = String::from_utf8_lossy(&output.stdout);
+            assert!(text.contains("codec_name=opus"), "ffprobe: {text}");
+            assert!(text.contains("channels=1"), "ffprobe: {text}");
+            assert!(text.contains("sample_rate=48000"), "ffprobe: {text}");
+        }
+        let _ = std::fs::remove_file(&path);
+        if !checked {
+            eprintln!("neither opusinfo nor ffprobe is installed; reader test skipped");
+        }
     }
 
     #[test]

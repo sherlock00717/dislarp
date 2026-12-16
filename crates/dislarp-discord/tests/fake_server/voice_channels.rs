@@ -436,3 +436,61 @@ async fn hidden_voice_channels_show_who_is_in_them() {
     .await;
     assert_eq!(hidden(&snapshot), expected);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "starts testing/fake_discord.ts with bun; run scripts/test-fake-discord"]
+async fn sends_a_voice_message_upload_and_posts_it() {
+    let Fixture {
+        _fake,
+        discord,
+        guild,
+        general,
+        ..
+    } = Fixture::start("sends_a_voice_message_upload_and_posts_it").await;
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testing/fixtures");
+    let ogg = std::fs::read(fixtures.join("voice-tone.ogg")).unwrap();
+    // A 2.5-second recording with a short waveform.
+    let nonce = dislarp_discord::message::nonce();
+    let waveform = vec![10_u8, 40, 90, 140, 90, 40, 10];
+    let sent = discord
+        .send_voice(
+            &guild,
+            &general,
+            dislarp_discord::service::VoiceUpload {
+                nonce: &nonce,
+                silent: false,
+                ogg: ogg.clone(),
+                duration_secs: 2.5,
+                waveform: waveform.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(sent.nonce.as_deref(), Some(nonce.as_str()));
+    assert_eq!(sent.content, "");
+    assert_eq!(sent.flags & (1 << 13), 1 << 13, "IS_VOICE_MESSAGE flag");
+    assert_eq!(sent.attachments.len(), 1);
+    assert_eq!(sent.attachments[0].name, "voice-message.ogg");
+    let voice = sent.voice.expect("voice message length and waveform");
+    assert_eq!(voice.duration_ms, 2500);
+    assert_eq!(&*voice.waveform, waveform.as_slice());
+    // History reads it back the same way, after the fake stored the upload.
+    let page = discord
+        .history(&guild, &general, dislarp_discord::api::Span::Latest)
+        .await
+        .unwrap();
+    let stored = page
+        .messages
+        .iter()
+        .find(|message| message.id == sent.id)
+        .expect("the voice message in history");
+    assert_eq!(stored.flags & (1 << 13), 1 << 13);
+    assert_eq!(stored.attachments[0].name, "voice-message.ogg");
+    assert_eq!(stored.voice.as_ref().unwrap().duration_ms, 2500);
+    // The CDN file is the Ogg/Opus recording that was uploaded.
+    let file = discord
+        .download(&stored.attachments[0].url, ogg.len() + 1)
+        .await
+        .expect("the uploaded recording");
+    assert_eq!(file, ogg);
+}

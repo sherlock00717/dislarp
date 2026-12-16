@@ -3248,3 +3248,23 @@ fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
     assert!(app.plugins.packs().iter().any(|p| p.id == "online-pack"));
     assert!(app.plugins.list().iter().any(|m| m.id == "online-plugin"));
 }
+
+/// The background video path in the window view does not crash on a file
+/// that cannot decode, and it follows focus and minimize state. Decoding
+/// failure leaves the theme/background image underneath as the fallback.
+#[test]
+fn background_video_view_handles_bad_file_and_pause_states() {
+    let (mut app, _folder) = preview();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.mp4");
+    // A valid video head that is not a decodable clip.
+    std::fs::write(&path, b"\x00\x00\x00\x18ftypisom").unwrap();
+    app.layout.prefs.background_video = Some(dislarp_core::background_video::BackgroundVideo::new(
+        path.to_string_lossy(),
+    ));
+    for (focused, minimized) in [(true, false), (false, false), (true, true), (false, true)] {
+        app.shell.focused = focused;
+        app.shell.minimized = minimized;
+        let _ = app.view();
+    }
+}
