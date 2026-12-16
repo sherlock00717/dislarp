@@ -24,7 +24,7 @@ use iced::{
     widget::Id,
 };
 
-use super::{interact, local, present, shows, start};
+use super::{interact, local, present, shows, start_unguarded};
 use crate::app::{App, Message};
 
 /// The server's id in the core.
@@ -40,8 +40,19 @@ pub(super) fn discord_server(
     extra: u64,
     change: impl FnOnce(&mut ready::Server, &mut ServerMarks),
 ) -> (App, tempfile::TempDir) {
+    let _guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    discord_server_unguarded(extra, change)
+}
+
+/// Same as `discord_server`, while the caller already holds `APP_START_LOCK`.
+pub(super) fn discord_server_unguarded(
+    extra: u64,
+    change: impl FnOnce(&mut ready::Server, &mut ServerMarks),
+) -> (App, tempfile::TempDir) {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
-    let mut app = start(&folder, false);
+    let mut app = start_unguarded(&folder, false);
     let bits = |bits: u64| bits.to_string();
     let hidden = serde_json::json!([{"id": "10", "type": 0, "allow": "0",
                                      "deny": bits(permission::VIEW_CHANNEL)}]);

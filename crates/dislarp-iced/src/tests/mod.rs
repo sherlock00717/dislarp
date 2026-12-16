@@ -28,7 +28,18 @@ pub(super) fn preview() -> (App, tempfile::TempDir) {
 
 /// The window on `folder`'s data: the preview, or else the sign-in screen
 /// of a Dislarp that has no account yet.
+/// Serialises app construction with tests that assert shared plugin state.
+pub(crate) static APP_START_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn start(folder: &tempfile::TempDir, preview: bool) -> App {
+    let _guard = APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    start_unguarded(folder, preview)
+}
+
+/// Starts the window while the caller already holds `APP_START_LOCK`.
+pub(super) fn start_unguarded(folder: &tempfile::TempDir, preview: bool) -> App {
     install_fonts();
     let runtime = Arc::new(BackgroundRuntime::new().expect("runtime"));
     let mut client = Client::new(runtime, folder.path().into());

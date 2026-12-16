@@ -10,7 +10,7 @@ use iced::{
     widget::Id,
 };
 
-use super::{change, interact, local, preview, shows, start};
+use super::{change, interact, local, preview, shows, start, start_unguarded};
 use crate::{
     app::{
         App, Message,
@@ -3041,9 +3041,13 @@ fn voice_messages_consent_settings_and_visible_errors() {
     let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     dislarp_core::voice_messages::clear_settings();
     dislarp_core::voice_messages::set_enabled(false);
-    let (mut app, folder) = preview();
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
     app.shell.frame.height = 3400.0;
     crate::window_bar::fit_window(&mut app);
@@ -3127,7 +3131,7 @@ fn voice_messages_consent_settings_and_visible_errors() {
         },
     );
     crate::layout::flush(folder.path());
-    let reopened = start(&folder, true);
+    let reopened = start_unguarded(&folder, true);
     assert!(reopened.plugins.is_enabled("voice-messages"));
     assert_eq!(
         reopened

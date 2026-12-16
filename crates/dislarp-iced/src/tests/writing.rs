@@ -58,11 +58,15 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     dislarp_core::voice_messages::clear_settings();
     dislarp_core::voice_messages::set_enabled(false);
     dislarp_core::silence_audio();
     let room = "discord:10:11";
-    let (mut app, _folder) = super::server::discord_server(permission::ATTACH_FILES, |_, _| {});
+    let (mut app, _folder) =
+        super::server::discord_server_unguarded(permission::ATTACH_FILES, |_, _| {});
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.client.dispatch(Action::SelectRoom(room.into()));
@@ -141,10 +145,13 @@ fn voice_message_button_is_hidden_without_attach_permission() {
     let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     dislarp_core::voice_messages::clear_settings();
     dislarp_core::voice_messages::set_enabled(false);
     let room = "discord:10:11";
-    let (mut app, _folder) = super::server::discord_server(
+    let (mut app, _folder) = super::server::discord_server_unguarded(
         permission::VIEW_CHANNEL | permission::SEND_MESSAGES,
         |_, _| {},
     );

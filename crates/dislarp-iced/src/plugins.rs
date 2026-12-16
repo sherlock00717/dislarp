@@ -134,6 +134,9 @@ mod tests {
         let _guard = VOICE_MESSAGES_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _start_guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut reg = registry();
         let saved = dislarp_core::voice_messages::Settings {
             max_duration_secs: 45,
