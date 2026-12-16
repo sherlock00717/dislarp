@@ -921,15 +921,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             implemented: false,
         },
         PluginManifest {
-            id: "read-all-notifications".into(),
-            name: "Read All Notifications Button".into(),
-            version: "1.0.0".into(),
-            class: Safe,
-            permissions: vec![Ui],
-            enabled_by_default: false,
-            implemented: false,
-        },
-        PluginManifest {
             id: "better-chat-names".into(),
             name: "Better Chat Names".into(),
             version: "1.0.0".into(),
@@ -941,15 +932,6 @@ fn remaining_manifests() -> Vec<PluginManifest> {
         PluginManifest {
             id: "staff-tag".into(),
             name: "Staff Tag".into(),
-            version: "1.0.0".into(),
-            class: Safe,
-            permissions: vec![Ui],
-            enabled_by_default: false,
-            implemented: false,
-        },
-        PluginManifest {
-            id: "better-animations".into(),
-            name: "Better Animations".into(),
             version: "1.0.0".into(),
             class: Safe,
             permissions: vec![Ui],
@@ -1321,7 +1303,7 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         let list = reg.list();
-        assert_eq!(list.len(), 14);
+        assert_eq!(list.len(), 12);
         assert!(list.iter().any(|m| m.id == "direct-file-download"));
     }
 
@@ -1469,7 +1451,7 @@ mod tests {
     fn all_phase6_plugins_registered() {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
-        assert_eq!(reg.list().len(), 14);
+        assert_eq!(reg.list().len(), 12);
         assert!(!reg.is_enabled("fake-nitro"));
         assert!(!reg.is_enabled("fake-profile-themes"));
         assert!(!reg.is_enabled("send-stickers-as-links"));
@@ -1478,9 +1460,7 @@ mod tests {
         assert!(!reg.is_enabled("translator"));
         assert!(!reg.is_enabled("voice-messages"));
         assert!(!reg.is_enabled("message-logger"));
-        assert!(!reg.is_enabled("read-all-notifications"));
         assert!(!reg.is_enabled("better-chat-names"));
-        assert!(!reg.is_enabled("better-animations"));
         assert!(!reg.is_enabled("staff-tag"));
         assert!(!reg.is_enabled("direct-file-download"));
         assert!(reg.is_enabled("clear-urls"));

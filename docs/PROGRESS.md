@@ -757,3 +757,15 @@ background video tests (`check_source_accepts_a_video_file`,
   settings + restart restore, composer recording cancel/short-error/send,
   plugin restore). Real microphone capture, real Discord upload and the
   on-screen look of the bubble are NEEDS-OWNER-TEST.
+
+## Gap closures (2026-12-16)
+
+- ReadAllNotificationsButton is dropped as redundant (the Inbox already has
+  Mark All as Read, and place/message menus have Mark read/unread). Its
+  built-in manifest is removed, so it no longer appears under Planned.
+- BetterAnimations is covered natively, not as a separate plugin:
+  Settings > Accessibility has Enable Reduced Motion (and Sync with computer
+  setting) plus the animations play setting; tests
+  `reduced_motion_stills_animations_and_can_follow_the_desktop` and
+  `accessibility_keeps_the_text_size_and_the_animations` exercise them. Its
+  planned plugin stub is removed.
