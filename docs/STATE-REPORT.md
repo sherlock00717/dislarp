@@ -11,13 +11,18 @@ microphone/Discord account, a network provider or a Windows machine are in
 
 - Repository: `~/dislarp`, branch `wip/all-features`. No push, no stash, no
   `cargo fmt --all`.
-- Last full `scripts/check` after item 7 (commit `4fc58373`): `fmt` rc=0,
+- Full `scripts/check` after the final commit: `fmt` rc=0,
   `doc-links` rc=0, `clippy` rc=0, `build` rc=0, `smoke` rc=0.
   `test` rc=101 only because of the pre-existing upstream failure
   `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
   in `dislarp-iced` (suite result: 715 passed, 1 failed, 0 ignored; full
   workspace totals: 2394 passed, 1 failed, 142 ignored across 11 test
   binaries).
+  During item 9 a second failure appeared once in
+  `voice_messages_consent_settings_and_visible_errors` because parallel tests
+  building their own window reset the shared Voice Messages flag.
+  `APP_START_LOCK` in `tests/mod.rs` now serializes Voice Messages tests
+  with app construction; the final check has only the known upstream failure.
 - `scripts/test-fake-discord sends_a_voice_message_upload_and_posts_it`:
   passed (1 test) using `testing/fake_discord.ts`.
 - Item 8 Windows build (run without the `XWIN_SDK_VERSION=10.0.19041`
@@ -26,8 +31,10 @@ microphone/Discord account, a network provider or a Windows machine are in
   (`~/win-build.log`). No SDK error occurred. Output:
   - `target/x86_64-pc-windows-msvc/release/dislarp.exe`: 131,494,912 bytes,
     SHA-256 `2b165afe88bb82de7ac8b9d36eabeef0b4477f04208607f8016357efef4b28ad`.
-  - `target/dist/discord/Dislarp-0.5.0-windows-x64.zip`: 58,442,880 bytes
-    (55.7 MiB). It holds
+  - `target/dist/discord/Dislarp-0.5.0-windows-x64.zip`: built; 58,442,880
+    bytes (55.7 MiB) at the first item 8 run, then rebuilt from the final
+    commit. Exact final size and SHA-256 are in `SHA256SUMS.txt` and the final
+    response. It holds
     `Dislarp-0.5.0-windows-x64/dislarp.exe` (131,494,912 bytes) plus
     `BUILD.json`, `LICENSE.txt`, `README.txt`, `SOURCE.txt`,
     `THIRD-PARTY.json`, `licenses/` (1,047 entries total).
@@ -45,9 +52,9 @@ microphone/Discord account, a network provider or a Windows machine are in
   `0C0E141A1B8E26B6`. Private keys are outside the repository at
   `~/.minisign/dislarp-{stable,stable-backup,nightly}.key` (mode 600, no
   passphrase because they were generated non-interactively).
-- Working tree: clean before this report edit; only `docs/STATE-REPORT.md`
-  is edited now. Backup bundle: `~/dislarp-backup.bundle`, recreated after
-  the final commit.
+- Working tree: clean after the final commit; this commit includes the
+  test-isolation fix and this report. Backup bundle:
+  `~/dislarp-backup.bundle`, recreated after the final commit.
 
 ## What changed in these 9 items
 
@@ -80,8 +87,8 @@ microphone/Discord account, a network provider or a Windows machine are in
 7. Wrote `docs/MANUAL-TEST.md` with Linux and Windows click paths for all
    unprovable items.
 8. Built the Windows ZIP from the current source (results above).
-9. Updated this report, added `docs/MISSION.md`, and created a backup
-   bundle after the final commit.
+9. Updated this report, added `docs/MISSION.md`, fixed the Voice Messages
+   test-isolation race, and created a backup bundle after the final commit.
 
 ## Ledger
 
