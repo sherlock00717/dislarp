@@ -30,7 +30,7 @@ microphone/Discord account, a network provider or a Windows machine are in
   discord --no-installer` succeeded on the first try, rc=0, 5m 18s
   (`~/win-build.log`). No SDK error occurred. Output:
   - `target/x86_64-pc-windows-msvc/release/dislarp.exe`: 131,494,912 bytes,
-    SHA-256 `2b165afe88bb82de7ac8b9d36eabeef0b4477f04208607f8016357efef4b28ad`.
+    SHA-256 `d4959a08c016c3ce6d0ad0e2131eb8b38926808c02bce73d53b856e14665b72b`.
   - `target/dist/discord/Dislarp-0.5.0-windows-x64.zip`: built; 58,442,880
     bytes (55.7 MiB) at the first item 8 run, then rebuilt from the final
     commit. Exact final size and SHA-256 are in `SHA256SUMS.txt` and the final
@@ -121,7 +121,7 @@ microphone/Discord account, a network provider or a Windows machine are in
 | Manual sort option hidden until reorder exists | DONE-VERIFIED | settings/organization.rs hides SortMode::Manual in DM and server sort menus; test manual_sort_is_not_offered_until_reorder_exists passes; smaller change chosen | Reorder implementation itself not done |
 | Active release URLs (scripts, nix, .iss, PKGBUILD) | DONE-VERIFIED | grep found no active yapfast links; .iss and PKGBUILD point to sherlock00717/dislarp; docs/RELEASE-AUDIT.md records audit | Real release/update run needs owner test |
 | Release signing keys | PARTIAL | Replaced reused Yapfast keys in packaging/keys/{stable,stable-backup,nightly}.pub with new Dislarp minisign keys; built-in key test passes; private keys outside repo at ~/.minisign/dislarp-*.key (mode 600, no passphrase) | Owner must copy/protect the private keys and add the nightly signing secret for CI; signed update flow not run end-to-end |
-| Release Windows ZIP and local-path audit | PARTIAL | scripts/build-windows discord --no-installer rc=0; exe 131,494,912 bytes SHA-256 2b165afe...; ZIP built at target/dist/discord/Dislarp-0.5.0-windows-x64.zip; strings: 0 `/home/`, 1 non-path `/nix/store` store-name match, 1 build-dir match `/dislarp/target/.../wgl_extra_bindings.rs` | Build-dir string remains in exe (root remapped to `/dislarp` but target path visible); Windows runtime not tested; final ZIP size/hash after last docs commit reported in final response and SHA256SUMS.txt |
+| Release Windows ZIP and local-path audit | PARTIAL | scripts/build-windows discord --no-installer rc=0; exe 131,494,912 bytes SHA-256 d4959a08...; ZIP built at target/dist/discord/Dislarp-0.5.0-windows-x64.zip; strings: 0 `/home/`, 1 non-path `/nix/store` store-name match, 1 build-dir match `/dislarp/target/.../wgl_extra_bindings.rs` | Build-dir string remains in exe (root remapped to `/dislarp` but target path visible); Windows runtime not tested; final ZIP size/hash after last docs commit reported in final response and SHA256SUMS.txt |
 | Message-level Translator integration | NOT STARTED | No per-message translate, search translation, translation prefixes or per-channel languages found | Design provider strategy; effort L |
 | Linux visual verification | BLOCKED | No compositor in this environment; MANUAL-TEST.md gives click paths | Owner must run on a Linux desktop |
 | Windows runtime verification | NEEDS-OWNER-TEST | Windows exe and ZIP cross-built; no Windows machine here; MANUAL-TEST.md gives click paths | Owner must run on Windows |
