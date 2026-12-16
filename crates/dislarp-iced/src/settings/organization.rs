@@ -147,12 +147,7 @@ impl<'a> Page<'a> {
         // Sorting
         parts.push(text("Sorting").size(15).color(theme.text).into());
         parts.push(text("DM sort").size(12).color(theme.muted).into());
-        for mode in [
-            SortMode::Recent,
-            SortMode::Name,
-            SortMode::Unread,
-            SortMode::Manual,
-        ] {
+        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread] {
             let label = format!("{:?}", mode);
             let btn = button(text(label).size(11)).on_press(crate::app::settings(
                 SettingsEvent::Organization(Event::SetDmSort(mode)),
@@ -160,12 +155,7 @@ impl<'a> Page<'a> {
             parts.push(btn.into());
         }
         parts.push(text("Server sort").size(12).color(theme.muted).into());
-        for mode in [
-            SortMode::Recent,
-            SortMode::Name,
-            SortMode::Unread,
-            SortMode::Manual,
-        ] {
+        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread] {
             let label = format!("{:?}", mode);
             let btn = button(text(label).size(11)).on_press(crate::app::settings(
                 SettingsEvent::Organization(Event::SetServerSort(mode)),

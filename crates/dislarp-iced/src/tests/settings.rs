@@ -3315,3 +3315,17 @@ fn theme_marketplace_shows_404_and_offline_notices() {
         "The marketplace couldn't be loaded. GitHub couldn't be reached: offline."
     ));
 }
+
+/// Manual sort is hidden until local reorder exists: Organization offers
+/// only Recent, Name and Unread for DMs and servers.
+#[test]
+fn manual_sort_is_not_offered_until_reorder_exists() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Organization);
+    assert!(shows(&app, "DM sort"));
+    assert!(shows(&app, "Server sort"));
+    assert!(shows(&app, "Recent"));
+    assert!(shows(&app, "Name"));
+    assert!(shows(&app, "Unread"));
+    assert!(!shows(&app, "Manual"));
+}
