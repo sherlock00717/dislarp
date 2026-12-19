@@ -18,3 +18,8 @@ Plugin concepts credited to Vencord (https://vencord.dev) and BetterDiscord
 (https://betterdiscord.app) plugin authors; re-implemented natively in Rust.
 ClearURLs is credited to adryd and thororen.
 See README.md for details.
+## Plugin credits (clean re-implementation)
+
+- Better Chat Names: original BetterDiscord plugin by Break (v1.9.3), inspired by Niemiets DashToSpaceInChannelName. Clean Rust re-implementation in `crates/dislarp-core/src/chat_names.rs`; no original code copied.
+- Embed More Images: original BetterDiscord plugin by Knew (Knewest/embed-more-images, v1.14). Decoder support uses the Rust `image` crate; clean re-implementation.
+- Staff Tag: original BetterDiscord plugin by DevilBro (v1.7.4). Clean Rust re-implementation in `crates/dislarp-core/src/staff_tag.rs` and `Application::author_is_staff`.

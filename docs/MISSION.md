@@ -33,13 +33,13 @@ listed for the owner to test in `docs/MANUAL-TEST.md`.
 | Task | Status | Evidence | Commit | Open items |
 | --- | --- | --- | --- | --- |
 | R0 Baseline | DONE-VERIFIED | branch `wip/all-features`, clean tree at `942978eb`; debug `scripts/check`: fmt 0, doc-links 0, clippy 0, test 101, build 0, smoke 0; 2401 passed, 1 failed (known `stream_audio_can_change_while_sharing_without_picking_a_new_source`), 142 ignored; log `~/mission-r0-check2.log`. | pending | none |
-| R1 Folder/server drag and menus | pending | | | |
-| R2 Pins and sorting completeness | pending | | | |
-| R3 BetterAnimations (Appearance) | pending | | | |
-| R4 BetterChatNames | pending | | | |
-| R5 Embed More Images | pending | | | |
-| R6 StaffTag | pending | | | |
-| R7 Per-channel auto translation | pending | | | |
+| R1 Folder/server drag and menus | INCOMPLETE (code + core/iced tests pass; headless screenshots not run) | Local folders on rail as local:<id>, drag/drop and context menus, color, rename via Settings, delete, add/remove, channel/DM pin rows; `local_folder` tests pass. | 6afeae9d | Headless UI screenshots not exercised; `scripts/check` not rerun after R1/R2. |
+| R2 Pins and sorting completeness | INCOMPLETE (code + tests; screenshots missing) | Local channel pins on top, DM pin order moves, pins pruning, folder/server/name/unread/recent/manual sorting; core tests 22 pass, iced `local_folder` tests pass. | 6afeae9d | Headless UI screenshots not exercised; settings page visual check pending. |
+| R3 BetterAnimations (Appearance) | INCOMPLETE (tests pass; screenshots missing) | Settings > Appearance Animations Off/Reduced/Normal/Lively + Reduce Motion switch, OS default; `motion_` tests 11 pass. | 6afeae9d | Headless UI screenshots not exercised; list of upstream animation file:line not written. |
+| R4 BetterChatNames | INCOMPLETE (helper and call sites only) | Core formatter with 2 tests pass; applied to header, sidebar room rows, timeline notice, search; plugin manifest implemented and toggled. | 6afeae9d | No iced UI test; mentions/markdown and remaining draw sites not audited; NOTICE credit not added. |
+| R5 Embed More Images | INCOMPLETE | BMP/ICO/CUR gated decoders added via image features bmp/ico; CUR header patch; free existing JPEG/APNG/WebP unchanged. | 6afeae9d | AVIF decoder absent (needs new dependency/license decision); no fixture tests for BMP/ICO/CUR; embeds/attachments rendering not exercised. |
+| R6 StaffTag | INCOMPLETE | Core `Application::author_is_staff` + bit test; STAFF chip in author line; plugin toggle flag. | 6afeae9d | No fake-Discord integration test with roles changing/cache missing; UI test missing. |
+| R7 Per-channel auto translation | INCOMPLETE | Core auto flag (off by default), code/URL stripping, 10 msg/min and 5000 char/min caps, core tests pass; Settings per-channel Auto on/off and disclosure text. | 6afeae9d | Automatic trigger in timeline, visible indicator/error on messages, fake HTTPS provider test and privacy/cost wording update in consent dialog not done. |
 | R8 Plugins/settings audit | pending | | | |
 | R9 Dropped items evidence | pending | | | |
 | R10 Release hardening | pending | | | |
