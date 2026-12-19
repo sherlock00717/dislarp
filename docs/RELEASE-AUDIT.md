@@ -53,10 +53,17 @@ at 16x16:
   for variant icons at small sizes (`src/icon.rs` includes each variant's
   `simplified.svg`).
 - `render-16.png` from the full `icon.svg`: a noisy mosaic of purple, cyan
-  and magenta pixels; the cat is not recognizable at 16 px. The tray and
-  default window icon use the full `icon.svg`, and the 16 px layer of
-  `assets/icons/app/dislarp.ico` is downscaled from the full art (the ICO
-  holds 16, 24, 32, 48, 64, 128 and 256 px).
+  and magenta pixels; the cat is not recognizable at 16 px.
 
-Result: variant 16 px simplified icons are legible; the full-art 16 px icon
-used by the default/tray/ICO path is not. This remains an open icon issue.
+Fix: the 16 px frames now use the simplified cat face. `src/icon.rs` uses
+`simplified.svg` for window and tray icons of 16 px or less (default, theme
+and variant icons); `scripts/render-branding.sh` and
+`scripts/make-windows-icon` render every 16 px frame from `simplified.svg`.
+The seven variants' `render-16.png` and `icon.ico` and
+`assets/icons/app/dislarp.ico` were rendered again. The test
+`the_16_px_icon_uses_the_simplified_cat_face` passes. A visual check of the
+window and tray icons on a real desktop is still listed in
+`docs/MANUAL-TEST.md`.
+
+Result: every 16 px frame uses the simplified cat face; larger frames keep
+the full art.

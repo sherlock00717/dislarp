@@ -106,6 +106,8 @@ pub enum Event {
     Field(field::Event),
     Text(String),
     Search,
+    /// The result of translating a prefixed search query.
+    SearchTranslated(std::result::Result<String, String>),
     Clear,
     /// Results' page, from 0.
     Page(u32),
@@ -175,8 +177,27 @@ impl Searching {
             Event::Search => {
                 let query = self.text.trim().to_owned();
                 self.hidden = true;
+                if dislarp_core::translator::enabled()
+                    && dislarp_core::translator::parse_prefix(&query).is_some()
+                {
+                    let settings = dislarp_core::translator::settings();
+                    let (settings, text) =
+                        dislarp_core::translator::directed(&settings, "", &query);
+                    if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
+                        cx.dispatch(Action::Notice(error));
+                        return Task::none();
+                    }
+                    return Task::perform(
+                        async move { dislarp_core::translator::translate(&text, &settings).await },
+                        |result| crate::app::Message::Search(Event::SearchTranslated(result)),
+                    );
+                }
                 cx.dispatch(Action::Search(query));
             }
+            Event::SearchTranslated(result) => match result {
+                Ok(translated) => cx.dispatch(Action::Search(translated)),
+                Err(error) => cx.dispatch(Action::Notice(error)),
+            },
             Event::Clear => {
                 self.text.clear();
                 cx.dispatch(Action::Search(String::new()));

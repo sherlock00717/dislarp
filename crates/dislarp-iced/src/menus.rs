@@ -238,6 +238,8 @@ pub enum MenuAct {
     Reply,
     Forward,
     CopyText,
+    /// Translate the message through the Translator plugin.
+    Translate,
     CopySelection,
     EndPoll,
     /// Pin, or unpin.
@@ -623,6 +625,9 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     }
     if !message.body.is_empty() {
         rows.push(row(MenuAct::CopyText, "Copy text", Icon::Copy).shortcut(Shortcut::Char('c')));
+    }
+    if !message.body.is_empty() && dislarp_core::translator::enabled() {
+        rows.push(row(MenuAct::Translate, "Translate", Icon::TextSelect));
     }
     if crate::timeline::selection::copied_selection(app).is_some() {
         rows.push(row(
@@ -1063,6 +1068,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             app.rail.items = crate::rail::rail(
                 app.client.state(),
                 &crate::sidebar::tree::folders_shown(app),
+                &app.layout.organization,
             );
             Task::batch([focus, app.ask()])
         }
@@ -1149,6 +1155,23 @@ pub fn act(
                 .map(|message| message.body.clone())
                 .unwrap_or_default();
             Task::batch([iced::clipboard::write(body), focus])
+        }
+        MenuAct::Translate => {
+            let Some(message) = app.client.state().message(&item) else {
+                return focus;
+            };
+            let body = message.body.clone();
+            let channel = app.client.state().selected.clone().unwrap_or_default();
+            let settings = dislarp_core::translator::settings();
+            let (settings, text) = dislarp_core::translator::directed(&settings, &channel, &body);
+            if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
+                app.client.dispatch(Action::Notice(error));
+                return Task::batch([app.sync(), focus]);
+            }
+            Task::perform(
+                async move { dislarp_core::translator::translate(&text, &settings).await },
+                Message::Translated,
+            )
         }
         MenuAct::CopySelection => match crate::timeline::selection::copied_selection(app) {
             Some(copied) => Task::batch([iced::clipboard::write(copied), focus]),

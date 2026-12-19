@@ -12,7 +12,7 @@
 //! called. Nothing is written to disk by this module.
 
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -33,6 +33,16 @@ pub const MAX_MAX_CHARS: usize = 5000;
 pub const CACHE_CAP: usize = 50;
 /// Largest response body the plugin reads, in bytes.
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+/// Longest language code accepted after a `$` prefix, as in `$pt-BR`.
+pub const MAX_PREFIX_LEN: usize = 8;
+
+/// Languages chosen for one channel, used instead of the general source and
+/// target for messages and searches in that channel.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelLanguage {
+    pub source: String,
+    pub target: String,
+}
 
 /// The plugin's settings: the person's own endpoint, key, languages and
 /// limits. There are no built-in values for the endpoint or the key.
@@ -52,6 +62,9 @@ pub struct Settings {
     /// Largest text sent in one request, in characters, between
     /// [`MIN_MAX_CHARS`] and [`MAX_MAX_CHARS`].
     pub max_chars: usize,
+    /// Per-channel source and target languages, keyed by channel id.
+    #[serde(default)]
+    pub channel_languages: BTreeMap<String, ChannelLanguage>,
 }
 
 impl Default for Settings {
@@ -63,6 +76,7 @@ impl Default for Settings {
             target_language: "en".to_string(),
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             max_chars: DEFAULT_MAX_CHARS,
+            channel_languages: BTreeMap::new(),
         }
     }
 }
@@ -131,6 +145,53 @@ pub fn request_timeout(settings: &Settings) -> Duration {
             .timeout_secs
             .clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS),
     )
+}
+
+/// Reads a language prefix such as `$fr` in `$fr Bonjour`: returns the
+/// target language code and the text after the prefix, without leading
+/// spaces. The code is 2 to [`MAX_PREFIX_LEN`] ASCII letters or hyphens
+/// (`pt-BR`), followed by whitespace and non-empty text.
+pub fn parse_prefix(text: &str) -> Option<(String, &str)> {
+    let rest = text.strip_prefix('$')?;
+    let split = rest.find(char::is_whitespace)?;
+    let (code, after) = rest.split_at(split);
+    if !(2..=MAX_PREFIX_LEN).contains(&code.len()) {
+        return None;
+    }
+    if !code.chars().all(|c| c.is_ascii_alphabetic() || c == '-') {
+        return None;
+    }
+    let body = after.trim_start();
+    if body.is_empty() {
+        return None;
+    }
+    Some((code.to_ascii_lowercase(), body))
+}
+
+/// The settings to use for `channel_id`: the channel's own source and target
+/// when set, else the general settings.
+pub fn settings_for_channel(settings: &Settings, channel_id: &str) -> Settings {
+    let mut out = settings.clone();
+    if let Some(channel) = settings.channel_languages.get(channel_id) {
+        if !channel.source.trim().is_empty() {
+            out.source_language = channel.source.trim().to_string();
+        }
+        if !channel.target.trim().is_empty() {
+            out.target_language = channel.target.trim().to_string();
+        }
+    }
+    out
+}
+
+/// The settings and text for one translation: applies the channel's
+/// languages, then a leading `$xx` target prefix, which strips the prefix.
+pub fn directed(settings: &Settings, channel_id: &str, text: &str) -> (Settings, String) {
+    let mut out = settings_for_channel(settings, channel_id);
+    if let Some((target, body)) = parse_prefix(text) {
+        out.target_language = target;
+        return (out, body.to_string());
+    }
+    (out, text.to_string())
 }
 
 /// Why the settings cannot be used to translate, or `Ok(())`.
@@ -340,6 +401,18 @@ pub async fn translate(text: &str, settings: &Settings) -> Result<String, String
     Ok(translated)
 }
 
+/// Translates one message or search for `channel_id`: per-channel languages
+/// and a leading `$xx` target prefix are applied first. Only called from an
+/// explicit user action.
+pub async fn translate_for(
+    text: &str,
+    settings: &Settings,
+    channel_id: &str,
+) -> Result<String, String> {
+    let (settings, body) = directed(settings, channel_id, text);
+    translate(&body, &settings).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,6 +569,52 @@ mod tests {
         clear_cache();
         assert_eq!(cache_len(), 0);
         assert!(last_translation().is_none());
+    }
+
+    #[test]
+    fn language_prefixes_are_read_and_removed() {
+        assert_eq!(
+            parse_prefix("$fr Bonjour le monde"),
+            Some(("fr".to_string(), "Bonjour le monde"))
+        );
+        assert_eq!(
+            parse_prefix("$pt-BR  ola"),
+            Some(("pt-br".to_string(), "ola"))
+        );
+        assert!(parse_prefix("$f bonjour").is_none(), "too short");
+        assert!(parse_prefix("$toolongcode bonjour").is_none());
+        assert!(parse_prefix("$fr").is_none(), "no text after");
+        assert!(parse_prefix("$fr   ").is_none());
+        assert!(parse_prefix("$1x bonjour").is_none());
+        assert!(parse_prefix("no prefix here").is_none());
+    }
+
+    #[test]
+    fn per_channel_languages_and_prefix_choose_the_target() {
+        let mut settings = valid();
+        settings.channel_languages.insert(
+            "chan-1".into(),
+            ChannelLanguage {
+                source: "auto".into(),
+                target: "de".into(),
+            },
+        );
+        let (for_channel, text) = directed(&settings, "chan-1", "Hello");
+        assert_eq!(for_channel.target_language, "de");
+        assert_eq!(text, "Hello");
+        // Another channel keeps the general target.
+        let (other, _) = directed(&settings, "chan-2", "Hello");
+        assert_eq!(other.target_language, "en");
+        // A prefix wins over the channel's target and strips the prefix.
+        let (prefixed, text) = directed(&settings, "chan-1", "$fr Hello");
+        assert_eq!(prefixed.target_language, "fr");
+        assert_eq!(text, "Hello");
+        // The cache key includes the channel's languages, so a translation
+        // is not reused for another target.
+        assert_ne!(
+            cache_key(&for_channel, "Hello"),
+            cache_key(&settings, "Hello")
+        );
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub enum Message {
     Timeline(crate::timeline::Event),
     /// The core's notice over the conversation, dismissed.
     DismissNotice,
+    /// A translation asked for from a message's menu.
+    Translated(Result<String, String>),
     /// A link in the timeline's text, and where the pointer is.
     Link(String, Point),
     /// The member list and its Activity panel (`members.rs`).

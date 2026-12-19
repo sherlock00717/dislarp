@@ -20,7 +20,7 @@ mod appearance;
 mod desktop_icons;
 mod font;
 pub mod keybinds;
-mod organization;
+pub(crate) mod organization;
 mod pages;
 pub(crate) mod plugins;
 pub(crate) mod theme_creator;
@@ -278,6 +278,10 @@ pub struct Settings {
     pub plugin_translate_input: String,
     pub plugin_translate_result: Option<String>,
     pub plugin_translate_error: Option<String>,
+    /// Draft fields for adding a channel's Translator languages.
+    pub translator_channel_id: String,
+    pub translator_channel_source: String,
+    pub translator_channel_target: String,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.

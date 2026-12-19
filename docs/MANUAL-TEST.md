@@ -20,7 +20,12 @@ The automated suite (`scripts/check`) covers:
   Retry and Add from URL buttons, SHA-256 refusal, preview, Install/Remove.
 - Plugins page controls: see `docs/PLUGINS-AUDIT.md` for every control.
 - Reduced motion: Settings > Accessibility switch and desktop sync logic.
-- Manual sort is hidden from Settings > Folders & DMs.
+- Manual sort is offered in Settings > Folders & DMs, and the core moves
+  servers and DMs in the manual order (`organization::tests`). The page's
+  drag handle for local folders uses the same reorder widget as a server's
+  roles.
+- Translator core: `$xx` prefixes, per-channel languages and the channel
+  aware translate function are tested in `dislarp_core::translator`.
 - Release URL and signing-key audit and 16 px SVG render check: see
   `docs/RELEASE-AUDIT.md`.
 - Windows executable build and smoke check (not run on Windows).
@@ -161,7 +166,12 @@ listed in `docs/PLUGINS-AUDIT.md`:
    **Clear translation cache** and see its note. When on, type text in
    **Text to translate** and click **Translate**: a result or a clear error
    appears. With the plugin off, the translate box is hidden and the note
-   says to enable the plugin. A real provider call is NEEDS-OWNER-TEST.
+   says to enable the plugin. Under **Per-channel languages**, enter a
+   channel id, source (or leave empty for auto) and target, then click
+   **Add channel languages**; **Remove** deletes it. With the plugin on,
+   open a message's menu and click **Translate**: the result or error shows
+   as a banner. Search for `$fr hello`: the query is translated to French
+   first, then searched. A real provider call is NEEDS-OWNER-TEST.
 9. **GIF Provider Switcher**: enable with consent. Click **Use Tenor**, enter
    your Tenor API key and a timeout; open the GIF picker and confirm Tenor
    results load over HTTPS. Repeat for **Use Giphy**; click **Use Discord**
@@ -219,13 +229,21 @@ Click path: gear icon -> **Settings** -> **Accessibility**.
    Motion** off/on or unsync and confirm the choice becomes the last desktop
    value as shown in Settings.
 
-### 6. Manual sort hidden
+### 6. Manual sort and reorder
 
 Click path: gear icon -> **Settings** -> **Folders & DMs**.
 
-Expected: under **DM sort** and **Server sort** only **Recent**, **Name**,
-**Unread** appear. No **Manual** button appears. (Manual sort/reorder is not
-implemented; the option is hidden until it exists.)
+1. Under **DM sort** and **Server sort**, **Recent**, **Name**, **Unread**
+   and **Manual** appear.
+2. Under **Server order**, click the arrows on a server row.
+   Expected: the server moves in the list; choose **Manual** server sort and
+   check that the server rail follows the new order.
+3. Under **Pinned DMs**, click the arrows on a DM row.
+   Expected: the DM moves; choose **Manual** DM sort and check that the DM
+   list follows the new order.
+4. Add two local folders, then drag the **≡** handle left of one folder.
+   Expected: the folders swap order; the new order survives a restart.
+5. The up/down buttons on a folder still work.
 
 ### 7. Linux visual check
 
@@ -340,9 +358,9 @@ focused` choices.
 1. Check each Settings section, theme presets, sidebars, dialogs, pickers
    and notifications for clipping or missing icons.
 2. Check the 16 px app icon in Explorer small icons, the taskbar and the
-   tray. Variant simplified icons are legible cat faces (rounded head,
-   two pointed ears, two eyes, small nose). The default/tray/ICO 16 px art
-   is a noisy mosaic and is a known open issue (`docs/RELEASE-AUDIT.md`).
+   tray. The 16 px frames now use the simplified cat face (rounded head,
+   two pointed ears, two eyes, small nose) for the default, theme, variant
+   and ICO icons (`docs/RELEASE-AUDIT.md`).
 3. Verify no crash after 10 minutes of normal use with a theme and a
    background video.
 

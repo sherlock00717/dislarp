@@ -565,6 +565,15 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
+            Message::Translated(result) => {
+                let notice = match result {
+                    Ok(translated) => format!("Translation: {translated}"),
+                    Err(error) => error,
+                };
+                self.client
+                    .dispatch(dislarp_core::application::Action::Notice(notice));
+                Task::batch([self.sync(), self.ask()])
+            }
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
             Message::Rail(event) => crate::rail::update(self, event),

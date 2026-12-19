@@ -371,8 +371,17 @@ pub fn sidebar_in(
                     a.name.to_lowercase().cmp(&b.name.to_lowercase())
                 }
                 dislarp_core::organization::SortMode::Unread => b.unread.cmp(&a.unread),
-                dislarp_core::organization::SortMode::Recent
-                | dislarp_core::organization::SortMode::Manual => std::cmp::Ordering::Equal,
+                dislarp_core::organization::SortMode::Manual => {
+                    let a_pos = org.dm_order.iter().position(|id| id == &a.id);
+                    let b_pos = org.dm_order.iter().position(|id| id == &b.id);
+                    match (a_pos, b_pos) {
+                        (Some(x), Some(y)) => x.cmp(&y),
+                        (Some(_), None) => std::cmp::Ordering::Less,
+                        (None, Some(_)) => std::cmp::Ordering::Greater,
+                        (None, None) => std::cmp::Ordering::Equal,
+                    }
+                }
+                dislarp_core::organization::SortMode::Recent => std::cmp::Ordering::Equal,
             }
         });
     }

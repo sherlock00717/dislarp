@@ -59,6 +59,13 @@ pub struct OrganizationState {
     pub dm_sort: SortMode,
     #[serde(default)]
     pub server_sort: SortMode,
+    /// Manual order of servers, as moved in Settings > Folders & DMs. Empty
+    /// until a move is made; ids not listed follow in their given order.
+    #[serde(default)]
+    pub server_order: Vec<String>,
+    /// Manual order of DMs for the Manual sort mode, like `server_order`.
+    #[serde(default)]
+    pub dm_order: Vec<String>,
 }
 
 impl OrganizationState {
@@ -217,6 +224,66 @@ impl OrganizationState {
         let mut sorted = pinned;
         sorted.extend(rest);
         sorted
+    }
+
+    /// `all` in the order `order` records: listed ids first in that order,
+    /// then every other id in `all`'s order.
+    fn in_order(order: &[String], all: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = order
+            .iter()
+            .filter(|id| all.contains(id))
+            .cloned()
+            .collect();
+        for id in all {
+            if !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
+        out
+    }
+
+    /// Server ids in manual order, including any server not moved yet.
+    pub fn manual_server_ids(&self, all: &[String]) -> Vec<String> {
+        Self::in_order(&self.server_order, all)
+    }
+
+    /// Move server `id` by `delta` places (-1 is up, 1 is down) in the
+    /// manual order. The move stops at the ends.
+    pub fn move_server(&mut self, all: &[String], id: &str, delta: isize) {
+        let mut order = self.manual_server_ids(all);
+        let Some(pos) = order.iter().position(|x| x == id) else {
+            return;
+        };
+        let last = order.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        if next == pos {
+            return;
+        }
+        let moved = order.remove(pos);
+        order.insert(next, moved);
+        self.server_order = order;
+    }
+
+    /// DM ids in manual order, including any DM not moved yet.
+    pub fn manual_dm_ids(&self, all: &[String]) -> Vec<String> {
+        Self::in_order(&self.dm_order, all)
+    }
+
+    /// Move DM `id` by `delta` places (-1 is up, 1 is down) in the manual
+    /// order. The move stops at the ends.
+    pub fn move_dm(&mut self, all: &[String], id: &str, delta: isize) {
+        let mut order = self.manual_dm_ids(all);
+        let Some(pos) = order.iter().position(|x| x == id) else {
+            return;
+        };
+        let last = order.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        if next == pos {
+            return;
+        }
+        let moved = order.remove(pos);
+        order.insert(next, moved);
+        self.dm_order = order;
     }
 
     /// Demo data: one folder with two servers, two pinned DMs and one DM
@@ -530,6 +597,61 @@ mod tests {
         s.server_sort = SortMode::Unread;
         assert_eq!(s.dm_sort, SortMode::Name);
         assert_eq!(s.server_sort, SortMode::Unread);
+    }
+
+    #[test]
+    fn manual_server_order_moves_and_keeps_other_ids() {
+        let all: Vec<String> = ["a", "b", "c"].into_iter().map(str::to_string).collect();
+        let mut s = OrganizationState::new();
+        assert_eq!(s.manual_server_ids(&all), all);
+        s.move_server(&all, "c", -1);
+        assert_eq!(
+            s.manual_server_ids(&all),
+            vec!["a".to_string(), "c".to_string(), "b".to_string()]
+        );
+        s.move_server(&all, "a", 1);
+        assert_eq!(
+            s.manual_server_ids(&all),
+            vec!["c".to_string(), "a".to_string(), "b".to_string()]
+        );
+        // Past the end it stays in place; unknown ids are ignored.
+        s.move_server(&all, "b", 5);
+        s.move_server(&all, "missing", -1);
+        assert_eq!(
+            s.manual_server_ids(&all),
+            vec!["c".to_string(), "a".to_string(), "b".to_string()]
+        );
+        // A server not in the saved order comes after the recorded ones.
+        let more: Vec<String> = ["d", "a", "c"].into_iter().map(str::to_string).collect();
+        assert_eq!(
+            s.manual_server_ids(&more),
+            vec!["c".to_string(), "a".to_string(), "d".to_string()]
+        );
+    }
+
+    #[test]
+    fn manual_dm_order_moves_and_persists() {
+        let path = tmp_path("dm-order");
+        let _ = std::fs::remove_file(&path);
+        let all: Vec<String> = ["ch1", "ch2", "ch3"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        {
+            let mut s = OrganizationState::new();
+            s.move_dm(&all, "ch2", -1);
+            assert_eq!(
+                s.manual_dm_ids(&all),
+                vec!["ch2".to_string(), "ch1".to_string(), "ch3".to_string()]
+            );
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(
+            s.manual_dm_ids(&all),
+            vec!["ch2".to_string(), "ch1".to_string(), "ch3".to_string()]
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

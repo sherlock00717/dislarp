@@ -3320,10 +3320,10 @@ fn theme_marketplace_shows_404_and_offline_notices() {
     ));
 }
 
-/// Manual sort is hidden until local reorder exists: Organization offers
-/// only Recent, Name and Unread for DMs and servers.
+/// Manual sort is offered now that local up/down reorder exists, with the
+/// reorder sections shown on the Folders & DMs page.
 #[test]
-fn manual_sort_is_not_offered_until_reorder_exists() {
+fn manual_sort_is_offered_with_reorder() {
     let (mut app, _folder) = preview();
     open(&mut app, Section::Organization);
     assert!(shows(&app, "DM sort"));
@@ -3331,5 +3331,52 @@ fn manual_sort_is_not_offered_until_reorder_exists() {
     assert!(shows(&app, "Recent"));
     assert!(shows(&app, "Name"));
     assert!(shows(&app, "Unread"));
-    assert!(!shows(&app, "Manual"));
+    assert!(shows(&app, "Manual"));
+    assert!(shows(&app, "Server order"));
+}
+
+/// The manual order moves a server and a DM up and down and is kept in
+/// layout.json.
+#[test]
+fn manual_reorder_moves_servers_and_dms() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Organization);
+    let servers: Vec<String> = app
+        .client
+        .state()
+        .servers
+        .iter()
+        .map(|server| server.id.clone())
+        .collect();
+    assert!(servers.len() >= 2, "preview has at least two servers");
+    let _ = app.update(crate::app::settings(Event::Organization(
+        crate::settings::organization::Event::MoveServer(servers[1].clone(), -1),
+    )));
+    let mut expected = servers.clone();
+    expected.swap(0, 1);
+    assert_eq!(
+        app.layout.organization.manual_server_ids(&servers),
+        expected
+    );
+    let dms: Vec<String> = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .filter(|room| room.direct)
+        .map(|room| room.id.clone())
+        .collect();
+    assert!(dms.len() >= 2, "preview has at least two DMs");
+    let _ = app.update(crate::app::settings(Event::Organization(
+        crate::settings::organization::Event::MoveDm(dms[1].clone(), -1),
+    )));
+    let mut expected_dms = dms.clone();
+    expected_dms.swap(0, 1);
+    assert_eq!(app.layout.organization.manual_dm_ids(&dms), expected_dms);
+    let saved = stored(&folder);
+    assert_eq!(
+        saved["organization"]["server_order"][0].as_str(),
+        Some(expected[0].as_str()),
+        "the server order is kept in layout.json"
+    );
 }

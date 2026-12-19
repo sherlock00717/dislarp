@@ -769,3 +769,12 @@ background video tests (`check_source_accepts_a_video_file`,
   `reduced_motion_stills_animations_and_can_follow_the_desktop` and
   `accessibility_keeps_the_text_size_and_the_animations` exercise them. Its
   planned plugin stub is removed.
+
+## Update 2026-12-20 — reorder, translator hooks, release path, upstream tracking
+
+- Icons: 16 px window/tray, variant and ICO/PNG frames now use the simplified cat face (commit `cf5d7e80`). Verified with `scripts/check --fast`-equivalent targeted checks: fmt rc=0, doc-links rc=0, clippy rc=0 (workspace, all targets, -D warnings), core tests (`organization` 18 passed, `translator` 12 passed), iced tests (`manual_*` 2 passed, `translator_*` 2 passed). The earlier full `scripts/check --fast` test step failed only on a test-expectation bug that is fixed and rechecked by the focused tests.
+- Manual sort/reorder: `SortMode::Manual` is offered again for DM and server sort in Settings > Folders & DMs. `organization::move_server` / `move_dm` persistence; rail applies manual server order, sidebar applies manual DM order; local folders have a drag handle using the roles reorder widget.
+- Translator: message-level integration. Per-message menu `Translate` shows the result in a notice banner; search with a `$fr`-style prefix translates the query first; per-channel languages are edited in Settings > Plugins > Translator; core has `parse_prefix`, `ChannelLanguage`, `settings_for_channel`, `directed`, `translate_for`.
+- Release path: `scripts/release-env` maps `$dislarp_root/target` to `/dislarp-target`; Windows release rebuilt (exe 131,608,064 bytes, ZIP 58,474,778 bytes, rc=0). `/home/` count is 0; one remapped build-dir string remains (`/dislarp-target/.../wgl_extra_bindings.rs`). Windows runtime not tested.
+- Upstream: `docs/UPSTREAM-ISSUES.md` tracks `stream_audio_can_change_while_sharing_without_picking_a_new_source`.
+- Not done this turn: Linux visual verification, Windows runtime verification, signing-key passphrase and CI secret.

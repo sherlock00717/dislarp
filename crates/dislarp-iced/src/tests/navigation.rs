@@ -1801,10 +1801,14 @@ fn favorites_keep_saved_category_order_and_open_real_conversations() {
     // The tile counts the mentions of what's saved and its threads, as
     // Discord's does, and is unread unless Favorites are muted.
     let tile = |app: &App| {
-        crate::rail::rail(app.client.state(), &Default::default())
-            .into_iter()
-            .find(|item| item.id == "@favorites")
-            .unwrap()
+        crate::rail::rail(
+            app.client.state(),
+            &Default::default(),
+            &app.layout.organization,
+        )
+        .into_iter()
+        .find(|item| item.id == "@favorites")
+        .unwrap()
     };
     assert_eq!(
         (tile(&app).unread, tile(&app).badge),

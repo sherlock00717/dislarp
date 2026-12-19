@@ -354,7 +354,11 @@ pub fn home(state: &AppState) -> Home {
 /// The rail's rows, from the core's state: the unread DMs (in the core's
 /// order, latest first), a line, then each server, and each folder with its
 /// servers after it while it's open.
-pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> {
+pub fn rail(
+    state: &AppState,
+    open_folders: &BTreeSet<String>,
+    org: &dislarp_core::organization::OrganizationState,
+) -> Vec<RailItem> {
     let rooms: HashMap<&str, &Arc<ChatRoom>> = state
         .rooms
         .iter()
@@ -463,7 +467,21 @@ pub fn rail(state: &AppState, open_folders: &BTreeSet<String>) -> Vec<RailItem> 
         marks
     };
     let selected = |server: &ChatServer| state.navigation == Navigation::Server(server.id.clone());
-    let mut servers = state.servers.iter().peekable();
+    let ordered: Vec<&Arc<ChatServer>> =
+        if org.server_sort == dislarp_core::organization::SortMode::Manual {
+            let all: Vec<String> = state
+                .servers
+                .iter()
+                .map(|server| server.id.clone())
+                .collect();
+            org.manual_server_ids(&all)
+                .iter()
+                .filter_map(|id| state.servers.iter().find(|server| &server.id == id))
+                .collect()
+        } else {
+            state.servers.iter().collect()
+        };
+    let mut servers = ordered.into_iter().peekable();
     while let Some(server) = servers.next() {
         let Some(folder) = &server.folder else {
             items.push(RailItem {
@@ -912,6 +930,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.rail.items = rail(
                 app.client.state(),
                 &crate::sidebar::tree::folders_shown(app),
+                &app.layout.organization,
             );
             return app.ask();
         }

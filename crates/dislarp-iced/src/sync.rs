@@ -145,7 +145,11 @@ impl App {
             crate::sidebar::tree::follow_place(self);
         }
         let state = self.client.state();
-        let rail = rail(state, &crate::sidebar::tree::folders_shown(self));
+        let rail = rail(
+            state,
+            &crate::sidebar::tree::folders_shown(self),
+            &self.layout.organization,
+        );
         if self.rail.items != rail {
             self.rail.items = rail;
         }

@@ -8,7 +8,7 @@ use iced::{
 };
 
 use super::{Event as SettingsEvent, Page, Settings};
-use crate::{app::Message, ctx::Cx, form};
+use crate::{app::Message, ctx::Cx, form, reorder::Reorder};
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -23,6 +23,8 @@ pub enum Event {
     RemoveServerFromFolder(String, String),
     SortFolders,
     MoveFolder(String, usize),
+    MoveServer(String, isize),
+    MoveDm(String, isize),
     UnpinDm(String),
     CreateDmCategory,
     DeleteDmCategory(String),
@@ -91,6 +93,29 @@ impl Settings {
                 drop(cx.layout.organization.move_folder(&id, index));
                 cx.keep("organization", &cx.layout.organization);
             }
+            Event::MoveServer(server_id, delta) => {
+                let all: Vec<String> = cx
+                    .client
+                    .state()
+                    .servers
+                    .iter()
+                    .map(|server| server.id.clone())
+                    .collect();
+                cx.layout.organization.move_server(&all, &server_id, delta);
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::MoveDm(channel_id, delta) => {
+                let all: Vec<String> = cx
+                    .client
+                    .state()
+                    .rooms
+                    .iter()
+                    .filter(|room| room.direct)
+                    .map(|room| room.id.clone())
+                    .collect();
+                cx.layout.organization.move_dm(&all, &channel_id, delta);
+                cx.keep("organization", &cx.layout.organization);
+            }
             // Add-server input is still unwired: the page has no server-id source.
             Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
@@ -147,7 +172,12 @@ impl<'a> Page<'a> {
         // Sorting
         parts.push(text("Sorting").size(15).color(theme.text).into());
         parts.push(text("DM sort").size(12).color(theme.muted).into());
-        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread] {
+        for mode in [
+            SortMode::Recent,
+            SortMode::Name,
+            SortMode::Unread,
+            SortMode::Manual,
+        ] {
             let label = format!("{:?}", mode);
             let btn = button(text(label).size(11)).on_press(crate::app::settings(
                 SettingsEvent::Organization(Event::SetDmSort(mode)),
@@ -155,12 +185,60 @@ impl<'a> Page<'a> {
             parts.push(btn.into());
         }
         parts.push(text("Server sort").size(12).color(theme.muted).into());
-        for mode in [SortMode::Recent, SortMode::Name, SortMode::Unread] {
+        for mode in [
+            SortMode::Recent,
+            SortMode::Name,
+            SortMode::Unread,
+            SortMode::Manual,
+        ] {
             let label = format!("{:?}", mode);
             let btn = button(text(label).size(11)).on_press(crate::app::settings(
                 SettingsEvent::Organization(Event::SetServerSort(mode)),
             ));
             parts.push(btn.into());
+        }
+
+        // Manual server order: up/down buttons change the order used by the
+        // Manual sort mode.
+        parts.push(text("Server order").size(15).color(theme.text).into());
+        parts.push(
+            text("Use the arrows to set the manual order of servers and DMs. Choose Manual sort above to use it.")
+                .size(12)
+                .color(theme.muted)
+                .into(),
+        );
+        let server_ids = org.manual_server_ids(&all_server_ids);
+        for (idx, sid) in server_ids.iter().enumerate() {
+            let name = state
+                .servers
+                .iter()
+                .find(|server| &server.id == sid)
+                .map(|server| server.name.clone())
+                .unwrap_or_default();
+            let sid = sid.clone();
+            let mut controls = row![].spacing(4);
+            if idx > 0 {
+                controls =
+                    controls.push(button(text("↑").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveServer(sid.clone(), -1)),
+                    )));
+            }
+            if idx + 1 < server_ids.len() {
+                controls =
+                    controls.push(button(text("↓").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveServer(sid.clone(), 1)),
+                    )));
+            }
+            parts.push(
+                row![
+                    text(format!("{} ({})", name, sid))
+                        .size(13)
+                        .color(theme.text),
+                    controls
+                ]
+                .spacing(6)
+                .into(),
+            );
         }
 
         // Server folders
@@ -178,10 +256,13 @@ impl<'a> Page<'a> {
         ));
         parts.push(demo.into());
 
-        for (idx, fid) in org.folder_order.iter().enumerate() {
+        let mut folder_ids = org.folder_order.clone();
+        let mut folder_rows: Vec<Element<'a, Message>> = Vec::new();
+        for (idx, fid) in folder_ids.iter().enumerate() {
             if let Some(f) = org.folders.get(fid) {
                 let id = fid.clone();
-                parts.push(text(f.name.clone()).size(14).color(theme.text).into());
+                let mut block: Vec<Element<'a, Message>> = Vec::new();
+                block.push(text(f.name.clone()).size(14).color(theme.text).into());
                 // A rename field: editing it renames the folder live.
                 let rid = id.clone();
                 let rename_input = text_input("Rename", &f.name).on_input(move |text| {
@@ -190,7 +271,7 @@ impl<'a> Page<'a> {
                         text,
                     )))
                 });
-                parts.push(row![rename_input].spacing(4).into());
+                block.push(row![rename_input].spacing(4).into());
                 // servers list with remove
                 for sid in &f.server_ids {
                     let sid = sid.clone();
@@ -201,7 +282,7 @@ impl<'a> Page<'a> {
                             sid.clone(),
                         )),
                     ));
-                    parts.push(
+                    block.push(
                         row![text(sid).size(12).color(theme.muted), del]
                             .spacing(6)
                             .into(),
@@ -215,7 +296,7 @@ impl<'a> Page<'a> {
                         let add = button(text("Add").size(11)).on_press(crate::app::settings(
                             SettingsEvent::Organization(Event::AddServerToFolder(fid, sid.clone())),
                         ));
-                        parts.push(
+                        block.push(
                             row![text(sid).size(12).color(theme.muted), add]
                                 .spacing(6)
                                 .into(),
@@ -233,7 +314,7 @@ impl<'a> Page<'a> {
                 } else {
                     None
                 };
-                let down = if idx + 1 < org.folder_order.len() {
+                let down = if idx + 1 < folder_ids.len() {
                     Some(button(text("↓").size(12)).on_press(crate::app::settings(
                         SettingsEvent::Organization(Event::MoveFolder(id.clone(), idx + 1)),
                     )))
@@ -251,17 +332,67 @@ impl<'a> Page<'a> {
                     actions = actions.push(d);
                 }
                 actions = actions.push(del);
-                parts.push(actions.into());
+                block.push(actions.into());
+                // The drag handle sits in the strip the Reorder widget
+                // takes at the start of each row.
+                folder_rows.push(
+                    row![
+                        text("≡").size(14).color(theme.muted),
+                        column(block).spacing(4)
+                    ]
+                    .spacing(6)
+                    .into(),
+                );
             }
         }
+        if folder_rows.len() > 1 {
+            parts.push(
+                text("Drag the handle left of a folder to reorder it.")
+                    .size(12)
+                    .color(theme.muted)
+                    .into(),
+            );
+            let order_ids = std::mem::take(&mut folder_ids);
+            let movable = vec![true; folder_rows.len()];
+            parts.push(
+                Reorder::new(folder_rows, movable, 20.0, move |from, to| {
+                    let id = order_ids.get(from).cloned().unwrap_or_default();
+                    crate::app::settings(SettingsEvent::Organization(Event::MoveFolder(id, to)))
+                })
+                .into(),
+            );
+        } else {
+            parts.extend(folder_rows);
+        }
 
-        // DM pins: list real DMs with Pin/Unpin
+        // DM pins: list real DMs in manual order, with up/down and Pin/Unpin
         parts.push(text("Pinned DMs").size(15).color(theme.text).into());
-        for room in state.rooms.iter().filter(|r| r.direct) {
-            let ch = room.id.clone();
+        let direct_ids: Vec<String> = state
+            .rooms
+            .iter()
+            .filter(|room| room.direct)
+            .map(|room| room.id.clone())
+            .collect();
+        let dm_ids = org.manual_dm_ids(&direct_ids);
+        for (idx, ch) in dm_ids.iter().enumerate() {
+            let Some(room) = state.rooms.iter().find(|room| &room.id == ch) else {
+                continue;
+            };
             let name = room.name.clone();
-            let pinned = org.is_pinned(&ch);
-            let btn = if pinned {
+            let ch = ch.clone();
+            let mut controls = row![].spacing(4);
+            if idx > 0 {
+                controls =
+                    controls.push(button(text("↑").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveDm(ch.clone(), -1)),
+                    )));
+            }
+            if idx + 1 < dm_ids.len() {
+                controls = controls.push(button(text("↓").size(12)).on_press(
+                    crate::app::settings(SettingsEvent::Organization(Event::MoveDm(ch.clone(), 1))),
+                ));
+            }
+            let btn = if org.is_pinned(&ch) {
                 button(text("Unpin").size(12)).on_press(crate::app::settings(
                     SettingsEvent::Organization(Event::UnpinDm(ch.clone())),
                 ))
@@ -270,12 +401,13 @@ impl<'a> Page<'a> {
                     SettingsEvent::Organization(Event::PinDm(ch.clone())),
                 ))
             };
+            controls = controls.push(btn);
             parts.push(
                 row![
                     text(format!("{} ({})", name, ch))
                         .size(13)
                         .color(theme.text),
-                    btn
+                    controls
                 ]
                 .spacing(6)
                 .into(),

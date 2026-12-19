@@ -7,7 +7,9 @@
 dislarp_release_target=${1:?usage: source scripts/release-env TARGET}
 dislarp_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # Widest first: rustc and Clang take the last mapping that matches.
-dislarp_maps=("$HOME=/home" "${CARGO_HOME:-$HOME/.cargo}=/cargo" "$dislarp_root=/dislarp")
+# The target directory is under the root, so map it last: build-script
+# paths in generated code would otherwise keep the target path visible.
+dislarp_maps=("$HOME=/home" "${CARGO_HOME:-$HOME/.cargo}=/cargo" "$dislarp_root=/dislarp" "$dislarp_root/target=/dislarp-target")
 dislarp_rust=()
 dislarp_c=()
 for map in "${dislarp_maps[@]}"; do

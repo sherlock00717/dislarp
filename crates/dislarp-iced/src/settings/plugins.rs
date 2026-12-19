@@ -42,6 +42,13 @@ pub enum Event {
     TranslateDone(Result<String, String>),
     /// Clear Translator's in-memory cache.
     ClearTranslatorCache,
+    /// A per-channel language draft field changed ("channel", "source",
+    /// or "target").
+    TranslatorChannelField(String, String),
+    /// Save the channel id and languages in the draft fields.
+    AddTranslatorChannel,
+    /// Remove a channel's saved languages, by channel id.
+    RemoveTranslatorChannel(String),
     /// Choose the GIF Provider Switcher's provider ("discord", "tenor" or
     /// "giphy").
     GifProviderUse(String),
@@ -310,6 +317,51 @@ impl Settings {
                 dislarp_core::translator::clear_cache();
                 self.plugin_translate_result = None;
                 self.plugin_note = Some("Cleared the translation cache.".to_string());
+            }
+            Event::TranslatorChannelField(which, value) => match which.as_str() {
+                "channel" => self.translator_channel_id = value,
+                "source" => self.translator_channel_source = value,
+                "target" => self.translator_channel_target = value,
+                _ => {}
+            },
+            Event::AddTranslatorChannel => {
+                let channel = self.translator_channel_id.trim().to_string();
+                let target = self.translator_channel_target.trim().to_string();
+                let source = self.translator_channel_source.trim().to_string();
+                if channel.is_empty() || target.is_empty() {
+                    self.plugin_note =
+                        Some("Enter a channel id and a target language.".to_string());
+                } else {
+                    let mut settings = dislarp_core::translator::settings();
+                    settings.channel_languages.insert(
+                        channel,
+                        dislarp_core::translator::ChannelLanguage {
+                            source: if source.is_empty() {
+                                "auto".to_string()
+                            } else {
+                                source
+                            },
+                            target,
+                        },
+                    );
+                    dislarp_core::translator::set(settings.clone());
+                    cx.layout.translator = Some(settings.clone());
+                    cx.keep("translator", &settings);
+                    self.plugin_note = Some("Saved the channel's languages.".to_string());
+                    self.translator_channel_id.clear();
+                    self.translator_channel_target.clear();
+                    self.translator_channel_source.clear();
+                }
+                cx.touch();
+            }
+            Event::RemoveTranslatorChannel(channel) => {
+                let mut settings = dislarp_core::translator::settings();
+                settings.channel_languages.remove(&channel);
+                dislarp_core::translator::set(settings.clone());
+                cx.layout.translator = Some(settings.clone());
+                cx.keep("translator", &settings);
+                self.plugin_note = Some("Removed the channel's languages.".to_string());
+                cx.touch();
             }
             Event::GifProviderUse(provider) => {
                 let Some(provider) = dislarp_core::gif_provider::Provider::from_id(&provider)
@@ -1177,6 +1229,64 @@ impl<'a> Page<'a> {
                         button(text("Clear translation cache").size(12))
                             .on_press(crate::app::settings(SettingsEvent::Plugins(
                                 Event::ClearTranslatorCache,
+                            )))
+                            .into(),
+                    );
+                    // Per-channel languages: saved in layout.json.
+                    parts.push(
+                        text("Per-channel languages")
+                            .size(13)
+                            .color(theme.text)
+                            .into(),
+                    );
+                    parts.push(
+                        text("A channel id with its source (auto if empty) and target. A message or search starting with $fr uses that language for that request.")
+                            .size(12)
+                            .color(theme.muted)
+                            .into(),
+                    );
+                    for (channel, lang) in &settings.channel_languages {
+                        let channel_id = channel.clone();
+                        let remove =
+                            button(text("Remove").size(11)).on_press(crate::app::settings(
+                                SettingsEvent::Plugins(Event::RemoveTranslatorChannel(channel_id)),
+                            ));
+                        parts.push(
+                            row![
+                                text(format!("{} -> {} ({})", lang.source, lang.target, channel))
+                                    .size(12)
+                                    .color(theme.muted),
+                                remove
+                            ]
+                            .spacing(6)
+                            .into(),
+                        );
+                    }
+                    for (placeholder, value, which) in [
+                        ("Channel id", &self.s.translator_channel_id, "channel"),
+                        ("Source (auto)", &self.s.translator_channel_source, "source"),
+                        (
+                            "Target (e.g. en)",
+                            &self.s.translator_channel_target,
+                            "target",
+                        ),
+                    ] {
+                        let which = which.to_string();
+                        parts.push(
+                            text_input(placeholder, value)
+                                .on_input(move |value| {
+                                    crate::app::settings(SettingsEvent::Plugins(
+                                        Event::TranslatorChannelField(which.clone(), value),
+                                    ))
+                                })
+                                .padding(6)
+                                .into(),
+                        );
+                    }
+                    parts.push(
+                        button(text("Add channel languages").size(12))
+                            .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                Event::AddTranslatorChannel,
                             )))
                             .into(),
                     );
