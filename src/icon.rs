@@ -164,15 +164,19 @@ impl Artwork {
     #[cfg(any(target_os = "linux", windows))]
     pub fn window(&self, size: u32) -> Option<Rgba> {
         let svg = include_str!("../assets/icons/app/icon.svg");
+        let small = include_str!("../assets/branding/variants/neon-synthwave/simplified.svg");
         match self {
-            Self::Default => rasterize(svg.as_bytes(), size),
+            Self::Default => rasterize(if size <= 16 { small } else { svg }.as_bytes(), size),
             Self::Theme(theme) => {
-                let svg = svg
+                let base = if size <= 16 { small } else { svg };
+                let svg = base
                     .replace("#ffbf47", &format!("#{:06x}", theme.accent.rgb_part()))
                     .replace("#1d1607", &format!("#{:06x}", theme.on_accent.rgb_part()));
                 rasterize(svg.as_bytes(), size)
             }
-            Self::Variant { full, .. } => rasterize(full.as_bytes(), size),
+            Self::Variant { full, simplified } => {
+                rasterize(if size <= 16 { simplified } else { full }.as_bytes(), size)
+            }
             Self::Custom(image) => Some(rgba(scale(image, size))),
         }
     }
@@ -180,7 +184,10 @@ impl Artwork {
     pub fn tray(&self, size: u32, unread: bool) -> Option<Rgba> {
         match self {
             Self::Default => {
-                let svg = include_str!("../assets/icons/app/icon.svg");
+                let full = include_str!("../assets/icons/app/icon.svg");
+                let small =
+                    include_str!("../assets/branding/variants/neon-synthwave/simplified.svg");
+                let svg = if size <= 16 { small } else { full };
                 let rendered = rasterize(svg.as_bytes(), size)?;
                 let mut pixels =
                     RgbaImage::from_raw(rendered.width, rendered.height, rendered.pixels)?;
@@ -198,7 +205,11 @@ impl Artwork {
                 Some(rgba(pixels))
             }
             Self::Theme(theme) => {
-                let svg = include_str!("../assets/icons/app/icon.svg")
+                let full = include_str!("../assets/icons/app/icon.svg");
+                let small =
+                    include_str!("../assets/branding/variants/neon-synthwave/simplified.svg");
+                let base = if size <= 16 { small } else { full };
+                let svg = base
                     .replace("#ffbf47", &format!("#{:06x}", theme.accent.rgb_part()))
                     .replace("#1d1607", &format!("#{:06x}", theme.on_accent.rgb_part()));
                 let rendered = rasterize(svg.as_bytes(), size)?;
@@ -538,5 +549,26 @@ mod tests {
                 .iter()
                 .any(|pixel| red(pixel))
         );
+    }
+
+    #[test]
+    fn the_16_px_icon_uses_the_simplified_cat_face() {
+        let simplified = include_str!("../assets/branding/variants/neon-synthwave/simplified.svg");
+        let expected = rasterize(simplified.as_bytes(), 16).unwrap();
+        let window = Artwork::Default.window(16).unwrap();
+        assert_eq!((window.width, window.height), (16, 16));
+        assert_eq!(window.pixels, expected.pixels);
+        let tray = Artwork::Default.tray(16, false).unwrap();
+        assert_eq!(tray.pixels, expected.pixels);
+        let variant = Artwork::Variant {
+            full: include_str!("../assets/branding/variants/ocean/icon.svg"),
+            simplified: include_str!("../assets/branding/variants/ocean/simplified.svg"),
+        };
+        let ocean_small = rasterize(
+            include_str!("../assets/branding/variants/ocean/simplified.svg").as_bytes(),
+            16,
+        )
+        .unwrap();
+        assert_eq!(variant.window(16).unwrap().pixels, ocean_small.pixels);
     }
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Draws assets/icons/app/dislarp.ico from assets/icons/app/icon.svg, at each size
 # Windows asks for, from 16 px in the title bar to 256 px in Explorer.
+# The 16 px frame uses the simplified cat face, which stays readable at that size.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work=$(mktemp -d)
@@ -8,7 +9,11 @@ trap 'rm -rf "$work"' EXIT
 sizes=(16 20 24 32 40 48 64 256)
 pictures=()
 for size in "${sizes[@]}"; do
-    magick -background none -density 1200 assets/icons/app/icon.svg -resize "${size}x${size}" "PNG32:$work/$size.png"
+    source=assets/icons/app/icon.svg
+    if [ "$size" -le 16 ]; then
+        source=assets/branding/variants/neon-synthwave/simplified.svg
+    fi
+    magick -background none -density 1200 "$source" -resize "${size}x${size}" "PNG32:$work/$size.png"
     pictures+=("$work/$size.png")
 done
 magick "${pictures[@]}" assets/icons/app/dislarp.ico
