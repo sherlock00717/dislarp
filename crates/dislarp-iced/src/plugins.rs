@@ -251,6 +251,9 @@ mod tests {
         let _guard = TRANSLATOR_TEST_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _start_guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut reg = registry();
         let translator_settings = dislarp_core::translator::Settings {
             endpoint: "https://translate.example.org/translate".into(),
@@ -282,6 +285,9 @@ mod tests {
     #[test]
     fn gif_provider_settings_and_enabled_state_restore() {
         let _guard = GIF_PROVIDER_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _start_guard = crate::tests::APP_START_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut reg = registry();

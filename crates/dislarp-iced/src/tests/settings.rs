@@ -2789,7 +2789,11 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (mut app, folder) = preview();
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
     // The Plugins page is now taller than 2400 px; give this test room for
     // the Translator section and its error line.
@@ -2892,7 +2896,7 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     assert!(shows(&app, "Cleared the translation cache."));
     assert_eq!(dislarp_core::translator::cache_len(), 0);
     // The plugin and its settings come back after a restart.
-    let mut reopened = start(&folder, true);
+    let mut reopened = start_unguarded(&folder, true);
     assert!(reopened.plugins.is_enabled("translator"));
     let restored = reopened
         .layout
@@ -2914,7 +2918,11 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
     let _guard = crate::plugins::GIF_PROVIDER_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let (mut app, folder) = preview();
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
     // Off by default; enabling asks for consent and discloses what is sent.
     interact(&mut app, |ui| {
@@ -3017,7 +3025,7 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
         ui.typewrite("user-supplied-key");
     });
     assert!(shows(&app, "Current GIF provider: Tenor"));
-    let mut reopened = start(&folder, true);
+    let mut reopened = start_unguarded(&folder, true);
     assert!(reopened.plugins.is_enabled("gif-provider-switcher"));
     let restored = reopened
         .layout
@@ -3344,8 +3352,12 @@ fn translator_does_not_translate_without_consent() {
     let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     dislarp_core::translator::clear_cache();
-    let (mut app, _folder) = preview();
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
     dislarp_core::translator::set_enabled(false);
     assert!(!app.plugins.is_enabled("translator"));
