@@ -112,7 +112,7 @@ microphone/Discord account, a network provider or a Windows machine are in
 | Plugin system v1: import, preview, confirm, remove, hardening, online fetch (HTTPS + SHA-256), no code execution | DONE-VERIFIED | import_pack_str:382, import_pack_file:397, import_pack_bytes:413; remove_pack tests at plugins.rs:1745; serde deny_unknown_fields; fetch_plugin_pack, fetch_plugin_pack_index, verify_pack_sha256, fetch_plugin_pack_entry requires sha256; no code execution per DECISIONS | Live network fetch UI needs owner test |
 | Built-in plugin registry statuses (12 plugins: 9 implemented, 3 planned) | DONE-VERIFIED | crates/dislarp-core/src/plugins.rs manifests: ClearURLs, send-stickers-as-links, direct-file-download, message-logger, translator, gif-provider-switcher, voice-messages, fake-nitro, fake-profile-themes are implemented; embed-more-images, better-chat-names, staff-tag are planned (`implemented: false`); plugins core tests pass (48) | 3 planned plugins are NOT STARTED (embed-more-images, better-chat-names, staff-tag) |
 | Built-in plugin behaviors: ClearURLs, direct-file-download, message-logger, send-stickers-as-links, fake-nitro, fake-profile-themes | DONE-VERIFIED | Core logic/settings tests and options handling in crates/dislarp-core/src/plugins.rs; RISKY warning gate in settings/mod.rs:769 and settings/plugins.rs:126-136; no real Discord posting run here | Real Discord side effects need owner test with a test account |
-| Translator plugin (explicit translate box) | PARTIAL | Plugin module, settings and validation/tests exist; explicit box, per-channel languages, `$xx` prefix, per-message menu Translate (result banner), `$xx` search translation; core translator tests (12) and settings tests pass | No real provider API call run; search translation only through a `$xx` prefix |
+| Translator plugin (explicit translate box) | PARTIAL | Plugin module, settings and validation/tests exist; explicit box, per-channel languages, `$xx` prefix, per-message menu Translate (result banner), `$xx` search translation; consent gating checked on every send path and stale TranslateSubmit is refused; core translator tests (12) and settings tests pass | No real provider API call run; search translation only through a `$xx` prefix; no automatic translation (per-channel or other) exists |
 | GIF Provider Switcher | PARTIAL | Plugin module/settings and tests exist; docs/PROGRESS.md records implemented status | Real Tenor/Giphy API call and GIF picking need owner network test |
 | Voice Messages | PARTIAL | Voice recorder widget wired (crates/dislarp-iced/src/voice_recorder.rs, Recording::start in composer.rs:271); mic button only when plugin on and conversation allows attachments; test voice_message_button_is_hidden_without_attach_permission passes; Ogg mux fixed and `prepared_ogg_is_readable_by_an_independent_reader` passes with `opusinfo` and `ffprobe`; fake-Discord `sends_a_voice_message_upload_and_posts_it` passes | Real microphone capture and real Discord upload need owner test in MANUAL-TEST |
 | RISKY plugins (send-stickers-as-links, fake-nitro, fake-profile-themes): off by default, warning dialog | DONE-VERIFIED | All three off by default (registry tests); warning text settings/mod.rs:769; enabling gated on acknowledgement settings/plugins.rs:126-136 | Account-ban risk remains if owner enables them |
@@ -145,48 +145,64 @@ motion sync with the computer setting, and Windows ZIP runtime checks.
 
 ## Risks and open problems (ranked)
 
-- BLOCKER: Linux visual verification not done (no compositor here). User
+- BLOCKER: Linux visual verification not done (no compositor run here). User
   impact: UI appearance and static fallback unverified. Suggested fix: owner
-  runs docs/MANUAL-TEST.md on Linux; effort L.
+  runs docs/MANUAL-TEST.md on Linux.
 - HIGH: Windows runtime verification blocked (exe cross-built, not run). User
   impact: no Windows run evidence. Suggested fix: owner runs MANUAL-TEST.md
-  on Windows; effort M.
-- HIGH: Message-level Translator integration not started. User impact: no
-  per-message/search translation. Suggested fix: design provider strategy;
-  effort L.
-- HIGH: Signing private keys were generated without a passphrase in this
-  non-interactive environment; owner must protect them and add the nightly
-  secret to CI. User impact: release signing cannot be trusted if keys leak.
-  Suggested fix: move keys to secure storage and set repository secrets;
-  effort S.
-- MEDIUM: Full `icon.svg` is not legible at 16 px (noisy mosaic); simplified
-  runtime variants are legible. User impact: tiny full-icon renders unclear.
-  Suggested fix: make 16 px use the simplified cat; effort S.
-- MEDIUM: Windows exe still contains a build-dir string
-  `/dislarp/target/x86_64-pc-windows-msvc/release/build/glutin_wgl_sys/.../wgl_extra_bindings.rs`
-  (no `/home/` or real `/nix/store/` paths). User impact: build path detail
-  leaks; not a home path. Suggested fix: remap the target path in
-  `scripts/release-env` and rebuild; effort S.
-- MEDIUM: Manual reorder of DMs/servers and folder drag/reorder are not
-  implemented; the Manual sort option is hidden. User impact: manual order
-  cannot be changed. Suggested fix: add up/down reorder; effort M.
-- LOW: Folder drag/reorder unsupported (channels can be dragged among
-  themselves and over folders). Suggested fix: folder drag; effort M.
-- LOW: Known upstream test failure (stream_audio...). User impact: one
-  upstream test fails. Suggested fix: upstream change; effort L.
+  on Windows.
+- MEDIUM: Signing private keys still have no passphrase (non-interactive
+  environment); owner must set one with `minisign -C` and add the nightly
+  secret to CI. Steps: `docs/RELEASE.md`.
+- MEDIUM: Windows exe still contains a remapped target-dir string
+  `/dislarp-target/x86_64-pc-windows-msvc/release/build/glutin_wgl_sys/.../wgl_extra_bindings.rs`
+  (no `/home/` or real `/nix/store/` paths).
+- LOW: Known upstream test failure (stream_audio...); tracked in
+  `docs/UPSTREAM-ISSUES.md`.
+- Message-level Translator is partial: explicit translate box, message-menu
+  Translate, `$xx` search prefix and per-channel languages exist; automatic
+  translation (including per-channel) is NOT built, so text is never sent
+  without a user action, and each action is gated on plugin consent. Real
+  provider calls need owner tests.
+- Manual sort/reorder and the 16 px simplified icons are implemented;
+  drag behavior and desktop icon appearance still need a visual check.
 - Risks: Risky plugins can break Discord ToS (warning dialog exists);
   legacy data dir migration is best-effort and could lose data if migration
   fails; background video CPU use is unmeasured in headless mode; no crash
   found in changed code (clippy clean).
 
+## Not built
+
+These are not implemented, are not verified, and are not counted as done:
+
+- **BetterAnimations**: not a plugin. Its behavior is covered by
+  Settings > Accessibility (Enable Reduced Motion, animation choices, Sync
+  with computer setting); removed from the planned plugin list.
+- **EmbedMoreImages**: planned plugin (`implemented: false`), deferred. The
+  app embeds PNG, JPEG and GIF; extra formats (APNG, WebP, AVIF, BMP, ICO,
+  CUR, jfif) were not added; niche value.
+- **BetterChatNames**: planned plugin (`implemented: false`), deferred.
+  Cosmetic only; channel names show as Discord sends them.
+- **StaffTag**: planned plugin (`implemented: false`), deferred. The
+  timeline has no role ids or role-to-permission map to find staff by.
+
 ## Progress numbers
 
-Counts by ledger row (32 rows):
-- DONE-VERIFIED: 17
-- PARTIAL: 11
-- NOT STARTED: 1 (message-level Translator integration)
-- NEEDS-OWNER-TEST: 2 (Windows runtime; owner-only runtime checks)
+Counts by ledger row (34 rows):
+- DONE-VERIFIED: 18
+- PARTIAL: 12
+- NEEDS-OWNER-TEST: 3 (Windows runtime; owner-only runtime checks; signing
+  keys without a passphrase)
 - BLOCKED: 1 (Linux visual verification)
+- NOT STARTED: 0 ledger rows; the four "Not built" items above (and the
+  planned plugins) are not counted as done.
 - BROKEN: 0 (the known upstream test failure is pre-existing, not a broken
-  item; planned plugins embed-more-images, better-chat-names, staff-tag are
-  NOT STARTED inside the built-in plugin registry row)
+  item).
+
+## Full check after this update
+
+`scripts/check` (debug) on the committed tree: fmt rc=0, doc-links rc=0,
+clippy rc=0, test rc=101 (only
+`tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+failed), build rc=0, smoke rc=0. Test totals: 2400 passed, 1 failed,
+142 ignored (previous report: 2394 passed, 1 failed, 142 ignored).

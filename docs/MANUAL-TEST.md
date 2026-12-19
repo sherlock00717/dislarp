@@ -25,7 +25,11 @@ The automated suite (`scripts/check`) covers:
   drag handle for local folders uses the same reorder widget as a server's
   roles.
 - Translator core: `$xx` prefixes, per-channel languages and the channel
-  aware translate function are tested in `dislarp_core::translator`.
+  aware translate function are tested in `dislarp_core::translator`. The
+  iced test `translator_does_not_translate_without_consent` checks that a
+  stale Translate action is refused while the plugin is off, and
+  `translator_plugin_consent_saved_settings_and_visible_errors` checks the
+  consent dialog.
 - Release URL and signing-key audit and 16 px SVG render check: see
   `docs/RELEASE-AUDIT.md`.
 - Windows executable build and smoke check (not run on Windows).
@@ -161,17 +165,26 @@ listed in `docs/PLUGINS-AUDIT.md`:
    own messages`) and check the effect; enter your test user/channel/server
    IDs in the three ignore fields; click **Clear kept messages** and check
    the note. Nothing leaves the machine.
-8. **Translator**: enable with consent. Enter an HTTPS endpoint, API key,
-   source `auto`, target `en`, timeout `10`, max chars `500`. Click
+8. **Translator**: consent comes first. While Translator is off: a
+   message's menu has no **Translate** row, searching for `$fr hello`
+   searches the typed text without translating it, and the translate box is
+   hidden with the note to enable the plugin. Click the **Translator**
+   switch: the **Enable Translator?** dialog appears; click **Cancel** and
+   confirm the plugin stays off and nothing is sent. Click the switch again,
+   read the disclosure and click **Enable**. Enter an HTTPS endpoint, API
+   key, source `auto`, target `en`, timeout `10`, max chars `500`. Click
    **Clear translation cache** and see its note. When on, type text in
    **Text to translate** and click **Translate**: a result or a clear error
-   appears. With the plugin off, the translate box is hidden and the note
-   says to enable the plugin. Under **Per-channel languages**, enter a
-   channel id, source (or leave empty for auto) and target, then click
-   **Add channel languages**; **Remove** deletes it. With the plugin on,
-   open a message's menu and click **Translate**: the result or error shows
-   as a banner. Search for `$fr hello`: the query is translated to French
-   first, then searched. A real provider call is NEEDS-OWNER-TEST.
+   appears. Under **Per-channel languages**, enter a channel id, source (or
+   leave empty for auto) and target, then click **Add channel languages**;
+   **Remove** deletes it. With the plugin on, open a message's menu and
+   click **Translate**: the result or error shows as a banner. Search for
+   `$fr hello`: the query is translated to French first, then searched.
+   Note: there is no automatic translation (per-channel or other). Saved
+   per-channel languages only choose the source and target when you use the
+   message-menu **Translate** row or a `$fr`-style search prefix, and both
+   require the plugin to be enabled through the consent dialog. A real
+   provider call is NEEDS-OWNER-TEST.
 9. **GIF Provider Switcher**: enable with consent. Click **Use Tenor**, enter
    your Tenor API key and a timeout; open the GIF picker and confirm Tenor
    results load over HTTPS. Repeat for **Use Giphy**; click **Use Discord**
@@ -327,7 +340,9 @@ Linux section 3:
 - Each plugin switch and its sub-controls from `docs/PLUGINS-AUDIT.md`:
   ClearURLs, Direct File Download, Message Logger, Translator, GIF Provider
   Switcher, Voice Messages, Send Stickers As Links, FakeNitro,
-  FakeProfileThemes.
+  FakeProfileThemes. For Translator, also run the consent checks in Linux
+  3.8: no **Translate** row, no translated `$fr` search, and no translate box
+  while the plugin is off; **Cancel** on the consent dialog keeps it off.
 - Planned list has only `Embed More Images`, `Better Chat Names`,
   `Staff Tag`; no **Read All Notifications Button**, no **Better
   Animations**.

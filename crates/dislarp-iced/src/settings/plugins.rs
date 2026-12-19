@@ -286,6 +286,16 @@ impl Settings {
                 self.plugin_translate_input = value;
             }
             Event::TranslateSubmit => {
+                // Consent comes first: the translate box and the message
+                // menu's Translate row only show while the plugin is on,
+                // but a stale action must not send text either.
+                if !dislarp_core::translator::enabled() {
+                    self.plugin_translate_result = None;
+                    self.plugin_translate_error =
+                        Some("Enable the Translator plugin to translate messages.".to_string());
+                    cx.touch();
+                    return Task::none();
+                }
                 let text = self.plugin_translate_input.clone();
                 let settings = dislarp_core::translator::settings();
                 self.plugin_translate_result = None;

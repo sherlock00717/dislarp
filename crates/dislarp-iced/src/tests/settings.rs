@@ -3337,6 +3337,43 @@ fn manual_sort_is_offered_with_reorder() {
 
 /// The manual order moves a server and a DM up and down and is kept in
 /// layout.json.
+/// Without consent the Translator never sends text: the box is hidden and a
+/// stale Translate action is refused before any request is made.
+#[test]
+fn translator_does_not_translate_without_consent() {
+    let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::translator::clear_cache();
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    dislarp_core::translator::set_enabled(false);
+    assert!(!app.plugins.is_enabled("translator"));
+    // Valid settings alone are not enough: consent still has to be given.
+    dislarp_core::translator::set(dislarp_core::translator::Settings {
+        endpoint: "https://translate.example.org/translate".into(),
+        api_key: "user-supplied-key".into(),
+        ..dislarp_core::translator::Settings::default()
+    });
+    assert!(!shows(&app, "Text to translate"));
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::TranslatorInput("Hello".into()),
+    )));
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::TranslateSubmit,
+    )));
+    let settings = app.win.settings.get().expect("Settings");
+    assert_eq!(
+        settings.plugin_translate_error.as_deref(),
+        Some("Enable the Translator plugin to translate messages.")
+    );
+    assert!(settings.plugin_translate_result.is_none());
+    assert_eq!(dislarp_core::translator::cache_len(), 0);
+    dislarp_core::translator::set(dislarp_core::translator::Settings::default());
+    dislarp_core::translator::set_enabled(false);
+    dislarp_core::translator::clear_cache();
+}
+
 #[test]
 fn manual_reorder_moves_servers_and_dms() {
     let (mut app, folder) = preview();

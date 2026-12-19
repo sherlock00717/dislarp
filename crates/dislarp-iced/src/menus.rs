@@ -1157,6 +1157,12 @@ pub fn act(
             Task::batch([iced::clipboard::write(body), focus])
         }
         MenuAct::Translate => {
+            if !dislarp_core::translator::enabled() {
+                app.client.dispatch(Action::Notice(
+                    "Enable the Translator plugin to translate messages.".into(),
+                ));
+                return Task::batch([app.sync(), focus]);
+            }
             let Some(message) = app.client.state().message(&item) else {
                 return focus;
             };
