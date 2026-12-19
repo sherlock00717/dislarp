@@ -19,7 +19,7 @@ use iced::{
 use super::{Drop, Event as SettingsEvent, Page, Section, Settings, theme_marketplace};
 use crate::{
     app::Message,
-    controls::{self, Item, Kind, Light, action, lights, placed},
+    controls::{self, Item, Kind, Light, action, choices, lights, placed},
     ctx::{Cx, Pref as Shown, Request},
     elide::elide,
     fonts::{BOLD, MEDIUM},
@@ -199,6 +199,7 @@ pub enum Event {
     TurnOff,
     Revert,
     Performance(i32),
+    AnimationSpeed(i32),
     ReduceMotion(bool),
     ReadableText(bool),
     ThemeOption(String, String, serde_json::Value),
@@ -343,6 +344,22 @@ impl Settings {
                 cx.themes
                     .motion_changed(performance, cx.layout.reduced_motion());
                 cx.request(Request::Changed(Shown::Theme));
+            }
+            Event::AnimationSpeed(index) => {
+                let speed = crate::layout::AnimationSpeed::from_index(index);
+                cx.layout.animation_speed = speed;
+                cx.keep("animation_speed", speed);
+                let performance = speed.performance();
+                cx.layout.theme_performance = performance;
+                cx.keep("theme_performance", performance);
+                let reduced = cx.layout.reduced_motion();
+                if cx.layout.animate_stilled != reduced {
+                    cx.layout.animate_stilled = reduced;
+                    cx.keep("animate_stilled", reduced);
+                }
+                cx.themes.motion_changed(performance, reduced);
+                cx.request(Request::Changed(Shown::Theme));
+                cx.touch();
             }
             Event::ReduceMotion(on) => super::pages::choose_reduced_motion(cx, on),
             Event::ReadableText(on) => {
@@ -1160,9 +1177,35 @@ impl<'a> Page<'a> {
                 )
             },
         );
+        let speed = crate::layout::AnimationSpeed::ALL
+            .iter()
+            .position(|s| *s == self.cx.layout.animation_speed)
+            .unwrap_or(2);
+        let reduced = self.cx.layout.reduced_motion();
+        let speed_names =
+            crate::layout::AnimationSpeed::ALL.map(crate::layout::AnimationSpeed::name);
+        let animations = form::group([
+            form::heading(theme, "ANIMATIONS"),
+            choices(
+                theme,
+                &speed_names,
+                speed,
+                |index| theme_message(Event::AnimationSpeed(index as i32)),
+            ),
+            switch(
+                "Enable Reduced Motion",
+                reduced,
+                Some(theme_message(Event::ReduceMotion(!reduced))),
+            )
+            .description(
+                "Default on when your desktop reports reduced motion. On, theme animations, GIFs, emoji and stickers hold still.",
+            )
+            .view(self.cx.look),
+        ]);
         let mut head = vec![form::title(theme, "Appearance")];
         head.extend(self.theme_note());
         head.extend([
+            animations,
             form::group([
                 form::beside(form::heading(theme, "THEME"), actions),
                 filter_bar,

@@ -456,11 +456,9 @@ impl App {
         } else {
             iced::system::theme().map(Message::SystemTheme)
         };
-        let motion = if app.layout.sync_reduced_motion {
-            crate::shell::read_system_motion()
-        } else {
-            Task::none()
-        };
+        // Read the desktop's reduced motion so Reduce Motion can default on
+        // when it reports reduced motion, even before Sync is chosen.
+        let motion = crate::shell::read_system_motion();
         (
             app,
             Task::batch([sync, frames, focus, away, talk, system_theme, motion]),

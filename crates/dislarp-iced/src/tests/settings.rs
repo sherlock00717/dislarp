@@ -2093,6 +2093,71 @@ fn accessibility_keeps_scroll_speed() {
     assert_eq!(start(&folder, true).layout.prefs.scroll_speed(), 300);
 }
 
+/// Settings > Appearance > Animations has speed Off/Reduced/Normal/Lively
+/// and a Reduce Motion switch. Speed maps to theme performance and stills
+/// GIFs when Off; choices persist; the OS can default Reduce Motion on.
+#[test]
+fn appearance_animations_speed_and_reduce_motion_persist_and_follow_os() {
+    use crate::layout::AnimationSpeed;
+    use dislarp_core::themes::Performance;
+    let (mut app, folder) = preview();
+    app.layout.prefs.animate = crate::layout::Animate::Always;
+    open(&mut app, Section::Appearance);
+    assert!(shows(&app, "ANIMATIONS"));
+    interact(&mut app, |ui| {
+        ui.click("Lively").expect("the Lively speed");
+    });
+    assert_eq!(app.layout.animation_speed, AnimationSpeed::Lively);
+    assert_eq!(app.layout.theme_performance, Performance::Full);
+    assert_eq!(stored(&folder)["animation_speed"], "lively");
+    interact(&mut app, |ui| {
+        ui.click("Reduced").expect("the Reduced speed");
+    });
+    assert_eq!(app.layout.animation_speed, AnimationSpeed::Reduced);
+    assert_eq!(app.layout.theme_performance, Performance::Light);
+    assert!(!app.layout.reduced_motion());
+    interact(&mut app, |ui| {
+        ui.click("Off").expect("the Off speed");
+    });
+    assert!(app.layout.reduced_motion(), "Off stills animations");
+    assert_eq!(app.layout.animate(), crate::layout::Animate::Never);
+    // Turning Reduce Motion back on/off leaves Off.
+    interact(&mut app, |ui| {
+        ui.click("Enable Reduced Motion")
+            .expect("the Reduce Motion switch");
+    });
+    assert_eq!(app.layout.animation_speed, AnimationSpeed::Normal);
+    assert!(!app.layout.reduced_motion());
+    assert_eq!(stored(&folder)["animation_speed"], "normal");
+    let reopened = start(&folder, true);
+    assert_eq!(reopened.layout.animation_speed, AnimationSpeed::Normal);
+    assert_eq!(reopened.layout.theme_performance, Performance::Balanced);
+    // A fresh layout follows an OS that reports reduced motion, until the
+    // person chooses for themselves.
+    let fresh = tempfile::tempdir_in(local()).expect("fresh folder");
+    let mut os = start(&fresh, true);
+    assert!(!os.layout.reduced_motion());
+    let _ = os.update(Message::Shell(crate::shell::Event::SystemMotion(Some(
+        true,
+    ))));
+    assert!(os.layout.reduced_motion(), "OS reduced motion defaults on");
+    assert_eq!(stored(&fresh)["reduce_motion"], true);
+    let _ = os.update(Message::Shell(crate::shell::Event::SystemMotion(Some(
+        false,
+    ))));
+    assert!(os.layout.reduced_motion(), "the person's default stays on");
+    open(&mut os, Section::Appearance);
+    interact(&mut os, |ui| {
+        ui.click("Enable Reduced Motion")
+            .expect("the Reduce Motion switch");
+    });
+    assert!(!os.layout.reduced_motion());
+    let _ = os.update(Message::Shell(crate::shell::Event::SystemMotion(Some(
+        true,
+    ))));
+    assert!(!os.layout.reduced_motion(), "an explicit choice is kept");
+}
+
 /// Enable Reduced Motion stills GIFs, emoji and stickers as Discord's
 /// client does, until they're chosen again; off, they play as chosen.
 /// Synced to the desktop, the desktop's wish decides, and unsyncing keeps
@@ -2546,7 +2611,7 @@ fn local_folder_and_pin_actions_stay_local_and_never_change_discord_folders() {
     ));
     assert!(shows(
         &app,
-        "The server rail's folders are Discord's own; dragging servers there changes Discord, not these local folders."
+        "Local folders appear on the server rail as local:<id> and are dragged there without changing Discord's folders. Empty names and names over 64 characters are refused."
     ));
     let discord_before: Vec<_> = app
         .client
@@ -2624,6 +2689,212 @@ fn local_folder_and_pin_actions_stay_local_and_never_change_discord_folders() {
         1,
         "the local pin comes back after a restart"
     );
+}
+
+/// Local folders appear on the rail as local:<id>, follow the folder sort,
+/// open to show their servers, and leave servers outside twice never.
+#[test]
+fn local_folders_show_on_rail_follow_sort_and_menus_offer_local_actions() {
+    use crate::menus::LocalAct;
+    use crate::settings::organization::Event as Org;
+    use dislarp_core::organization::SortMode;
+    let (mut app, folder) = preview();
+    let server = app
+        .client
+        .state()
+        .servers
+        .first()
+        .expect("preview server")
+        .clone();
+    let server_id = server.id.clone();
+    open(&mut app, Section::Organization);
+    let event = |e| crate::app::settings(Event::Organization(e));
+    let _ = app.update(event(Org::CreateFolder));
+    let _ = app.update(event(Org::CreateFolder));
+    let _ = app.update(event(Org::RenameFolder("folder-1".into(), "Zeta".into())));
+    let _ = app.update(event(Org::RenameFolder("folder-2".into(), "Alpha".into())));
+    let _ = app.update(event(Org::AddServerToFolder(
+        "folder-1".into(),
+        server_id.clone(),
+    )));
+    let _ = app.update(event(Org::SetFolderColor(
+        "folder-1".into(),
+        Some(0xed4245),
+    )));
+    let _ = app.update(event(Org::SetFolderSort(SortMode::Name)));
+    let open_folders = std::collections::BTreeSet::from(["local:folder-1".to_owned()]);
+    let items = crate::rail::rail(app.client.state(), &open_folders, &app.layout.organization);
+    let folders: Vec<_> = items
+        .iter()
+        .filter(|item| item.id.starts_with("local:"))
+        .collect();
+    assert_eq!(folders.len(), 2);
+    assert_eq!(
+        folders.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
+        ["local:folder-2", "local:folder-1"],
+        "Name sort puts Alpha before Zeta"
+    );
+    let zeta = folders.iter().find(|f| f.id == "local:folder-1").unwrap();
+    assert!(
+        matches!(zeta.kind, crate::rail::Kind::Folder { tint: 0xed4245, .. }),
+        "the local colour tints the folder"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item.id == server_id
+                && matches!(item.kind, crate::rail::Kind::Nested { .. })),
+        "the open folder shows its server nested"
+    );
+    assert_eq!(
+        items.iter().filter(|item| item.id == server_id).count(),
+        1,
+        "the server is shown once, not also at the top"
+    );
+    // Manual order keeps folder_order.
+    let _ = app.update(event(Org::SetFolderSort(SortMode::Manual)));
+    let items = crate::rail::rail(app.client.state(), &open_folders, &app.layout.organization);
+    let manual: Vec<_> = items
+        .iter()
+        .filter(|item| item.id.starts_with("local:"))
+        .map(|item| item.id.as_str())
+        .collect();
+    assert_eq!(manual, ["local:folder-1", "local:folder-2"]);
+
+    // The local folder menu offers all local folder actions.
+    let _ = crate::place_menus::open_place_menu(
+        &mut app,
+        "local:folder-1",
+        Point::new(10.0, 10.0),
+        false,
+    );
+    let labels: Vec<_> = app
+        .win
+        .menu
+        .as_ref()
+        .expect("local folder menu")
+        .rows
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect();
+    assert!(labels.iter().any(|l| l == "Create folder"));
+    assert!(labels.iter().any(|l| l == "Rename folder…"));
+    assert!(labels.iter().any(|l| l == "Folder color"));
+    assert!(labels.iter().any(|l| l == "Delete folder"));
+    let _ = crate::place_menus::choose_local(
+        &mut app,
+        LocalAct::ColorFolder(Some(0x57f287)),
+        "local:folder-1",
+        "",
+    );
+    assert_eq!(
+        app.layout.organization.folders["folder-1"].color,
+        Some(0x57f287)
+    );
+
+    // A server's menu offers local folder creation and adding/removing.
+    let _ =
+        crate::place_menus::open_place_menu(&mut app, &server_id, Point::new(10.0, 10.0), false);
+    let rows = &app.win.menu.as_ref().expect("server menu").rows;
+    assert!(rows.iter().any(|r| r.label == "Create local folder"));
+    assert!(rows.iter().any(|r| r.label == "Add to local folder"));
+    assert!(rows.iter().any(|r| r.label == "Remove from local folder"));
+
+    // Local channel pins show at the top under the pinned heading.
+    let room = server
+        .channels
+        .iter()
+        .find_map(|id| app.client.state().rooms.iter().find(|r| &r.id == id))
+        .cloned()
+        .expect("a preview channel");
+    let _ = crate::place_menus::choose_local(&mut app, LocalAct::PinChannel, &room.id, "");
+    assert!(app.layout.organization.is_channel_pinned(&room.id));
+    let room2 = server
+        .channels
+        .iter()
+        .filter(|id| **id != room.id)
+        .find_map(|id| app.client.state().rooms.iter().find(|r| &r.id == id))
+        .cloned();
+    if let Some(room2) = &room2 {
+        let _ = crate::place_menus::choose_local(&mut app, LocalAct::PinChannel, &room2.id, "");
+    }
+    let rows = crate::sidebar::sidebar_in(
+        app.client.state(),
+        &dislarp_core::application::Navigation::Server(server_id.clone()),
+        &[],
+        &Default::default(),
+        "",
+        true,
+        &app.layout.organization,
+    );
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, crate::sidebar::SideRow::Pinned))
+    );
+    let _ = crate::place_menus::open_place_menu(&mut app, &room.id, Point::new(10.0, 10.0), false);
+    let labels: Vec<_> = app
+        .win
+        .menu
+        .as_ref()
+        .expect("channel menu")
+        .rows
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect();
+    assert!(labels.iter().any(|l| l == "Unpin channel locally"));
+    if room2.is_some() {
+        assert!(labels.iter().any(|l| l == "Move pinned channel down"));
+    }
+    let _ = crate::place_menus::choose_local(&mut app, LocalAct::UnpinChannel, &room.id, "");
+    assert!(!app.layout.organization.is_channel_pinned(&room.id));
+    let _ = crate::place_menus::choose_local(&mut app, LocalAct::PinChannel, &room.id, "");
+    if room2.is_some() {
+        let _ =
+            crate::place_menus::choose_local(&mut app, LocalAct::MoveChannelPinUp, &room.id, "");
+        assert_eq!(app.layout.organization.channel_pins[0], room.id);
+    }
+
+    // A DM's menu pins and unpins it locally.
+    let dm = app
+        .client
+        .state()
+        .rooms
+        .iter()
+        .find(|room| room.direct && !room.request)
+        .cloned()
+        .expect("a preview DM");
+    let _ = crate::place_menus::choose_local(&mut app, LocalAct::PinDm, &dm.id, "");
+    assert!(app.layout.organization.is_pinned(&dm.id));
+    let _ = crate::place_menus::open_place_menu(&mut app, &dm.id, Point::new(10.0, 10.0), false);
+    let labels: Vec<_> = app
+        .win
+        .menu
+        .as_ref()
+        .expect("DM menu")
+        .rows
+        .iter()
+        .map(|row| row.label.to_string())
+        .collect();
+    assert!(labels.iter().any(|l| l == "Unpin DM"));
+
+    // Everything came back after a restart.
+    let saved = stored(&folder);
+    assert_eq!(saved["organization"]["folder_sort"], "Manual");
+    assert!(
+        saved["organization"]["channel_pins"]
+            .as_array()
+            .is_some_and(|pins| pins.iter().any(|pin| pin == room.id.as_str())),
+        "the channel pin is saved in layout.json"
+    );
+    let mut reopened = start(&folder, true);
+    let org = &reopened.layout.organization;
+    assert_eq!(org.folders["folder-1"].color, Some(0x57f287));
+    assert_eq!(org.folder_sort, SortMode::Manual);
+    assert!(org.is_channel_pinned(&room.id));
+    assert!(org.is_pinned(&dm.id));
+    open(&mut reopened, Section::Organization);
+    let _ = reopened.update(event(Org::SetFolderSort(SortMode::Unread)));
+    assert_eq!(reopened.layout.organization.folder_sort, SortMode::Unread);
 }
 
 /// Enabling a risky plugin asks first: the warning dialog states the Discord

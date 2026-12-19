@@ -16,13 +16,16 @@ use iced::{Point, Task, widget::operation};
 use crate::{
     app::{App, Message, NOBODY},
     controls::Check,
-    menus::{Context, Menu, MenuAct, MenuRow},
+    menus::{Context, LocalAct, Menu, MenuAct, MenuRow},
     pictures::Icon,
 };
 
 /// Opens the menu of the place `id` at `at`: the server's header menu
 /// when `header`.
 pub fn open_place_menu(app: &mut App, id: &str, at: Point, header: bool) -> Task<Message> {
+    if let Some(folder) = id.strip_prefix("local:") {
+        return local_folder_menu(app, folder, id, at);
+    }
     let core = &app.client.app;
     let choices = if header {
         core.header_choices(id)
@@ -206,6 +209,11 @@ fn place_menu(
     if folder && !header {
         rows.extend(folder_rows(app, id, &folder_known, twelve));
     }
+    if server && !header {
+        rows.extend(local_server_rows(app, id));
+    } else if !server && !folder && !category {
+        rows.extend(local_place_rows(app, id));
+    }
     if rows.is_empty() {
         return Task::none();
     }
@@ -215,6 +223,283 @@ fn place_menu(
         ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
     });
     operation::focus(NOBODY)
+}
+
+/// Colours a local folder can take, as 0xRRGGBB.
+const FOLDER_COLORS: [(&str, u32); 8] = [
+    ("Blurple", 0x5865f2),
+    ("Red", 0xed4245),
+    ("Orange", 0xfaa61a),
+    ("Yellow", 0xfee75c),
+    ("Green", 0x57f287),
+    ("Blue", 0x3498db),
+    ("Pink", 0xeb459e),
+    ("Grey", 0x95a5a6),
+];
+
+/// A local folder's own menu: create, rename, colour, delete.
+fn local_folder_menu(app: &mut App, folder: &str, place: &str, at: Point) -> Task<Message> {
+    let Some(entry) = app.layout.organization.folders.get(folder) else {
+        return Task::none();
+    };
+    let current = entry.color;
+    let colors: Vec<MenuRow> = std::iter::once(("Default", None))
+        .chain(
+            FOLDER_COLORS
+                .iter()
+                .map(|(name, color)| (*name, Some(*color))),
+        )
+        .map(|(name, color)| MenuRow {
+            check: if current == color || (current.is_none() && color.is_none()) {
+                Check::Current
+            } else {
+                Check::None
+            },
+            ..MenuRow::plain(MenuAct::Local(LocalAct::ColorFolder(color)), name)
+        })
+        .collect();
+    let rows = vec![
+        MenuRow {
+            icon: Some(Icon::FolderPlus),
+            ..MenuRow::plain(MenuAct::Local(LocalAct::CreateFolder), "Create folder")
+        },
+        MenuRow {
+            icon: Some(Icon::Pencil),
+            separated: true,
+            ..MenuRow::plain(MenuAct::Local(LocalAct::RenameFolder), "Rename folder…")
+        },
+        MenuRow {
+            icon: Some(Icon::Brush),
+            submenu: colors,
+            ..MenuRow::plain(MenuAct::Event, "Folder color")
+        },
+        MenuRow {
+            icon: Some(Icon::Trash),
+            danger: true,
+            separated: true,
+            ..MenuRow::plain(MenuAct::Local(LocalAct::DeleteFolder), "Delete folder")
+        },
+    ];
+    app.win.menu = Some(Menu {
+        place: Some(place.to_owned()),
+        ..Menu::new(at, rows).width(crate::menus::FIELD_WIDTH)
+    });
+    operation::focus(NOBODY)
+}
+
+/// A server's local folder rows: create one, add it to one, remove it.
+fn local_server_rows(app: &App, server: &str) -> Vec<MenuRow> {
+    let org = &app.layout.organization;
+    let folders: Vec<MenuRow> = org
+        .folder_order
+        .iter()
+        .filter(|id| org.folders.contains_key(*id))
+        .map(|id| MenuRow {
+            ..MenuRow::plain(
+                MenuAct::Local(LocalAct::AddToFolder),
+                org.folders[id].name.clone(),
+            )
+            .key(id.clone())
+        })
+        .collect();
+    let mut rows = vec![MenuRow {
+        icon: Some(Icon::FolderPlus),
+        separated: true,
+        ..MenuRow::plain(
+            MenuAct::Local(LocalAct::CreateFolder),
+            "Create local folder",
+        )
+    }];
+    if !folders.is_empty() {
+        rows.push(MenuRow {
+            icon: Some(Icon::Folder),
+            submenu: folders,
+            ..MenuRow::plain(MenuAct::Event, "Add to local folder")
+        });
+    }
+    if org.folder_of_server(server).is_some() {
+        rows.push(MenuRow {
+            icon: Some(Icon::Folder),
+            ..MenuRow::plain(
+                MenuAct::Local(LocalAct::RemoveFromFolder),
+                "Remove from local folder",
+            )
+        });
+    }
+    rows
+}
+
+/// A channel's or DM's local pin rows.
+fn local_place_rows(app: &App, place: &str) -> Vec<MenuRow> {
+    let state = app.client.state();
+    let Some(room) = state.rooms.iter().find(|room| room.id == place) else {
+        return Vec::new();
+    };
+    let org = &app.layout.organization;
+    if room.direct {
+        let pinned = org.is_pinned(place);
+        let mut rows = vec![if pinned {
+            MenuRow {
+                icon: Some(Icon::PinOff),
+                separated: true,
+                ..MenuRow::plain(MenuAct::Local(LocalAct::UnpinDm), "Unpin DM")
+            }
+        } else {
+            MenuRow {
+                icon: Some(Icon::Pin),
+                separated: true,
+                ..MenuRow::plain(MenuAct::Local(LocalAct::PinDm), "Pin DM")
+            }
+        }];
+        if pinned {
+            let order = org.dm_pin_order();
+            let at = order.iter().position(|id| id == place).unwrap_or(0);
+            if at > 0 {
+                rows.push(MenuRow {
+                    icon: Some(Icon::ChevronUp),
+                    ..MenuRow::plain(MenuAct::Local(LocalAct::MoveDmPinUp), "Move pinned DM up")
+                });
+            }
+            if at + 1 < order.len() {
+                rows.push(MenuRow {
+                    icon: Some(Icon::ChevronDown),
+                    ..MenuRow::plain(
+                        MenuAct::Local(LocalAct::MoveDmPinDown),
+                        "Move pinned DM down",
+                    )
+                });
+            }
+        }
+        rows
+    } else {
+        let pinned = org.is_channel_pinned(place);
+        let mut rows = vec![if pinned {
+            MenuRow {
+                icon: Some(Icon::PinOff),
+                separated: true,
+                ..MenuRow::plain(
+                    MenuAct::Local(LocalAct::UnpinChannel),
+                    "Unpin channel locally",
+                )
+            }
+        } else {
+            MenuRow {
+                icon: Some(Icon::Pin),
+                separated: true,
+                ..MenuRow::plain(MenuAct::Local(LocalAct::PinChannel), "Pin channel locally")
+            }
+        }];
+        if pinned {
+            let at = org
+                .channel_pins
+                .iter()
+                .position(|id| id == place)
+                .unwrap_or(0);
+            if at > 0 {
+                rows.push(MenuRow {
+                    icon: Some(Icon::ChevronUp),
+                    ..MenuRow::plain(
+                        MenuAct::Local(LocalAct::MoveChannelPinUp),
+                        "Move pinned channel up",
+                    )
+                });
+            }
+            if at + 1 < org.channel_pins.len() {
+                rows.push(MenuRow {
+                    icon: Some(Icon::ChevronDown),
+                    ..MenuRow::plain(
+                        MenuAct::Local(LocalAct::MoveChannelPinDown),
+                        "Move pinned channel down",
+                    )
+                });
+            }
+        }
+        rows
+    }
+}
+
+/// Carries out a local-only folder or pin action and saves it locally.
+pub fn choose_local(app: &mut App, action: LocalAct, place: &str, key: &str) -> Task<Message> {
+    let mut refresh_rail = false;
+    let state = app.client.state();
+    let folder_from_place = place.strip_prefix("local:").map(str::to_owned);
+    match action {
+        LocalAct::CreateFolder => {
+            let org = &mut app.layout.organization;
+            let mut n = org.folders.len() + 1;
+            while org.folders.contains_key(&format!("local-folder-{n}")) {
+                n += 1;
+            }
+            let id = format!("local-folder-{n}");
+            org.create_folder(id.clone(), format!("New Folder {n}"));
+            if state.servers.iter().any(|server| server.id == place) {
+                drop(org.move_server_to_folder(&id, place, None));
+            }
+            refresh_rail = true;
+        }
+        LocalAct::RenameFolder => {
+            return app.open_settings(crate::settings::Section::Organization);
+        }
+        LocalAct::ColorFolder(color) => {
+            if let Some(folder) = &folder_from_place {
+                drop(app.layout.organization.set_folder_color(folder, color));
+                refresh_rail = true;
+            }
+        }
+        LocalAct::DeleteFolder => {
+            if let Some(folder) = folder_from_place {
+                app.layout.organization.delete_folder(&folder);
+                app.layout.open_folders.remove(&format!("local:{folder}"));
+                crate::layout::store(app.client.root(), "open_folders", &app.layout.open_folders);
+                refresh_rail = true;
+            }
+        }
+        LocalAct::AddToFolder => {
+            if state.servers.iter().any(|server| server.id == place) {
+                drop(
+                    app.layout
+                        .organization
+                        .move_server_to_folder(key, place, None),
+                );
+                refresh_rail = true;
+            }
+        }
+        LocalAct::RemoveFromFolder => {
+            app.layout
+                .organization
+                .remove_server_from_local_folders(place);
+            refresh_rail = true;
+        }
+        LocalAct::PinChannel => app.layout.organization.pin_channel(place.to_owned()),
+        LocalAct::UnpinChannel => app.layout.organization.unpin_channel(place),
+        LocalAct::MoveChannelPinUp => app.layout.organization.move_channel_pin(place, -1),
+        LocalAct::MoveChannelPinDown => app.layout.organization.move_channel_pin(place, 1),
+        LocalAct::PinDm => {
+            app.layout.organization.pin_dm(place.to_owned(), None);
+            if !app.layout.pinned.iter().any(|id| id == place) {
+                app.layout.pinned.push(place.to_owned());
+            }
+            let pinned = app.layout.pinned.clone();
+            app.client.dispatch(Action::SetPinned(pinned));
+        }
+        LocalAct::UnpinDm => {
+            app.layout.organization.unpin_dm(place);
+            app.layout.pinned.retain(|id| id != place);
+            let pinned = app.layout.pinned.clone();
+            app.client.dispatch(Action::SetPinned(pinned));
+        }
+        LocalAct::MoveDmPinUp => app.layout.organization.move_dm_pin(place, -1),
+        LocalAct::MoveDmPinDown => app.layout.organization.move_dm_pin(place, 1),
+    }
+    crate::layout::store(app.client.root(), "organization", &app.layout.organization);
+    if refresh_rail {
+        app.rail.items = crate::rail::rail(
+            app.client.state(),
+            &crate::sidebar::tree::folders_shown(app),
+            &app.layout.organization,
+        );
+    }
+    Task::batch([app.ask(), app.sync()])
 }
 
 /// The header's bell: the open channel's mute and levels, under the

@@ -341,6 +341,29 @@ impl Application {
             .unwrap_or_default()
     }
 
+    /// Whether a message author has staff permissions (Administrator,
+    /// Manage Server, Manage Channels or Manage Messages) in the open
+    /// server. No place, no Discord server or missing roles mean no tag.
+    #[cfg(feature = "discord")]
+    pub fn author_is_staff(&self, user: &str) -> bool {
+        if user.is_empty() {
+            return false;
+        }
+        let Some(place) = self.state.selected.as_deref() else {
+            return false;
+        };
+        let Some((server, _, _)) = self.discord_place(place) else {
+            return false;
+        };
+        let roles = self.member_roles(place, user);
+        crate::staff_tag::is_staff(server.server_permissions(user, &roles))
+    }
+
+    #[cfg(not(feature = "discord"))]
+    pub fn author_is_staff(&self, _user: &str) -> bool {
+        false
+    }
+
     /// Whether a member of the Discord server a place names is timed out
     /// now, as far as Dislarp knows.
     #[cfg(feature = "discord")]

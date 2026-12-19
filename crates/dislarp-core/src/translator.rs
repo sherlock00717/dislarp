@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Default request timeout, in seconds.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -35,6 +35,10 @@ pub const CACHE_CAP: usize = 50;
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 /// Longest language code accepted after a `$` prefix, as in `$pt-BR`.
 pub const MAX_PREFIX_LEN: usize = 8;
+/// Hard cap on automatic translations sent per minute.
+pub const MAX_AUTO_MESSAGES_PER_MINUTE: usize = 10;
+/// Hard cap on characters sent for automatic translation per minute.
+pub const MAX_AUTO_CHARS_PER_MINUTE: usize = 5000;
 
 /// Languages chosen for one channel, used instead of the general source and
 /// target for messages and searches in that channel.
@@ -42,6 +46,9 @@ pub const MAX_PREFIX_LEN: usize = 8;
 pub struct ChannelLanguage {
     pub source: String,
     pub target: String,
+    /// Per-channel automatic translation: off unless opted in.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// The plugin's settings: the person's own endpoint, key, languages and
@@ -97,6 +104,7 @@ pub fn enabled() -> bool {
 struct Held {
     settings: Settings,
     cache: VecDeque<(String, String)>,
+    auto_window: VecDeque<(Instant, usize)>,
 }
 
 impl Held {
@@ -104,6 +112,7 @@ impl Held {
         Self {
             settings: Settings::default(),
             cache: VecDeque::new(),
+            auto_window: VecDeque::new(),
         }
     }
 }
@@ -181,6 +190,114 @@ pub fn settings_for_channel(settings: &Settings, channel_id: &str) -> Settings {
         }
     }
     out
+}
+
+/// Removes fenced code blocks, inline code and URLs before automatic
+/// translation. Returns what is left, or empty when only code or URLs were
+/// there.
+pub fn auto_text(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("```") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 3..];
+        match after.find("```") {
+            Some(end) => rest = &after[end + 3..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    let mut no_code = String::new();
+    let mut in_code = false;
+    for ch in out.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+            continue;
+        }
+        if !in_code {
+            no_code.push(ch);
+        }
+    }
+    let words: Vec<&str> = no_code
+        .split_whitespace()
+        .filter(|word| {
+            let low = word.to_ascii_lowercase();
+            !(low.starts_with("http://") || low.starts_with("https://") || low.starts_with("www."))
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// The automatic target for `channel_id`, if the plugin is enabled and the
+/// channel opted in with a target language.
+pub fn auto_target(settings: &Settings, channel_id: &str) -> Option<String> {
+    if !enabled() {
+        return None;
+    }
+    let channel = settings.channel_languages.get(channel_id)?;
+    if !channel.auto || channel.target.trim().is_empty() {
+        return None;
+    }
+    Some(channel.target.trim().to_string())
+}
+
+/// Checks the automatic translation caps and records a send at `now`.
+/// `Ok(None)` means nothing is sent (channel off, or only code/URLs).
+fn auto_take(
+    settings: &Settings,
+    channel_id: &str,
+    text: &str,
+    now: Instant,
+) -> Result<Option<(String, Settings)>, String> {
+    if auto_target(settings, channel_id).is_none() {
+        return Ok(None);
+    }
+    let directed = settings_for_channel(settings, channel_id);
+    validate(&directed)?;
+    let clean = auto_text(text);
+    if clean.is_empty() {
+        return Ok(None);
+    }
+    check_length(&directed, &clean)?;
+    let chars = clean.chars().count();
+    held(|held| {
+        held.auto_window
+            .retain(|(at, _)| now.saturating_duration_since(*at) < Duration::from_secs(60));
+        let messages = held.auto_window.len();
+        let total: usize = held.auto_window.iter().map(|(_, n)| *n).sum();
+        if messages >= MAX_AUTO_MESSAGES_PER_MINUTE {
+            return Err(format!(
+                "Automatic translation limit reached: at most {MAX_AUTO_MESSAGES_PER_MINUTE} messages per minute."
+            ));
+        }
+        if total + chars > MAX_AUTO_CHARS_PER_MINUTE {
+            return Err(format!(
+                "Automatic translation limit reached: at most {MAX_AUTO_CHARS_PER_MINUTE} characters per minute."
+            ));
+        }
+        held.auto_window.push_back((now, chars));
+        Ok(Some((clean, directed)))
+    })
+}
+
+/// Automatic per-channel translation: sends nothing when the channel is off,
+/// the plugin is off, or only code/URLs are present. Enforces the per-minute
+/// caps, skips code and URLs, uses the cache and reports provider errors.
+pub async fn auto_translate(
+    text: &str,
+    settings: &Settings,
+    channel_id: &str,
+) -> Result<Option<String>, String> {
+    let Some((clean, directed)) = auto_take(settings, channel_id, text, Instant::now())? else {
+        return Ok(None);
+    };
+    if let Some(hit) = cached(&directed, &clean) {
+        return Ok(Some(hit));
+    }
+    translate(&clean, &directed).await.map(Some)
 }
 
 /// The settings and text for one translation: applies the channel's
@@ -590,6 +707,86 @@ mod tests {
     }
 
     #[test]
+    fn automatic_translation_is_off_by_default_and_skips_code_and_urls() {
+        set_enabled(false);
+        clear_cache();
+        let mut settings = valid();
+        settings.channel_languages.insert(
+            "chan-off".into(),
+            ChannelLanguage {
+                source: "auto".into(),
+                target: "de".into(),
+                auto: false,
+            },
+        );
+        assert_eq!(auto_target(&settings, "chan-off"), None);
+        assert_eq!(auto_text("Hello ```let x = 1;``` world"), "Hello world");
+        assert_eq!(
+            auto_text("see https://example.com/a and www.example.org ok"),
+            "see and ok"
+        );
+        assert_eq!(auto_text("```only code```"), "");
+        assert_eq!(auto_text("`inline` text"), "text");
+        set_enabled(true);
+        settings.channel_languages.insert(
+            "chan-on".into(),
+            ChannelLanguage {
+                source: "auto".into(),
+                target: "fr".into(),
+                auto: true,
+            },
+        );
+        assert_eq!(auto_target(&settings, "chan-on").as_deref(), Some("fr"));
+        // Off channel never sends anything, and neither does code/URLs only.
+        assert_eq!(
+            auto_take(&settings, "chan-off", "Hello", Instant::now()).unwrap(),
+            None
+        );
+        assert_eq!(
+            auto_take(&settings, "chan-on", "```x```", Instant::now()).unwrap(),
+            None
+        );
+        // Rate caps: 10 messages per minute, then a visible error; a minute
+        // later it is allowed again.
+        let t0 = Instant::now();
+        for i in 0..MAX_AUTO_MESSAGES_PER_MINUTE {
+            assert!(
+                auto_take(&settings, "chan-on", &format!("message {i}"), t0)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let err = auto_take(&settings, "chan-on", "one more", t0).unwrap_err();
+        assert!(err.contains("at most 10 messages per minute"), "{err}");
+        assert!(
+            auto_take(&settings, "chan-on", "later", t0 + Duration::from_secs(61))
+                .unwrap()
+                .is_some()
+        );
+        // Character cap: a single largest allowed text is below it, but a
+        // second one past 5000 characters is refused.
+        let mut big = valid();
+        big.max_chars = MAX_MAX_CHARS;
+        big.channel_languages.insert(
+            "big".into(),
+            ChannelLanguage {
+                source: "auto".into(),
+                target: "fr".into(),
+                auto: true,
+            },
+        );
+        let t1 = Instant::now() + Duration::from_secs(200);
+        assert!(
+            auto_take(&big, "big", &"a".repeat(5000), t1)
+                .unwrap()
+                .is_some()
+        );
+        let err = auto_take(&big, "big", "b", t1).unwrap_err();
+        assert!(err.contains("5000 characters per minute"), "{err}");
+        set_enabled(false);
+    }
+
+    #[test]
     fn per_channel_languages_and_prefix_choose_the_target() {
         let mut settings = valid();
         settings.channel_languages.insert(
@@ -597,6 +794,7 @@ mod tests {
             ChannelLanguage {
                 source: "auto".into(),
                 target: "de".into(),
+                auto: false,
             },
         );
         let (for_channel, text) = directed(&settings, "chan-1", "Hello");

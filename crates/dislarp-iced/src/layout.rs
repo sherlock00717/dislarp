@@ -64,7 +64,15 @@ pub struct Layout {
     /// time it takes the focus), as Discord's "Sync with computer setting";
     /// [`Layout::reduced_motion`] is the one that counts.
     pub reduce_motion: bool,
+    /// Whether the person chose Reduce Motion themselves; until they do, an
+    /// OS that reports reduced motion turns it on.
+    #[serde(default)]
+    pub reduce_motion_explicit: bool,
     pub sync_reduced_motion: bool,
+    /// Settings → Appearance → Animations speed, kept for the rail, GIFs and
+    /// theme performance it maps to.
+    #[serde(default)]
+    pub animation_speed: AnimationSpeed,
     #[serde(skip)]
     pub system_reduced_motion: bool,
     /// Reduced motion came on and stilled GIFs, emoji and stickers, as
@@ -386,6 +394,50 @@ pub fn active_blocked(blocked: &[BlockedGame]) -> Vec<String> {
         .collect()
 }
 
+/// Settings → Appearance → Animations speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnimationSpeed {
+    Off,
+    Reduced,
+    #[default]
+    Normal,
+    Lively,
+}
+
+impl AnimationSpeed {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Reduced, Self::Normal, Self::Lively];
+
+    pub fn from_index(index: i32) -> Self {
+        match index {
+            0 => Self::Off,
+            1 => Self::Reduced,
+            3 => Self::Lively,
+            _ => Self::Normal,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Reduced => "Reduced",
+            Self::Normal => "Normal",
+            Self::Lively => "Lively",
+        }
+    }
+
+    /// Theme animations that run at this speed: Off and Reduced stop all
+    /// theme animations, Normal keeps upstream's Balanced rate and Lively
+    /// runs every animation at full rate.
+    pub fn performance(self) -> Performance {
+        match self {
+            Self::Off | Self::Reduced => Performance::Light,
+            Self::Normal => Performance::Balanced,
+            Self::Lively => Performance::Full,
+        }
+    }
+}
+
 /// When GIFs, animated emoji and stickers play, as Messages' choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -426,6 +478,9 @@ impl Layout {
     /// Whether motion is reduced: the system's wish while synced to it, the
     /// person's choice otherwise.
     pub fn reduced_motion(&self) -> bool {
+        if self.animation_speed == AnimationSpeed::Off {
+            return true;
+        }
         if self.sync_reduced_motion {
             self.system_reduced_motion
         } else {
@@ -436,7 +491,9 @@ impl Layout {
     /// When GIFs, emoji and stickers play: never while reduced motion
     /// stills them, as chosen otherwise.
     pub fn animate(&self) -> Animate {
-        if self.animate_stilled && self.reduced_motion() {
+        if self.animation_speed == AnimationSpeed::Off
+            || (self.animate_stilled && self.reduced_motion())
+        {
             Animate::Never
         } else {
             self.prefs.animate

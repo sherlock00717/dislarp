@@ -230,6 +230,26 @@ pub struct Context {
     pub voice: Option<(String, String)>,
 }
 
+/// Local-only folder and pin actions. The place is the menu's place; an
+/// add-to-folder row carries the target folder in its key.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LocalAct {
+    CreateFolder,
+    RenameFolder,
+    ColorFolder(Option<u32>),
+    DeleteFolder,
+    AddToFolder,
+    RemoveFromFolder,
+    PinChannel,
+    UnpinChannel,
+    MoveChannelPinUp,
+    MoveChannelPinDown,
+    PinDm,
+    UnpinDm,
+    MoveDmPinUp,
+    MoveDmPinDown,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MenuAct {
     AddReaction,
@@ -258,6 +278,8 @@ pub enum MenuAct {
     ViewThread,
     NewPoll,
     Place(dislarp_core::application::MenuChoice),
+    /// A local-only folder or pin action.
+    Local(LocalAct),
     /// A row of someone's menu (`person_menu.rs`).
     Person(dislarp_core::application::MenuChoice),
     /// A change to the place's notifications: a mute for a time, a level,
@@ -1072,6 +1094,13 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             );
             Task::batch([focus, app.ask()])
         }
+        MenuAct::Local(action) => {
+            let place = menu.place.clone().unwrap_or_default();
+            Task::batch([
+                focus,
+                crate::place_menus::choose_local(app, action, &place, &row.key),
+            ])
+        }
         MenuAct::MentionsFilter => {
             if let Some(on) = ticked {
                 crate::window_bar::change_filter(app, &row.key, on);
@@ -1242,6 +1271,13 @@ pub fn act(
             app.profile_event(crate::profile::Event::ActivityPrivacy),
         ]),
         MenuAct::NewPoll => app.switcher_event(crate::switcher::Event::OpenPoll),
+        MenuAct::Local(action) => {
+            let place = place.unwrap_or_default();
+            Task::batch([
+                crate::place_menus::choose_local(app, action, &place, &item),
+                focus,
+            ])
+        }
         MenuAct::Place(choice) => {
             let place = place.unwrap_or_default();
             let chose = crate::place_menus::choose_place(app, place, choice);

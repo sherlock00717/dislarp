@@ -31,7 +31,7 @@ mod unreads;
 pub(crate) mod voice;
 
 pub(crate) use channels::listed_row_face;
-pub use rows::{Room, SideHeader, SideRow, room_icon, side_header, sidebar};
+pub use rows::{Room, SideHeader, SideRow, room_icon, side_header, sidebar, sidebar_in};
 
 /// The sidebar: its header and rows, its viewport, what's dragged in it,
 /// and the filters typed into it and into Browse Channels.

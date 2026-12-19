@@ -398,13 +398,28 @@ pub fn sidebar_in(
             open: state.browse.is_some(),
         });
     }
-    // A Discord server's pinned channels come first, each with its
-    // threads, under a heading of their own, and leave their categories.
-    let pinned = server.map_or(&[][..], |server| server.pinned.as_slice());
+    // Local channel pins first, in their saved order, then a Discord
+    // server's pinned channels, each with its threads, under one heading.
+    let mut pinned_ids: Vec<&str> = Vec::new();
+    if let Some(server) = server {
+        for id in &org.channel_pins {
+            if server.channels.iter().any(|channel| channel == id) {
+                pinned_ids.push(id.as_str());
+            }
+        }
+    }
+    if let Some(server) = server {
+        for id in &server.pinned {
+            if !pinned_ids.contains(&id.as_str()) {
+                pinned_ids.push(id.as_str());
+            }
+        }
+    }
+    let pinned = pinned_ids.as_slice();
     let pinned_at = |room: &ChatRoom| {
         pinned
             .iter()
-            .position(|id| *id == room.id || room.parent.as_ref() == Some(id))
+            .position(|id| *id == room.id || room.parent.as_deref() == Some(*id))
     };
     let mut in_pinned = 0;
     if !pinned.is_empty() {
@@ -557,7 +572,7 @@ fn room_row(
     };
     Room {
         id: room.id.clone(),
-        name: room.name.clone(),
+        name: dislarp_core::chat_names::display(&room.name).into_owned(),
         icon: room_icon(room),
         selected,
         unread,

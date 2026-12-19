@@ -23,6 +23,7 @@ pub mod call_details;
 pub mod calls;
 pub mod camera;
 pub mod chat;
+pub mod chat_names;
 pub mod cli;
 #[cfg(feature = "discord")]
 pub mod clip;
@@ -51,6 +52,7 @@ pub mod emoji;
 pub mod encode;
 #[cfg(feature = "matrix")]
 pub mod experiment;
+pub mod extra_images;
 pub mod frames;
 pub mod gif_provider;
 pub mod keybinds;
@@ -92,6 +94,7 @@ pub mod session;
 pub mod soundboard;
 pub mod sounds;
 pub mod spoiler;
+pub mod staff_tag;
 #[cfg(feature = "discord")]
 pub mod stream_audio;
 #[cfg(feature = "discord")]

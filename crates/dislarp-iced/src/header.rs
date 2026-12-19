@@ -97,7 +97,13 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         .parent
         .as_deref()
         .and_then(|parent| state.rooms.iter().find(|listed| listed.id == parent))
-        .map(|parent| (parent.id.clone(), parent.name.clone(), parent.forum));
+        .map(|parent| {
+            (
+                parent.id.clone(),
+                dislarp_core::chat_names::display(&parent.name).into_owned(),
+                parent.forum,
+            )
+        });
     // A forum's topic is its post guidelines, which its form shows.
     let topic = state
         .topic
@@ -115,7 +121,7 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         && !state.preview
         && state.discord_user.is_some();
     Header {
-        name: room.name.clone(),
+        name: dislarp_core::chat_names::display(&room.name).into_owned(),
         direct: room.direct,
         one_to_one: room.person.is_some(),
         thread: room.parent.is_some(),

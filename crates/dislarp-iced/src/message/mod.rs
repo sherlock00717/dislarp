@@ -1438,6 +1438,13 @@ fn author_line<'a>(
     if message.new_member {
         line = line.push(ctx.look.glyph(Icon::StarFilled, 14, theme.live));
     }
+    // Staff Tag plugin: staff permissions in the open server get a chip.
+    if ctx.in_server
+        && dislarp_core::staff_tag::enabled()
+        && ctx.app.author_is_staff(&message.sender)
+    {
+        line = line.push(ctx.blurple_tag("STAFF", 1.0));
+    }
     // OP gives way to the APP tag, as in Discord's client.
     if message.bot {
         line = line.push(ctx.bot_tag(1.0));

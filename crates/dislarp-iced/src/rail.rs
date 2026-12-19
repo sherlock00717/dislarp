@@ -467,20 +467,141 @@ pub fn rail(
         marks
     };
     let selected = |server: &ChatServer| state.navigation == Navigation::Server(server.id.clone());
-    let ordered: Vec<&Arc<ChatServer>> =
-        if org.server_sort == dislarp_core::organization::SortMode::Manual {
+    // Local folders from Settings > Folders & DMs, laid over the rail as
+    // local:<id>. They never change Discord's folders.
+    let mut local_placed: HashSet<String> = HashSet::new();
+    let mut folder_ids: Vec<String> = org
+        .folder_order
+        .iter()
+        .filter(|id| org.folders.contains_key(*id))
+        .cloned()
+        .collect();
+    for id in org.folders.keys() {
+        if !folder_ids.contains(id) {
+            folder_ids.push(id.clone());
+        }
+    }
+    match org.folder_sort {
+        dislarp_core::organization::SortMode::Name => folder_ids.sort_by(|a, b| {
+            org.folders[a]
+                .name
+                .to_lowercase()
+                .cmp(&org.folders[b].name.to_lowercase())
+        }),
+        dislarp_core::organization::SortMode::Unread => {
+            let score = |id: &String| {
+                org.folders[id]
+                    .server_ids
+                    .iter()
+                    .filter_map(|sid| state.servers.iter().find(|s| &s.id == sid))
+                    .map(|server| marks(server).mentions)
+                    .sum::<u64>()
+            };
+            folder_ids.sort_by_key(|id| std::cmp::Reverse(score(id)));
+        }
+        dislarp_core::organization::SortMode::Recent => {
+            let position = |id: &String| {
+                org.folders[id]
+                    .server_ids
+                    .iter()
+                    .filter_map(|sid| state.servers.iter().position(|s| &s.id == sid))
+                    .min()
+                    .unwrap_or(usize::MAX)
+            };
+            folder_ids.sort_by_key(position);
+        }
+        dislarp_core::organization::SortMode::Manual => {}
+    }
+    for fid in folder_ids {
+        let Some(folder) = org.folders.get(&fid) else {
+            continue;
+        };
+        let inside: Vec<&Arc<ChatServer>> = folder
+            .server_ids
+            .iter()
+            .filter(|sid| !local_placed.contains(*sid))
+            .filter_map(|sid| state.servers.iter().find(|server| &server.id == sid))
+            .collect();
+        for server in &inside {
+            local_placed.insert(server.id.clone());
+        }
+        let id = format!("local:{fid}");
+        let open = open_folders.contains(&id);
+        let tint = folder.color.unwrap_or(FOLDER_COLOR);
+        let (unread, mentions) = inside
+            .iter()
+            .map(|server| marks(server))
+            .fold((false, 0), |(unread, mentions), one| {
+                (unread || one.unread, mentions + one.mentions)
+            });
+        let call = inside.iter().any(|server| in_call(server));
+        let name = folder.name.clone();
+        items.push(RailItem {
+            id,
+            name,
+            icon: None,
+            group_icon: None,
+            kind: Kind::Folder {
+                open,
+                tint,
+                preview: inside
+                    .iter()
+                    .take(4)
+                    .map(|server| (server_initials(&server.name), server.icon.clone()))
+                    .collect(),
+            },
+            selected: inside.iter().any(|server| selected(server)),
+            unread,
+            badge: count_badge(mentions),
+            call,
+            media: call.then(call_media),
+            busy: Busy::default(),
+            unavailable: false,
+        });
+        if open {
+            let last = inside.len().saturating_sub(1);
+            for (index, server) in inside.into_iter().enumerate() {
+                items.push(RailItem {
+                    kind: Kind::Nested {
+                        tint,
+                        last: index == last,
+                    },
+                    call: in_call(server),
+                    ..RailItem::server(server, selected(server), marks(server))
+                });
+            }
+        }
+    }
+    let mut ordered: Vec<&Arc<ChatServer>> = state
+        .servers
+        .iter()
+        .filter(|server| !local_placed.contains(&server.id))
+        .collect();
+    match org.server_sort {
+        dislarp_core::organization::SortMode::Manual => {
             let all: Vec<String> = state
                 .servers
                 .iter()
                 .map(|server| server.id.clone())
                 .collect();
-            org.manual_server_ids(&all)
+            ordered = org
+                .manual_server_ids(&all)
                 .iter()
-                .filter_map(|id| state.servers.iter().find(|server| &server.id == id))
-                .collect()
-        } else {
-            state.servers.iter().collect()
-        };
+                .filter_map(|id| ordered.iter().find(|server| &server.id == id).copied())
+                .collect();
+        }
+        dislarp_core::organization::SortMode::Name => {
+            ordered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        }
+        dislarp_core::organization::SortMode::Unread => {
+            let mut scored: Vec<(&Arc<ChatServer>, ServerMarks)> =
+                ordered.into_iter().map(|s| (s, marks(s))).collect();
+            scored
+                .sort_by_key(|(_, m)| (std::cmp::Reverse(m.unread), std::cmp::Reverse(m.mentions)));
+            ordered = scored.into_iter().map(|(server, _)| server).collect();
+        }
+        dislarp_core::organization::SortMode::Recent => {}
+    }
     let mut servers = ordered.into_iter().peekable();
     while let Some(server) = servers.next() {
         let Some(folder) = &server.folder else {
@@ -747,7 +868,8 @@ impl Rail {
             return None;
         }
         let y = y + self.scroll.offset;
-        let moving_folder = discord::parse_folder(&drag.server).is_some();
+        let moving_local = drag.server.starts_with("local:");
+        let moving_folder = moving_local || discord::parse_folder(&drag.server).is_some();
         let mut open_folder = None;
         let mut top = 0.0;
         for (index, item) in self.items.iter().enumerate() {
@@ -759,6 +881,24 @@ impl Rail {
             top += height;
             if !(-GAP / 2.0..height - GAP / 2.0).contains(&local) {
                 continue;
+            }
+            if moving_local {
+                if !item.id.starts_with("local:") || item.id == drag.server {
+                    return None;
+                }
+                if !matches!(item.kind, Kind::Folder { .. }) {
+                    return None;
+                }
+                let before = match item.kind {
+                    Kind::Folder { open: true, .. } => true,
+                    Kind::Folder { open: false, .. } => local < height / 2.0,
+                    _ => return None,
+                };
+                return Some(Destination {
+                    item,
+                    target: &item.id,
+                    before: Some(before),
+                });
             }
             if moving_folder {
                 let (target, before) = match item.kind {
@@ -779,9 +919,7 @@ impl Rail {
             }
             let side = match item.kind {
                 Kind::Folder { .. } => FOLDER,
-                Kind::Server | Kind::Nested { .. } if discord::parse_server(&item.id).is_some() => {
-                    TILE
-                }
+                Kind::Server | Kind::Nested { .. } if !item.id.starts_with("local:") => TILE,
                 _ => return None,
             };
             if item.id == drag.server {
@@ -892,6 +1030,58 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 .destination()
                 .map(|drop| (drop.target.to_owned(), drop.before));
             if let (Some(drag), Some((target, before))) = (app.rail.dragging.take(), destination) {
+                let local_drag = drag.server.starts_with("local:");
+                let local_target = target.starts_with("local:");
+                let drag_in_local = app
+                    .layout
+                    .organization
+                    .folder_of_server(&drag.server)
+                    .is_some();
+                let target_in_local = app.layout.organization.folder_of_server(&target).is_some();
+                if local_drag || local_target || drag_in_local || target_in_local {
+                    let all: Vec<String> = app
+                        .client
+                        .state()
+                        .servers
+                        .iter()
+                        .map(|server| server.id.clone())
+                        .collect();
+                    let org = &mut app.layout.organization;
+                    if let Some(folder) = drag.server.strip_prefix("local:") {
+                        if let Some(toward) = target.strip_prefix("local:") {
+                            drop(org.move_folder_relative(folder, toward, before.unwrap_or(true)));
+                        }
+                    } else if let Some(folder) = target.strip_prefix("local:") {
+                        drop(org.move_server_to_folder(folder, &drag.server, None));
+                    } else if let Some(folder) = org.folder_of_server(&target) {
+                        drop(org.move_server_to_folder(
+                            &folder,
+                            &drag.server,
+                            Some((&target, before.unwrap_or(false))),
+                        ));
+                    } else {
+                        org.remove_server_from_local_folders(&drag.server);
+                        if all.contains(&target) {
+                            org.move_server_relative(
+                                &all,
+                                &drag.server,
+                                &target,
+                                before.unwrap_or(false),
+                            );
+                        }
+                    }
+                    crate::layout::store(
+                        app.client.root(),
+                        "organization",
+                        &app.layout.organization,
+                    );
+                    app.rail.items = rail(
+                        app.client.state(),
+                        &crate::sidebar::tree::folders_shown(app),
+                        &app.layout.organization,
+                    );
+                    return app.ask();
+                }
                 app.client.dispatch(Action::FileServer {
                     server: drag.server,
                     target,
@@ -2280,7 +2470,7 @@ impl<'a> View<'a> {
                 && self.cx.state.discord_user.is_some()
                 && (matches!(item.kind, Kind::Folder { .. })
                     || (matches!(item.kind, Kind::Server | Kind::Nested { .. })
-                        && discord::parse_server(&item.id).is_some())),
+                        && !item.id.starts_with("local:"))),
             read: !matches!(item.kind, Kind::Add | Kind::Dm | Kind::Divider),
         };
         // A server out of reach in a Discord outage says so, besides

@@ -361,7 +361,9 @@ impl Edge {
             later_failed: state.later_failed,
             direct: room.is_some_and(|room| room.direct),
             thread: room.is_some_and(|room| room.parent.is_some()),
-            name: room.map(|room| room.name.clone()).unwrap_or_default(),
+            name: room
+                .map(|room| dislarp_core::chat_names::display(&room.name).into_owned())
+                .unwrap_or_default(),
             intro,
         }
     }

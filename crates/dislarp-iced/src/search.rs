@@ -638,7 +638,7 @@ pub fn search_sync(app: &mut App) {
                 (Some(room), _) => Some(Heading {
                     icon: crate::sidebar::room_icon(room),
                     marks: words.marks(&room.name),
-                    name: room.name.clone(),
+                    name: dislarp_core::chat_names::display(&room.name).into_owned(),
                     parent: room.parent.as_ref().and_then(parent_of),
                 }),
                 (None, Some((name, parent))) => Some(Heading {

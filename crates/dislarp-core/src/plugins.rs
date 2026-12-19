@@ -918,7 +918,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Safe,
             permissions: vec![Network],
             enabled_by_default: false,
-            implemented: false,
+            implemented: true,
         },
         PluginManifest {
             id: "better-chat-names".into(),
@@ -927,7 +927,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Safe,
             permissions: vec![Ui],
             enabled_by_default: false,
-            implemented: false,
+            implemented: true,
         },
         PluginManifest {
             id: "staff-tag".into(),
@@ -936,7 +936,7 @@ fn remaining_manifests() -> Vec<PluginManifest> {
             class: Safe,
             permissions: vec![Ui],
             enabled_by_default: false,
-            implemented: false,
+            implemented: true,
         },
     ]
 }

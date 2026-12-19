@@ -5493,9 +5493,30 @@ fn decode_kept_picture(
     if crate::video::is_video(data) {
         return crate::video::decode_kept_animation(data, width, height, kept);
     }
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(data))
+    // Cur files use the ICO container with type 2; the decoder ignores the
+    // type, so patch a copy to type 1 for them. Extra formats decode only
+    // while the Embed More Images plugin is on.
+    let mut patched = Vec::new();
+    let bytes = if data.len() >= 4 && data[..4] == [0, 0, 2, 0] {
+        if !crate::extra_images::enabled() {
+            return None;
+        }
+        patched.extend_from_slice(data);
+        patched[2] = 1;
+        patched[3] = 0;
+        &patched[..]
+    } else {
+        data
+    };
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+    if let Some(format) = reader.format()
+        && matches!(format, image::ImageFormat::Bmp | image::ImageFormat::Ico)
+        && !crate::extra_images::enabled()
+    {
+        return None;
+    }
     if let Some(format) = reader.format()
         && let Some(animation) = decode_animation(data, format, width, height, kept)
     {

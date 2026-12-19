@@ -132,8 +132,22 @@ impl<'a> Page<'a> {
 /// choice, which stops following the desktop, as Discord's switch does.
 pub(in crate::settings) fn choose_reduced_motion(cx: &mut Cx<'_>, on: bool) {
     let before = cx.layout.reduced_motion();
-    cx.layout.reduce_motion = on;
-    cx.keep("reduce_motion", on);
+    if on {
+        cx.layout.reduce_motion = true;
+        cx.keep("reduce_motion", true);
+    } else {
+        cx.layout.reduce_motion = false;
+        cx.keep("reduce_motion", false);
+        // Turning motion back on leaves Animation speed's Off.
+        if cx.layout.animation_speed == crate::layout::AnimationSpeed::Off {
+            cx.layout.animation_speed = crate::layout::AnimationSpeed::Normal;
+            cx.keep("animation_speed", cx.layout.animation_speed);
+            cx.layout.theme_performance = cx.layout.animation_speed.performance();
+            cx.keep("theme_performance", cx.layout.theme_performance);
+        }
+    }
+    cx.layout.reduce_motion_explicit = true;
+    cx.keep("reduce_motion_explicit", true);
     if cx.layout.sync_reduced_motion {
         cx.layout.sync_reduced_motion = false;
         cx.keep("sync_reduced_motion", false);
@@ -163,6 +177,16 @@ pub(super) fn sync_reduced_motion(cx: &mut Cx<'_>, on: bool) {
 pub fn system_motion(cx: &mut Cx<'_>, reduce: bool) {
     let before = cx.layout.reduced_motion();
     cx.layout.system_reduced_motion = reduce;
+    // Default Reduce Motion on when the OS reports it, until the person
+    // chooses for themselves (or follows the OS through Sync).
+    if reduce
+        && !cx.layout.sync_reduced_motion
+        && !cx.layout.reduce_motion_explicit
+        && !cx.layout.reduce_motion
+    {
+        cx.layout.reduce_motion = true;
+        cx.keep("reduce_motion", true);
+    }
     motion_changed(cx, before);
 }
 

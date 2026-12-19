@@ -14,6 +14,9 @@ pub struct ServerFolder {
     pub icon: Option<String>,
     pub server_ids: Vec<String>,
     pub open_mode: FolderOpenMode,
+    /// Optional RGB colour chosen locally, as 0xRRGGBB.
+    #[serde(default)]
+    pub color: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -66,6 +69,11 @@ pub struct OrganizationState {
     /// Manual order of DMs for the Manual sort mode, like `server_order`.
     #[serde(default)]
     pub dm_order: Vec<String>,
+    #[serde(default)]
+    pub folder_sort: SortMode,
+    /// Local channel pins in pin order, as room ids.
+    #[serde(default)]
+    pub channel_pins: Vec<String>,
 }
 
 impl OrganizationState {
@@ -96,6 +104,7 @@ impl OrganizationState {
             icon: None,
             server_ids: vec![],
             open_mode: FolderOpenMode::OneAtATime,
+            color: None,
         };
         self.folders.insert(id.clone(), folder);
         if !self.folder_order.contains(&id) {
@@ -143,6 +152,151 @@ impl OrganizationState {
     pub fn set_folder_icon(&mut self, folder_id: &str, icon: Option<String>) -> Result<(), String> {
         let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
         f.icon = icon;
+        Ok(())
+    }
+
+    /// Rename a folder. An empty name or a name over 64 characters is refused.
+    pub fn rename_folder(&mut self, folder_id: &str, name: &str) -> Result<(), String> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("Folder name cannot be empty".into());
+        }
+        if name.chars().count() > 64 {
+            return Err("Folder name is too long (64 characters at most)".into());
+        }
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        f.name = name.to_owned();
+        Ok(())
+    }
+
+    pub fn set_folder_color(&mut self, folder_id: &str, color: Option<u32>) -> Result<(), String> {
+        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
+        f.color = color;
+        Ok(())
+    }
+
+    /// The first folder holding `server_id`, in display order.
+    pub fn folder_of_server(&self, server_id: &str) -> Option<String> {
+        self.folder_order.iter().find_map(|id| {
+            self.folders
+                .get(id)
+                .filter(|f| f.server_ids.iter().any(|s| s == server_id))
+                .map(|_| id.clone())
+        })
+    }
+
+    /// Put `server_id` in `folder_id` at the place of `before` (before it
+    /// when `before` is true, else after it), or at the end without one.
+    /// The server leaves every other local folder first.
+    pub fn move_server_to_folder(
+        &mut self,
+        folder_id: &str,
+        server_id: &str,
+        relative_to: Option<(&str, bool)>,
+    ) -> Result<(), String> {
+        if !self.folders.contains_key(folder_id) {
+            return Err("unknown folder".into());
+        }
+        for f in self.folders.values_mut() {
+            f.server_ids.retain(|s| s != server_id);
+        }
+        let target = match relative_to {
+            Some((other, _))
+                if !self.folders[folder_id]
+                    .server_ids
+                    .contains(&other.to_owned()) =>
+            {
+                None
+            }
+            Some((other, _)) => Some(other.to_owned()),
+            None => None,
+        };
+        let f = self.folders.get_mut(folder_id).expect("checked folder");
+        let index = target
+            .and_then(|other| {
+                f.server_ids.iter().position(|s| s == &other).map(|pos| {
+                    if relative_to.is_some_and(|(_, before)| before) {
+                        pos
+                    } else {
+                        pos + 1
+                    }
+                })
+            })
+            .unwrap_or(f.server_ids.len());
+        f.server_ids.insert(index, server_id.to_owned());
+        Ok(())
+    }
+
+    /// Remove a server from every local folder. Returns the folder it left.
+    pub fn remove_server_from_local_folders(&mut self, server_id: &str) -> Option<String> {
+        let mut left = None;
+        for id in &self.folder_order {
+            if self.folders[id].server_ids.iter().any(|s| s == server_id) && left.is_none() {
+                left = Some(id.clone());
+            }
+        }
+        for f in self.folders.values_mut() {
+            f.server_ids.retain(|s| s != server_id);
+        }
+        left
+    }
+
+    /// Move a folder before or after another folder in display order.
+    pub fn move_folder_relative(
+        &mut self,
+        folder_id: &str,
+        relative_to: &str,
+        before: bool,
+    ) -> Result<(), String> {
+        if !self.folders.contains_key(folder_id) || !self.folders.contains_key(relative_to) {
+            return Err("unknown folder".into());
+        }
+        if folder_id == relative_to {
+            return Ok(());
+        }
+        self.folder_order.retain(|id| id != folder_id);
+        let pos = self
+            .folder_order
+            .iter()
+            .position(|id| id == relative_to)
+            .ok_or("unknown folder")?;
+        self.folder_order
+            .insert(if before { pos } else { pos + 1 }, folder_id.to_owned());
+        Ok(())
+    }
+
+    /// Put a server before or after another server in the manual server order.
+    pub fn move_server_relative(
+        &mut self,
+        all: &[String],
+        server_id: &str,
+        relative_to: &str,
+        before: bool,
+    ) {
+        let mut order = self.manual_server_ids(all);
+        order.retain(|id| id != server_id);
+        let Some(pos) = order.iter().position(|id| id == relative_to) else {
+            return;
+        };
+        order.insert(if before { pos } else { pos + 1 }, server_id.to_owned());
+        self.server_order = order;
+    }
+
+    /// Move a server up or down inside the folder that holds it.
+    pub fn move_server_in_folder(&mut self, server_id: &str, delta: isize) -> Result<(), String> {
+        let folder = self
+            .folder_of_server(server_id)
+            .ok_or("server is not in a folder")?;
+        let f = self.folders.get_mut(&folder).expect("found folder");
+        let Some(pos) = f.server_ids.iter().position(|s| s == server_id) else {
+            return Ok(());
+        };
+        let last = f.server_ids.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        if next != pos {
+            let id = f.server_ids.remove(pos);
+            f.server_ids.insert(next, id);
+        }
         Ok(())
     }
 
@@ -316,7 +470,55 @@ impl OrganizationState {
         }
     }
 
+    // --- Local channel pins ---
+    pub fn pin_channel(&mut self, room_id: String) {
+        if !self.channel_pins.contains(&room_id) {
+            self.channel_pins.push(room_id);
+        }
+    }
+
+    pub fn unpin_channel(&mut self, room_id: &str) {
+        self.channel_pins.retain(|id| id != room_id);
+    }
+
+    pub fn is_channel_pinned(&self, room_id: &str) -> bool {
+        self.channel_pins.iter().any(|id| id == room_id)
+    }
+
+    /// Move a pinned channel by `delta` places; stops at the ends.
+    pub fn move_channel_pin(&mut self, room_id: &str, delta: isize) {
+        let Some(pos) = self.channel_pins.iter().position(|id| id == room_id) else {
+            return;
+        };
+        let last = self.channel_pins.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        if next != pos {
+            let id = self.channel_pins.remove(pos);
+            self.channel_pins.insert(next, id);
+        }
+    }
+
+    /// Drop local channel pins whose room no longer exists.
+    pub fn prune_unknown_channels(&mut self, known: &[String]) {
+        self.channel_pins.retain(|id| known.contains(id));
+    }
+
     // --- DM pins ---
+    /// Move a pinned DM by `delta` places; stops at the ends.
+    pub fn move_dm_pin(&mut self, channel_id: &str, delta: isize) {
+        let mut order = self.dm_pin_order();
+        let Some(pos) = order.iter().position(|id| id == channel_id) else {
+            return;
+        };
+        let last = order.len().saturating_sub(1) as isize;
+        let next = (pos as isize + delta).clamp(0, last) as usize;
+        if next != pos {
+            let id = order.remove(pos);
+            order.insert(next, id);
+        }
+        self.dm_pin_order = order;
+    }
+
     pub fn pin_dm(&mut self, channel_id: String, category: Option<String>) {
         let fresh = !self.dm_pins.contains_key(&channel_id);
         self.dm_pins.insert(
@@ -659,5 +861,112 @@ mod tests {
         let s = OrganizationState::load(std::path::Path::new("/tmp/nope-org.json"));
         assert!(s.folders.is_empty());
         assert!(s.dm_pins.is_empty());
+    }
+
+    #[test]
+    fn local_folder_rename_color_and_validation() {
+        let mut s = OrganizationState::new();
+        s.create_folder("f1".into(), "Work".into());
+        assert!(s.rename_folder("f1", "  Studio  ").is_ok());
+        assert_eq!(s.folders["f1"].name, "Studio");
+        assert!(s.rename_folder("f1", "   ").is_err());
+        assert!(s.rename_folder("f1", &"x".repeat(65)).is_err());
+        assert_eq!(s.folders["f1"].name, "Studio");
+        assert!(s.rename_folder("missing", "x").is_err());
+        assert!(s.set_folder_color("f1", Some(0xed4245)).is_ok());
+        assert_eq!(s.folders["f1"].color, Some(0xed4245));
+        assert!(s.set_folder_color("missing", None).is_err());
+    }
+
+    #[test]
+    fn move_servers_in_out_and_within_folders_persists() {
+        let path = tmp_path("local-moves");
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = OrganizationState::new();
+            s.create_folder("a".into(), "Alpha".into());
+            s.create_folder("b".into(), "Beta".into());
+            s.move_server_to_folder("a", "s1", None).unwrap();
+            s.move_server_to_folder("a", "s3", None).unwrap();
+            s.move_server_to_folder("a", "s2", Some(("s3", true)))
+                .unwrap();
+            assert_eq!(s.folders["a"].server_ids, vec!["s1", "s2", "s3"]);
+            s.move_server_in_folder("s3", -1).unwrap();
+            assert_eq!(s.folders["a"].server_ids, vec!["s1", "s3", "s2"]);
+            // Moving to another folder removes the old membership.
+            s.move_server_to_folder("b", "s3", None).unwrap();
+            assert_eq!(s.folders["a"].server_ids, vec!["s1", "s2"]);
+            assert_eq!(s.folders["b"].server_ids, vec!["s3"]);
+            assert_eq!(s.folder_of_server("s3").as_deref(), Some("b"));
+            // Unknown targets fail cleanly and leave memberships unchanged.
+            assert!(s.move_server_to_folder("missing", "s1", None).is_err());
+            assert_eq!(
+                s.remove_server_from_local_folders("s3").as_deref(),
+                Some("b")
+            );
+            assert!(s.folders["b"].server_ids.is_empty());
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(s.folders["a"].server_ids, vec!["s1", "s2"]);
+        assert_eq!(s.folder_of_server("s2").as_deref(), Some("a"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reorder_folders_and_servers_relative() {
+        let mut s = OrganizationState::new();
+        for id in ["a", "b", "c"] {
+            s.create_folder(id.into(), id.to_uppercase());
+        }
+        s.move_folder_relative("c", "a", true).unwrap();
+        assert_eq!(s.folder_order, vec!["c", "a", "b"]);
+        s.move_folder_relative("c", "b", false).unwrap();
+        assert_eq!(s.folder_order, vec!["a", "b", "c"]);
+        assert!(s.move_folder_relative("c", "missing", true).is_err());
+        assert!(s.move_folder_relative("c", "c", true).is_ok());
+        let all: Vec<String> = ["s1", "s2", "s3"].into_iter().map(str::to_string).collect();
+        s.move_server_relative(&all, "s3", "s1", true);
+        assert_eq!(s.manual_server_ids(&all), vec!["s3", "s1", "s2"]);
+        s.move_server_relative(&all, "s3", "missing", true);
+        assert_eq!(s.manual_server_ids(&all), vec!["s3", "s1", "s2"]);
+    }
+
+    #[test]
+    fn local_channel_and_dm_pin_order_and_pruning() {
+        let path = tmp_path("pins");
+        let _ = std::fs::remove_file(&path);
+        {
+            let mut s = OrganizationState::new();
+            s.pin_channel("r1".into());
+            s.pin_channel("r2".into());
+            s.pin_channel("r1".into());
+            assert_eq!(s.channel_pins, vec!["r1", "r2"]);
+            s.move_channel_pin("r2", -1);
+            assert_eq!(s.channel_pins, vec!["r2", "r1"]);
+            s.move_channel_pin("r1", 5);
+            assert_eq!(s.channel_pins, vec!["r2", "r1"]);
+            assert!(s.is_channel_pinned("r1"));
+            s.pin_dm("d1".into(), None);
+            s.pin_dm("d2".into(), None);
+            s.move_dm_pin("d2", -1);
+            assert_eq!(s.dm_pin_order(), vec!["d2", "d1"]);
+            s.unpin_channel("r1");
+            s.unpin_dm("d1");
+            assert!(!s.is_channel_pinned("r1"));
+            assert_eq!(s.dm_pin_order(), vec!["d2"]);
+            s.pin_channel("r1".into());
+            s.pin_channel("r9".into());
+            s.pin_dm("d9".into(), None);
+            s.prune_unknown_channels(&["r1".into(), "d2".into()]);
+            assert_eq!(s.channel_pins, vec!["r1"]);
+            s.prune_unknown_dm_channels(&["r1".into(), "d2".into()]);
+            assert_eq!(s.dm_pin_order(), vec!["d2"]);
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(s.channel_pins, vec!["r1"]);
+        assert_eq!(s.dm_pin_order(), vec!["d2"]);
+        let _ = std::fs::remove_file(&path);
     }
 }

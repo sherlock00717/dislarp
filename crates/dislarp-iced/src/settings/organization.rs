@@ -17,8 +17,14 @@ pub enum Event {
     PinDm(String),
     SetDmSort(SortMode),
     SetServerSort(SortMode),
+    SetFolderSort(SortMode),
     RenameFolder(String, String),
+    SetFolderColor(String, Option<u32>),
     DeleteFolder(String),
+    PinChannel(String),
+    UnpinChannel(String),
+    MoveChannelPin(String, isize),
+    MoveDmPin(String, isize),
     AddServerToFolder(String, String),
     RemoveServerFromFolder(String, String),
     SortFolders,
@@ -56,24 +62,50 @@ impl Settings {
                 cx.layout.organization.server_sort = mode;
                 cx.keep("organization", &cx.layout.organization);
             }
-            Event::RenameFolder(id, name) if !name.trim().is_empty() => {
-                if let Some(f) = cx.layout.organization.folders.get_mut(&id) {
-                    name.trim().clone_into(&mut f.name);
-                }
+            Event::SetFolderSort(mode) => {
+                cx.layout.organization.folder_sort = mode;
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::RenameFolder(id, name) => {
+                drop(cx.layout.organization.rename_folder(&id, &name));
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::SetFolderColor(id, color) => {
+                drop(cx.layout.organization.set_folder_color(&id, color));
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::DeleteFolder(id) => {
                 cx.layout.organization.delete_folder(&id);
+                cx.layout.open_folders.remove(&format!("local:{id}"));
+                cx.keep("open_folders", &cx.layout.open_folders);
                 cx.keep("organization", &cx.layout.organization);
             }
-            Event::AddServerToFolder(folder_id, server_id) if !server_id.trim().is_empty() => {
-                // The folder model's own validation is ignored, as before.
-                drop(
-                    cx.layout
-                        .organization
-                        .add_server_to_folder(&folder_id, server_id.trim().to_owned()),
-                );
+            Event::PinChannel(id) => {
+                cx.layout.organization.pin_channel(id);
                 cx.keep("organization", &cx.layout.organization);
+            }
+            Event::UnpinChannel(id) => {
+                cx.layout.organization.unpin_channel(&id);
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::MoveChannelPin(id, delta) => {
+                cx.layout.organization.move_channel_pin(&id, delta);
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::MoveDmPin(id, delta) => {
+                cx.layout.organization.move_dm_pin(&id, delta);
+                cx.keep("organization", &cx.layout.organization);
+            }
+            Event::AddServerToFolder(folder_id, server_id) => {
+                let server_id = server_id.trim();
+                if !server_id.is_empty() {
+                    drop(
+                        cx.layout
+                            .organization
+                            .add_server_to_folder(&folder_id, server_id.to_owned()),
+                    );
+                    cx.keep("organization", &cx.layout.organization);
+                }
             }
             Event::RemoveServerFromFolder(folder_id, server_id) => {
                 // The folder model's own validation is ignored, as before.
@@ -116,8 +148,6 @@ impl Settings {
                 cx.layout.organization.move_dm(&all, &channel_id, delta);
                 cx.keep("organization", &cx.layout.organization);
             }
-            // Add-server input is still unwired: the page has no server-id source.
-            Event::RenameFolder(_, _) | Event::AddServerToFolder(_, _) => {}
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
                 cx.keep("organization", &cx.layout.organization);
@@ -163,7 +193,7 @@ impl<'a> Page<'a> {
                 .into(),
         );
         parts.push(
-            text("The server rail's folders are Discord's own; dragging servers there changes Discord, not these local folders.")
+            text("Local folders appear on the server rail as local:<id> and are dragged there without changing Discord's folders. Empty names and names over 64 characters are refused.")
                 .size(12)
                 .color(theme.muted)
                 .into(),
@@ -194,6 +224,19 @@ impl<'a> Page<'a> {
             let label = format!("{:?}", mode);
             let btn = button(text(label).size(11)).on_press(crate::app::settings(
                 SettingsEvent::Organization(Event::SetServerSort(mode)),
+            ));
+            parts.push(btn.into());
+        }
+        parts.push(text("Folder sort").size(12).color(theme.muted).into());
+        for mode in [
+            SortMode::Recent,
+            SortMode::Name,
+            SortMode::Unread,
+            SortMode::Manual,
+        ] {
+            let label = format!("{:?}", mode);
+            let btn = button(text(label).size(11)).on_press(crate::app::settings(
+                SettingsEvent::Organization(Event::SetFolderSort(mode)),
             ));
             parts.push(btn.into());
         }
@@ -303,6 +346,22 @@ impl<'a> Page<'a> {
                         );
                     }
                 }
+                // Folder colour choices, stored locally with the folder.
+                let mut colors = row![text("Color:").size(11).color(theme.muted)].spacing(4);
+                for (name, hex) in [
+                    ("Default", None),
+                    ("Red", Some(0xed4245)),
+                    ("Green", Some(0x57f287)),
+                    ("Blue", Some(0x3498db)),
+                    ("Yellow", Some(0xfee75c)),
+                ] {
+                    let fid = id.clone();
+                    colors =
+                        colors.push(button(text(name).size(11)).on_press(crate::app::settings(
+                            SettingsEvent::Organization(Event::SetFolderColor(fid, hex)),
+                        )));
+                }
+                block.push(colors.into());
                 // move up/down
                 let up = if idx > 0 {
                     Some(button(text("↑").size(12)).on_press(crate::app::settings(
@@ -365,6 +424,72 @@ impl<'a> Page<'a> {
             parts.extend(folder_rows);
         }
 
+        // Local channel pins: pin, unpin and reorder.
+        parts.push(
+            text("Pinned channels (local)")
+                .size(15)
+                .color(theme.text)
+                .into(),
+        );
+        parts.push(
+            text("Pinned channels and threads show at the top of their server's channel list.")
+                .size(12)
+                .color(theme.muted)
+                .into(),
+        );
+        let pinned_channels = org.channel_pins.clone();
+        for (idx, rid) in pinned_channels.iter().enumerate() {
+            let Some(room) = state.rooms.iter().find(|room| &room.id == rid) else {
+                continue;
+            };
+            let rid = rid.clone();
+            let mut controls = row![].spacing(4);
+            if idx > 0 {
+                controls =
+                    controls.push(button(text("↑").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveChannelPin(rid.clone(), -1)),
+                    )));
+            }
+            if idx + 1 < pinned_channels.len() {
+                controls =
+                    controls.push(button(text("↓").size(12)).on_press(crate::app::settings(
+                        SettingsEvent::Organization(Event::MoveChannelPin(rid.clone(), 1)),
+                    )));
+            }
+            controls = controls.push(button(text("Unpin").size(12)).on_press(
+                crate::app::settings(SettingsEvent::Organization(Event::UnpinChannel(
+                    rid.clone(),
+                ))),
+            ));
+            parts.push(
+                row![
+                    text(format!("{} ({})", room.name, rid))
+                        .size(13)
+                        .color(theme.text),
+                    controls
+                ]
+                .spacing(6)
+                .into(),
+            );
+        }
+        let unpinned: Vec<_> = state
+            .rooms
+            .iter()
+            .filter(|room| !room.request && !org.is_channel_pinned(&room.id))
+            .take(30)
+            .collect();
+        for room in unpinned {
+            let rid = room.id.clone();
+            let pin = button(text("Pin").size(11)).on_press(crate::app::settings(
+                SettingsEvent::Organization(Event::PinChannel(rid)),
+            ));
+            parts.push(
+                row![text(room.name.clone()).size(12).color(theme.muted), pin]
+                    .spacing(6)
+                    .into(),
+            );
+        }
+
         // DM pins: list real DMs in manual order, with up/down and Pin/Unpin
         parts.push(text("Pinned DMs").size(15).color(theme.text).into());
         let direct_ids: Vec<String> = state
@@ -393,6 +518,24 @@ impl<'a> Page<'a> {
                 ));
             }
             let btn = if org.is_pinned(&ch) {
+                let pin_order = org.dm_pin_order();
+                let at = pin_order.iter().position(|id| id == &ch).unwrap_or(0);
+                if at > 0 {
+                    controls = controls.push(button(text("↑pin").size(11)).on_press(
+                        crate::app::settings(SettingsEvent::Organization(Event::MoveDmPin(
+                            ch.clone(),
+                            -1,
+                        ))),
+                    ));
+                }
+                if at + 1 < pin_order.len() {
+                    controls = controls.push(button(text("↓pin").size(11)).on_press(
+                        crate::app::settings(SettingsEvent::Organization(Event::MoveDmPin(
+                            ch.clone(),
+                            1,
+                        ))),
+                    ));
+                }
                 button(text("Unpin").size(12)).on_press(crate::app::settings(
                     SettingsEvent::Organization(Event::UnpinDm(ch.clone())),
                 ))

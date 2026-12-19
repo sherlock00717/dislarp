@@ -49,6 +49,7 @@ pub enum Event {
     AddTranslatorChannel,
     /// Remove a channel's saved languages, by channel id.
     RemoveTranslatorChannel(String),
+    ToggleTranslatorAuto(String, bool),
     /// Choose the GIF Provider Switcher's provider ("discord", "tenor" or
     /// "giphy").
     GifProviderUse(String),
@@ -165,6 +166,7 @@ impl Settings {
                 crate::plugins::translator_from_plugins(cx.plugins);
                 crate::plugins::gif_provider_from_plugins(cx.plugins);
                 crate::plugins::voice_messages_from_plugins(cx.plugins);
+                crate::plugins::display_plugins_from_registry(cx.plugins);
                 if id == "message-logger" {
                     let settings = dislarp_core::message_logger::settings();
                     cx.layout.message_logger = Some(settings.clone());
@@ -352,6 +354,7 @@ impl Settings {
                                 source
                             },
                             target,
+                            auto: false,
                         },
                     );
                     dislarp_core::translator::set(settings.clone());
@@ -361,6 +364,23 @@ impl Settings {
                     self.translator_channel_id.clear();
                     self.translator_channel_target.clear();
                     self.translator_channel_source.clear();
+                }
+                cx.touch();
+            }
+            Event::ToggleTranslatorAuto(channel, on) => {
+                let mut settings = dislarp_core::translator::settings();
+                if let Some(entry) = settings.channel_languages.get_mut(&channel) {
+                    entry.auto = on;
+                    dislarp_core::translator::set(settings.clone());
+                    cx.layout.translator = Some(settings);
+                    cx.keep("translator", &cx.layout.translator);
+                    self.plugin_note = Some(if on {
+                        format!(
+                            "Automatic translation is on for {channel}; messages there are sent to your endpoint up to 10 per minute and 5000 characters per minute."
+                        )
+                    } else {
+                        format!("Automatic translation is off for {channel}.")
+                    });
                 }
                 cx.touch();
             }
@@ -1250,22 +1270,29 @@ impl<'a> Page<'a> {
                             .into(),
                     );
                     parts.push(
-                        text("A channel id with its source (auto if empty) and target. A message or search starting with $fr uses that language for that request.")
+                        text("A channel id with its source (auto if empty) and target. Auto: off by default; turn it on to send new messages in that channel to your provider automatically (code blocks and URLs are never sent; at most 10 messages and 5000 characters per minute).")
                             .size(12)
                             .color(theme.muted)
                             .into(),
                     );
                     for (channel, lang) in &settings.channel_languages {
                         let channel_id = channel.clone();
-                        let remove =
-                            button(text("Remove").size(11)).on_press(crate::app::settings(
-                                SettingsEvent::Plugins(Event::RemoveTranslatorChannel(channel_id)),
-                            ));
+                        let remove = button(text("Remove").size(11)).on_press(
+                            crate::app::settings(SettingsEvent::Plugins(
+                                Event::RemoveTranslatorChannel(channel_id.clone()),
+                            )),
+                        );
+                        let toggle =
+                            button(text(if lang.auto { "Auto: on" } else { "Auto: off" }).size(11))
+                                .on_press(crate::app::settings(SettingsEvent::Plugins(
+                                    Event::ToggleTranslatorAuto(channel_id.clone(), !lang.auto),
+                                )));
                         parts.push(
                             row![
                                 text(format!("{} -> {} ({})", lang.source, lang.target, channel))
                                     .size(12)
                                     .color(theme.muted),
+                                toggle,
                                 remove
                             ]
                             .spacing(6)

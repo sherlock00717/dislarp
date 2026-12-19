@@ -57,6 +57,13 @@ pub fn voice_messages_from_plugins(plugins: &dislarp_core::plugins::PluginRegist
     dislarp_core::voice_messages::set_enabled(plugins.is_enabled("voice-messages"));
 }
 
+/// Set Better Chat Names, Embed More Images and Staff Tag from the registry.
+pub fn display_plugins_from_registry(plugins: &dislarp_core::plugins::PluginRegistry) {
+    dislarp_core::chat_names::set_enabled(plugins.is_enabled("better-chat-names"));
+    dislarp_core::extra_images::set_enabled(plugins.is_enabled("embed-more-images"));
+    dislarp_core::staff_tag::set_enabled(plugins.is_enabled("staff-tag"));
+}
+
 /// Apply the saved plugin sub-settings from layout at startup: the Message
 /// Logger switches (its on/off follows the saved plugin state), the Send
 /// Stickers As Links switches, and the Translator settings and enabled state.
@@ -73,6 +80,7 @@ pub fn apply_saved_plugin_settings(
     if let Some(settings) = &layout.send_stickers_as_links {
         dislarp_core::send_stickers_as_links::set(settings.clone());
     }
+    display_plugins_from_registry(plugins);
     if let Some(settings) = &layout.translator {
         dislarp_core::translator::set(settings.clone());
     }
