@@ -29,6 +29,19 @@ pub fn should_download(link: &str, plugin_enabled: bool) -> bool {
     plugin_enabled && is_allowed_link(link)
 }
 
+/// The name `link`'s path ends in, for the Save dialog; `"file"` when it
+/// has none. A filename with a query or fragment is cut at the `?` or `#`.
+pub fn file_name(link: &str) -> &str {
+    let rest = link.split_once("://").map_or(link, |(_, rest)| rest);
+    let path = rest.split(['?', '#']).next().unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or_default();
+    if name.is_empty() || !path.contains('/') {
+        "file"
+    } else {
+        name
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +85,26 @@ mod tests {
         assert!(should_download(link, true));
         assert!(!should_download(link, false));
         assert!(!should_download("https://example.com/a", true));
+    }
+
+    #[test]
+    fn names_the_file_from_the_links_path() {
+        assert_eq!(
+            file_name("https://cdn.discordapp.com/attachments/1/2/file.png"),
+            "file.png"
+        );
+        assert_eq!(
+            file_name("https://cdn.discordapp.com/attachments/1/2/file.zip?ex=1&is=2#top"),
+            "file.zip"
+        );
+        assert_eq!(
+            file_name("https://cdn.discordapp.com/files/voice.ogg#top"),
+            "voice.ogg"
+        );
+        assert_eq!(
+            file_name("https://cdn.discordapp.com/attachments/1/2/"),
+            "file"
+        );
+        assert_eq!(file_name("https://cdn.discordapp.com"), "file");
     }
 }

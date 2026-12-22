@@ -983,3 +983,27 @@ fn spoilers_cover_again_when_the_channel_opens_again() {
         "a long message shown whole stays so"
     );
 }
+
+/// A bare allowed CDN link's Save dialog result goes to the backend as a
+/// Direct File Download, with the open room for its notice.
+#[test]
+fn saving_a_web_link_asks_the_backend_to_download_it() {
+    use crate::app::Message;
+    use crate::image_viewer::Event;
+    use dislarp_core::chat::{Command, DiscordCommand};
+    let (mut app, _folder) = preview();
+    let link = "https://cdn.discordapp.com/attachments/1/2/file.png?ex=1";
+    let path = std::path::PathBuf::from("/tmp/file.png");
+    let _ = app.update(Message::Image(Event::SavedLink(
+        link.into(),
+        Some(path.clone()),
+    )));
+    assert!(
+        matches!(
+            app.client.sent.last(),
+            Some(Command::Discord(DiscordCommand::SaveLink { url, path: saved, .. }))
+                if url == link && saved == &path
+        ),
+        "saved through the backend"
+    );
+}

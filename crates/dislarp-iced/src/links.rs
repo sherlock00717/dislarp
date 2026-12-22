@@ -81,6 +81,14 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
         app.leaving = Some(target.to_owned());
         return operation::focus(crate::app::NOBODY);
     }
+    // With Direct File Download on, a bare allowed CDN link saves as a
+    // file, without the browser.
+    if dislarp_core::direct_file_download::should_download(
+        link,
+        app.plugins.is_enabled("direct-file-download"),
+    ) {
+        return crate::image_viewer::save_link(link.to_owned(), app.client.state());
+    }
     if dislarp_core::links::openable(link) {
         crate::browser::open(link);
     }

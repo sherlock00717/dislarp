@@ -267,6 +267,10 @@ impl Chat {
                 self.pictures.prefetch(&self.discord, urls);
                 return;
             }
+            Command::Discord(DiscordCommand::SaveLink { room, url, path }) => {
+                open_channel::OpenChannel::save_link(&self.discord, &self.done, &room, &url, &path);
+                return;
+            }
             Command::PlayVideo {
                 room,
                 item,

@@ -3172,6 +3172,14 @@ pub enum DiscordCommand {
     /// holding none in memory: what a start prefetches so that the picker's
     /// first look finds its emoji kept. See [`Pictures::prefetch`].
     PrefetchPictures(Vec<String>),
+    /// Saves the web file at `url` straight to `path`, with `room` for its
+    /// notice when done, instead of opening it in the browser: what the
+    /// Direct File Download plugin does for an allowed CDN link.
+    SaveLink {
+        room: String,
+        url: String,
+        path: PathBuf,
+    },
     /// Uses a bot's button or select menu, or submits the form it opened,
     /// as the person just did. [`Event::InteractionSucceeded`],
     /// [`Event::InteractionFailed`], [`Event::InteractionModal`] or, with no

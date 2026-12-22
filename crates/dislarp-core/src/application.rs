@@ -1973,6 +1973,13 @@ pub enum Action {
         index: usize,
         path: PathBuf,
     },
+    /// Save the web file at `url` straight to `path`, with the selected
+    /// room for its notice when done: what a clicked allowed CDN link does
+    /// with the Direct File Download plugin enabled.
+    SaveLink {
+        url: String,
+        path: PathBuf,
+    },
     /// Copy the picture of the attachment at `index` of an item.
     CopyAttachment {
         item: String,
@@ -3933,6 +3940,12 @@ impl Application {
             Action::Unstage(index) => self.unstage(index),
             Action::ToggleSpoiler(index) => self.toggle_spoiler(index),
             Action::SaveAttachment { item, index, path } => self.save_attachment(item, index, path),
+            Action::SaveLink { url, path } => {
+                let room = self.state.selected.clone().unwrap_or_default();
+                vec![Effect::Backend(Command::Discord(
+                    DiscordCommand::SaveLink { room, url, path },
+                ))]
+            }
             Action::CopyAttachment { item, index } => self.copy_attachment(item, index),
             Action::ViewImage { item, index } => self.view_image(item, index),
             Action::PlayVideo {

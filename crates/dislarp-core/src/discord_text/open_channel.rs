@@ -7,7 +7,7 @@ use dislarp_discord::{
     ready::Deletes,
 };
 
-use std::sync::Mutex;
+use std::{path::Path, sync::Mutex};
 
 use crate::chat::SendOptions;
 
@@ -1533,6 +1533,32 @@ impl OpenChannel {
             return;
         };
         let (discord, done) = (discord.clone(), done.clone());
+        tokio::spawn(async move {
+            let result = match discord.download_now(&url, MAX_SAVE_BYTES).await {
+                Ok(data) => tokio::fs::write(&path, data)
+                    .await
+                    .map_err(|_| "Could not write the file. Choose another folder."),
+                Err(_) => Err("Could not download the file from Discord. Try again."),
+            };
+            let _ = done.send(Done::Saved { room, name, result });
+        });
+    }
+
+    /// Saves the web file at `url` straight to `path`, with `room` for its
+    /// notice when done.
+    pub(super) fn save_link(
+        discord: &Discord,
+        done: &UnboundedSender<Done>,
+        room: &str,
+        url: &str,
+        path: &Path,
+    ) {
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let (discord, done) = (discord.clone(), done.clone());
+        let (room, url, path) = (room.to_owned(), url.to_owned(), path.to_path_buf());
         tokio::spawn(async move {
             let result = match discord.download_now(&url, MAX_SAVE_BYTES).await {
                 Ok(data) => tokio::fs::write(&path, data)
