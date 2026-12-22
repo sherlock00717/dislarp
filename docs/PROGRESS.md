@@ -778,3 +778,66 @@ background video tests (`check_source_accepts_a_video_file`,
 - Release path: `scripts/release-env` maps `$dislarp_root/target` to `/dislarp-target`; Windows release rebuilt (exe 131,608,064 bytes, ZIP 58,474,778 bytes, rc=0). `/home/` count is 0; one remapped build-dir string remains (`/dislarp-target/.../wgl_extra_bindings.rs`). Windows runtime not tested.
 - Upstream: `docs/UPSTREAM-ISSUES.md` tracks `stream_audio_can_change_while_sharing_without_picking_a_new_source`.
 - Not done this turn: Linux visual verification, Windows runtime verification, signing-key passphrase and CI secret.
+
+## Update 2026-12-21 — background video, keybinds and folder/pin/sort fixes
+
+- Background video: the window view now decodes a background video once per source and size, keeps that decoded picture for the window's size, and shows the first frame as a still while the video is paused or its animation is off.
+- Keybinds: no defect was found in the Linux keybind code paths. The keybind and push-to-talk tests pass.
+- Folders, pins and sorting: organization changes now rebuild the rail and sidebar, unpinning a DM in Settings also clears its layout pin and its core pin, the folder Unread sort counts unread servers, and folder or server drag reorder switches the sort to Manual.
+- Tests: `organization_changes_refresh_lists_and_keep_pins_and_sorts_in_step`, `background_video_decodes_once_and_keeps_its_play_count`, the existing local folder, manual reorder and keybind tests pass.
+
+## BetterChatNames, Embed More Images, DirectFileDownload fixes (2026-12-22)
+
+- BetterChatNames: channel mentions now show the plugin's formatted name in
+  `mention::linked` (escaped again so Markdown punctuation stays literal).
+  Remaining display sites were wired: search result marks and parent names,
+  search popout, inbox rows, unreads, peek, forward, browse channels,
+  switcher, rail, favorites rows, and call/voice labels. Added core
+  formatter/mention tests, an iced markdown test, and an iced UI test for
+  the formatted channel name in the sidebar and header.
+- Embed More Images: added the `extra_image_formats_decode_only_with_embed_more_images`
+  test. It builds BMP, ICO and CUR bytes in memory and checks that they do
+  not decode with the plugin off and do decode with it on, while PNG stays
+  available. Existing iced media tests cover attachment and embed picture
+  rendering. AVIF remains unsupported because decoding it needs the native
+  `dav1d`/`avif-native` dependency and a licence decision.
+- DirectFileDownload: bare allowed CDN links in message text now open the
+  Save dialog (`image_viewer::save_link`) and download through
+  `DiscordCommand::SaveLink` -> `open_channel::OpenChannel::save_link`,
+  reusing `Done::Saved` for the result notice. Added `file_name` for the
+  suggested file name and tests for it, plus an iced test that the Save
+  result dispatches the backend command.
+- Verification (2026-12-22, system cargo, fast profile): `cargo fmt --all`
+  clean; doc-links passed; clippy for `dislarp-core` and `dislarp-iced`
+  passed with `-D warnings`; core lib tests 1,086 passed; iced lib tests 724
+  passed, with only the known upstream
+  `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  failure. Full Nix `scripts/check --fast` was not completed in this
+  session because the Nix shell download was still running.
+
+## Translator fix (2026-12-22)
+
+- Timeline Auto: added `crates/dislarp-iced/src/translator.rs`. `sync.rs`
+  calls it when the open room's messages change. It resets on a room switch,
+  marks existing history as seen, and offers only new messages in a channel
+  with Auto on while the plugin is enabled. Each request calls the core
+  `translator::auto_translate`, so code/URL skipping, cache and the per-minute
+  caps still apply.
+- Visible lines: messages show `Translating…`, `Translated: ...` or
+  `Translation failed: ...` under the body (`message/mod.rs`). The message
+  menu `Translate` row now sets the same line for its pending/result/error
+  state instead of only a notice banner. `App.translations` and `Ctx` carry
+  the map, and `app/mod.rs` handles `Message::Translated { item, result }`.
+- Wording: consent dialog (`settings/mod.rs`) and Settings description
+  (`settings/plugins.rs`) now disclose manual and Auto sending, the skipped
+  code/URLs, the caps, the in-memory cache and possible provider cost.
+- Tests: core `automatic_translation_uses_a_fake_https_provider_caches_and_shows_errors`
+  covers the HTTPS request body, cache hit, provider 403 error and no cache;
+  iced `automatic_translation_offers_only_new_messages_and_shows_result_or_error_on_the_message`
+  covers the timeline trigger and message lines. Core translator tests hold
+  `TEST_LOCK` to avoid shared enabled-flag races.
+- Verification (2026-12-22, system cargo, fast profile): `cargo fmt --all`
+  clean; `cargo check --locked --profile fast -p dislarp-core -p dislarp-iced --lib`
+  passed; core `translator::tests` 13 passed; iced `translation` 1 passed;
+  iced `translator` tests 3 passed. Real provider call and real-window look
+  remain unrun. Nothing committed.

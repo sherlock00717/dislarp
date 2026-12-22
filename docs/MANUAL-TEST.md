@@ -24,12 +24,15 @@ The automated suite (`scripts/check`) covers:
   servers and DMs in the manual order (`organization::tests`). The page's
   drag handle for local folders uses the same reorder widget as a server's
   roles.
-- Translator core: `$xx` prefixes, per-channel languages and the channel
-  aware translate function are tested in `dislarp_core::translator`. The
-  iced test `translator_does_not_translate_without_consent` checks that a
-  stale Translate action is refused while the plugin is off, and
+- Translator core: `$xx` prefixes, per-channel languages, the channel aware
+  translate function and a fake HTTPS provider (request, cache and error
+  paths) are tested in `dislarp_core::translator`. The iced test
+  `translator_does_not_translate_without_consent` checks that a stale
+  Translate action is refused while the plugin is off,
   `translator_plugin_consent_saved_settings_and_visible_errors` checks the
-  consent dialog.
+  consent dialog, and
+  `automatic_translation_offers_only_new_messages_and_shows_result_or_error_on_the_message`
+  checks the timeline Auto trigger and the line under the message.
 - Release URL and signing-key audit and 16 px SVG render check: see
   `docs/RELEASE-AUDIT.md`.
 - Windows executable build and smoke check (not run on Windows).
@@ -157,50 +160,59 @@ listed in `docs/PLUGINS-AUDIT.md`:
    unchanged; keep it inside code spans/blocks to confirm code is not
    touched.
 6. **Direct File Download**: toggle on; click an allowed direct image/file
-   link and confirm the viewer opens the file directly instead of Discord's
-   proxy page. Toggle off and compare.
-7. **Message Logger**: enable with consent. Send a test message, edit it,
+   link in a message and confirm the Save dialog opens and saves the file
+   instead of opening the browser; also test a file attachment's **Open
+   Link** action. Toggle off and compare (the link opens in the browser).
+7. **Embed More Images**: toggle on; check that BMP, ICO and CUR attachments
+   show as pictures; toggle off and confirm they do not decode. AVIF is not
+   supported yet.
+8. **Better Chat Names**: toggle on; confirm channel names in the sidebar,
+   header, search, and channel mentions show capitalized words with spaces
+   instead of dashes/underscores; names sent to Discord stay unchanged.
+   Toggle off and compare.
+9. **Message Logger**: enable with consent. Send a test message, edit it,
    delete it; change each switch (`Keep deleted messages`, `Keep edit
    history`, `Collapse kept deleted messages`, `Ignore bots`, `Ignore your
    own messages`) and check the effect; enter your test user/channel/server
    IDs in the three ignore fields; click **Clear kept messages** and check
    the note. Nothing leaves the machine.
-8. **Translator**: consent comes first. While Translator is off: a
-   message's menu has no **Translate** row, searching for `$fr hello`
-   searches the typed text without translating it, and the translate box is
-   hidden with the note to enable the plugin. Click the **Translator**
-   switch: the **Enable Translator?** dialog appears; click **Cancel** and
-   confirm the plugin stays off and nothing is sent. Click the switch again,
-   read the disclosure and click **Enable**. Enter an HTTPS endpoint, API
-   key, source `auto`, target `en`, timeout `10`, max chars `500`. Click
-   **Clear translation cache** and see its note. When on, type text in
-   **Text to translate** and click **Translate**: a result or a clear error
-   appears. Under **Per-channel languages**, enter a channel id, source (or
-   leave empty for auto) and target, then click **Add channel languages**;
-   **Remove** deletes it. With the plugin on, open a message's menu and
-   click **Translate**: the result or error shows as a banner. Search for
-   `$fr hello`: the query is translated to French first, then searched.
-   Note: there is no automatic translation (per-channel or other). Saved
-   per-channel languages only choose the source and target when you use the
-   message-menu **Translate** row or a `$fr`-style search prefix, and both
-   require the plugin to be enabled through the consent dialog. A real
-   provider call is NEEDS-OWNER-TEST.
-9. **GIF Provider Switcher**: enable with consent. Click **Use Tenor**, enter
-   your Tenor API key and a timeout; open the GIF picker and confirm Tenor
-   results load over HTTPS. Repeat for **Use Giphy**; click **Use Discord**
-   and confirm Discord GIFs return. Click **Clear saved GIF provider
-   settings** and see the note. A real provider call is NEEDS-OWNER-TEST.
-10. **Send Stickers As Links**: click the switch; read the risky warning;
+10. **Translator**: consent comes first. While Translator is off: a
+    message's menu has no **Translate** row, searching for `$fr hello`
+    searches the typed text without translating it, and the translate box is
+    hidden with the note to enable the plugin. Click the **Translator**
+    switch: the **Enable Translator?** dialog appears; click **Cancel** and
+    confirm the plugin stays off and nothing is sent. Click the switch again,
+    read the disclosure and click **Enable**. Enter an HTTPS endpoint, API
+    key, source `auto`, target `en`, timeout `10`, max chars `500`. Click
+    **Clear translation cache** and see its note. When on, type text in
+    **Text to translate** and click **Translate**: a result or a clear error
+    appears. Under **Per-channel languages**, enter a channel id, source (or
+    leave empty for auto) and target, then click **Add channel languages**;
+    **Remove** deletes it. With the plugin on, open a message's menu and
+    click **Translate**: a pending line shows under the message, then the
+    result or error replaces it. Search for `$fr hello`: the query is
+    translated to French first, then searched. For automatic translation,
+    add a channel with Auto on, send a new message there (code blocks and
+    URLs are skipped): a pending line shows under the message, then the
+    result or error; messages already loaded before Auto was on are not
+    sent. The consent dialog and Settings description state the caps and that
+    the provider may charge. A real provider call is NEEDS-OWNER-TEST.
+11. **GIF Provider Switcher**: enable with consent. Click **Use Tenor**, enter
+    your Tenor API key and a timeout; open the GIF picker and confirm Tenor
+    results load over HTTPS. Repeat for **Use Giphy**; click **Use Discord**
+    and confirm Discord GIFs return. Click **Clear saved GIF provider
+    settings** and see the note. A real provider call is NEEDS-OWNER-TEST.
+12. **Send Stickers As Links**: click the switch; read the risky warning;
     click **Cancel** (stays off), then click again and **Enable anyway**.
     Change each of the four switches and drag the **Sticker Size** slider;
     send stickers in a test channel and check the link and size. Toggle off.
-11. **FakeNitro** and **FakeProfileThemes**: click each switch, confirm the
+13. **FakeNitro** and **FakeProfileThemes**: click each switch, confirm the
     risky dialog (`Cancel`, `Enable anyway`), and test the override in a
     test guild (Nitro-gated emoji and profile theme). Toggle off after.
-12. **Planned**: confirm only `Embed More Images`, `Better Chat Names` and
-    `Staff Tag` are listed, with no toggles. `Read All Notifications Button`
-    and `Better Animations` are absent.
-13. **Installed packs**: confirm **Remove** removes a pack and its applied
+14. **Planned**: confirm only `Staff Tag` is listed, with no toggle.
+    `Read All Notifications Button` and `Better Animations` are absent, and
+    `Embed More Images` and `Better Chat Names` are under Available plugins.
+15. **Installed packs**: confirm **Remove** removes a pack and its applied
     theme/keybind overrides, and the removal survives a restart.
 
 ### 4. Theme marketplace: online, offline, 404
@@ -343,9 +355,10 @@ Linux section 3:
   FakeProfileThemes. For Translator, also run the consent checks in Linux
   3.8: no **Translate** row, no translated `$fr` search, and no translate box
   while the plugin is off; **Cancel** on the consent dialog keeps it off.
-- Planned list has only `Embed More Images`, `Better Chat Names`,
-  `Staff Tag`; no **Read All Notifications Button**, no **Better
-  Animations**.
+- Planned list has only `Staff Tag`; no **Read All Notifications Button**,
+  no **Better Animations**. **Embed More Images** and **Better Chat Names**
+  are under Available plugins with switches; **Direct File Download** saves
+  allowed CDN links from messages and from attachment **Open Link**.
 
 ### 4. Theme marketplace (Windows)
 

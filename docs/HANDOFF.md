@@ -175,8 +175,13 @@ nix develop path:./nix --command cargo test --workspace
   `MenuAct::OpenMediaLink`) saves the attachment through the existing
   Save flow instead of opening the link in the browser, when the
   attachment's address is on an allowed host.
-- Bare links in message text that point at an allowed host are not
-  downloaded yet (no async download path for a bare URL).
+- Bare links in message text (`links.rs::follow_link`) also use the Save
+  dialog (`image_viewer.rs::save_link`) and download through
+  `Command::Discord(DiscordCommand::SaveLink)` -> `open_channel::save_link`.
+  The file name comes from `direct_file_download::file_name` and the same
+  `Done::Saved` notice reports success or failure.
+- Tests: `direct_file_download::tests::*` including `names_the_file_from_the_links_path`,
+  and iced `saving_a_web_link_asks_the_backend_to_download_it`.
 
 ## SendStickersAsLinks (2026-12-11)
 
@@ -216,3 +221,18 @@ nix develop path:./nix --command cargo test --workspace
   stickers, highlight animated) and a "Sticker Size" slider
   (range 80..=160, default 160) that updates the setting's
   `sticker_size`.
+
+## Translator auto timeline (2026-12-22)
+
+- `crates/dislarp-iced/src/translator.rs` calls the core
+  `translator::auto_translate` for new messages in the open channel when the
+  plugin is on and that channel has Auto on. Existing history on room open
+  is marked seen and is not sent. `sync.rs` calls the sync step; `App` keeps
+  the per-message translation states in `translations`.
+- `message/mod.rs` shows `Translating…`, `Translated: ...` or
+  `Translation failed: ...` under the message body. The message menu
+  `Translate` row uses the same line.
+- Core tests include a fake HTTPS provider path (request body, cache, 403
+  error); iced tests cover the timeline trigger and visible lines. Consent
+  and Settings wording now describe manual and Auto sending and provider
+  cost. Real provider calls remain NEEDS-OWNER-TEST.
