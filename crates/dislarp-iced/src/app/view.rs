@@ -710,50 +710,57 @@ impl App {
         if let Some(bg) = &self.layout.prefs.background_video
             && bg.is_usable()
         {
-            // Load the video's picture at the window's size and play it
-            // like an animated picture, so it shows and loops while the
-            // window redraws.
+            // The picture is decoded at the window's size once and kept by
+            // `Pictures::background_video`, so a view does not decode the
+            // video again or restart its player. If decoding fails nothing
+            // is drawn here and the theme or background image underneath
+            // is the fallback.
             let size = self.window;
-            if let Some(mut picture) = dislarp_core::chat::decode_picture_at(
-                std::path::Path::new(&bg.source),
-                size.width.max(0.0) as u32,
-                size.height.max(0.0) as u32,
-            ) {
+            let (width, height) = (size.width.max(1.0) as u32, size.height.max(1.0) as u32);
+            // Cover scales the picture to the window; Contain does not.
+            let cover = matches!(
+                bg.fit,
+                dislarp_core::background_video::BackgroundVideoFit::Cover
+            );
+            if let Some(picture) = self
+                .win
+                .pictures
+                .background_video(&bg.source, width, height, bg.looping)
+            {
+                let still = self.ctx().fit(&picture, width, height, cover);
                 // Pause on focus loss and when minimized, and honor the
                 // Animate / Reduced Motion setting. A paused video keeps
                 // its first frame as a still picture and asks for no
-                // redraws; if decoding fails nothing is drawn here and the
-                // theme or background image underneath is the fallback.
-                if dislarp_core::background_video::plays(self.shell.focused, self.shell.minimized)
-                    && crate::pictures::plays(self)
-                {
-                    // A looping video plays its frames again after the
-                    // decoded window; one that doesn't stops after a pass.
-                    if let Some(animation) = picture.animation.as_mut() {
-                        animation.plays = bg.loop_plays();
-                    }
-                } else {
-                    picture.animation = None;
+                // redraws.
+                let playing =
+                    dislarp_core::background_video::plays(self.shell.focused, self.shell.minimized)
+                        && crate::pictures::plays(self);
+                if playing {
+                    let media = self.ctx().media_look();
+                    let animated = self
+                        .win
+                        .pictures
+                        .animated(
+                            &picture,
+                            size,
+                            iced::Rectangle::with_size(size),
+                            cover,
+                            media,
+                        )
+                        .opacity(bg.opacity)
+                        .still(still);
+                    layers = layers.push(animated);
+                } else if let Some(still) = still {
+                    let still = iced::widget::image(still)
+                        .content_fit(iced::ContentFit::Fill)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .opacity(bg.opacity);
+                    layers = layers.push(container(still).width(Length::Fill).height(Length::Fill));
                 }
-                let picture = std::sync::Arc::new(picture);
-                // Cover scales the picture to the window; Contain does not.
-                let cover = matches!(
-                    bg.fit,
-                    dislarp_core::background_video::BackgroundVideoFit::Cover
-                );
-                let animated = self
-                    .win
-                    .pictures
-                    .animated(
-                        &picture,
-                        size,
-                        iced::Rectangle::with_size(size),
-                        cover,
-                        crate::pictures::MediaLook::default(),
-                    )
-                    .opacity(bg.opacity);
-                layers = layers.push(animated);
             }
+        } else {
+            self.win.pictures.clear_background_video();
         }
         layers = layers.push(crate::widgets::Below::new(
             content,

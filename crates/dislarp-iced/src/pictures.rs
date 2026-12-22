@@ -219,6 +219,9 @@ pub struct Pictures {
     /// Moving pictures playing: those the last view didn't show go after
     /// it.
     pub players: Players,
+    /// The window's background video, decoded once for its source and the
+    /// size it plays at, so a view doesn't decode it again or restart it.
+    background_video: RefCell<Option<BackgroundVideoPicture>>,
     /// Copies of pictures at the sizes messages show them at.
     pub fitter: RefCell<Fitter>,
     /// Whether each picture shown in a box is opaque all over, looked at
@@ -236,6 +239,7 @@ impl Pictures {
             marks: Default::default(),
             emoji: Default::default(),
             players: Players::default(),
+            background_video: Default::default(),
             fitter: RefCell::new(fitter),
             opaque: Default::default(),
         }
@@ -260,6 +264,49 @@ impl Pictures {
         self.players.begin();
         self.fitter.borrow_mut().begin();
         Viewing(self)
+    }
+
+    /// The background video at `source`, decoded at `width` by `height`
+    /// pixels and kept while they and `loops` stay the same. None when it
+    /// can't be decoded.
+    pub fn background_video(
+        &self,
+        source: &str,
+        width: u32,
+        height: u32,
+        loops: bool,
+    ) -> Option<Arc<Picture>> {
+        let mut cache = self.background_video.borrow_mut();
+        if let Some(entry) = cache.as_ref()
+            && entry.source == source
+            && entry.width == width
+            && entry.height == height
+            && entry.loops == loops
+        {
+            return entry.picture.clone();
+        }
+        let picture =
+            dislarp_core::chat::decode_picture_at(std::path::Path::new(source), width, height).map(
+                |mut picture| {
+                    if let Some(animation) = picture.animation.as_mut() {
+                        animation.plays = if loops { 0 } else { 1 };
+                    }
+                    Arc::new(picture)
+                },
+            );
+        *cache = Some(BackgroundVideoPicture {
+            source: source.to_owned(),
+            width,
+            height,
+            loops,
+            picture: picture.clone(),
+        });
+        picture
+    }
+
+    /// Lets go of the background video's decoded picture.
+    pub fn clear_background_video(&self) {
+        *self.background_video.borrow_mut() = None;
     }
 
     /// `picture` playing in the view being built, drawn at `at` within a
@@ -300,6 +347,7 @@ impl Pictures {
         self.marks.borrow_mut().clear();
         self.emoji.borrow_mut().clear();
         self.players.clear();
+        self.clear_background_video();
         self.fitter.borrow_mut().forget();
     }
 
@@ -307,6 +355,7 @@ impl Pictures {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.previews.borrow().is_empty()
+            && self.background_video.borrow().is_none()
             && self.opaque.borrow().is_empty()
             && self.scaled.borrow().is_empty()
             && self.group_backs.borrow().is_empty()
@@ -327,6 +376,15 @@ impl Drop for Viewing<'_> {
         pictures.fitter.borrow_mut().end();
         pictures.players.end();
     }
+}
+
+/// The background video's decoded picture, and what it was decoded for.
+struct BackgroundVideoPicture {
+    source: String,
+    width: u32,
+    height: u32,
+    loops: bool,
+    picture: Option<Arc<Picture>>,
 }
 
 /// Plays a moving picture: frames decoded one at a time as they fall due,
@@ -1602,6 +1660,42 @@ mod tests {
         now = now.max(due);
         let idx = player.advance(now).expect("advanced second loop");
         assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn background_video_decodes_once_and_keeps_its_play_count() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gif-h264.mp4"
+        );
+        let first = pictures
+            .background_video(path, 320, 180, true)
+            .expect("the video decodes");
+        let second = pictures
+            .background_video(path, 320, 180, true)
+            .expect("the video is cached");
+        assert!(Arc::ptr_eq(&first, &second), "decoded once");
+        assert_eq!(
+            first.animation.as_ref().map(|animation| animation.plays),
+            Some(0),
+            "looping plays forever"
+        );
+        let once = pictures
+            .background_video(path, 320, 180, false)
+            .expect("a single pass decodes");
+        assert!(!Arc::ptr_eq(&first, &once), "looping changes the picture");
+        assert_eq!(
+            once.animation.as_ref().map(|animation| animation.plays),
+            Some(1),
+            "not looping plays once"
+        );
+        pictures.clear_background_video();
+        assert!(
+            pictures
+                .background_video("missing.mp4", 320, 180, true)
+                .is_none()
+        );
     }
 
     #[test]
