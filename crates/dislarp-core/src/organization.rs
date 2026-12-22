@@ -191,7 +191,7 @@ impl OrganizationState {
             return Err("Folder name is too long (64 characters at most)".into());
         }
         let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
-        f.name = name.to_owned();
+        name.clone_into(&mut f.name);
         Ok(())
     }
 
