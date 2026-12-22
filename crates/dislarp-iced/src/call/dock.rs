@@ -315,12 +315,13 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let state = ctx.state;
     let voice = &state.voice;
+    let name = dislarp_core::chat_names::display(&voice.name);
     let detail = if state.preview {
-        format!("{} · Sample", voice.name)
+        format!("{name} · Sample")
     } else if voice.end_to_end {
-        format!("{} · End-to-end encrypted", voice.name)
+        format!("{name} · End-to-end encrypted")
     } else {
-        format!("{} · Secure connection", voice.name)
+        format!("{name} · Secure connection")
     };
     let (muted, lit) = (theme.muted, theme.text);
     let line = button(
@@ -381,12 +382,13 @@ fn sharing_line<'a>(
             .into()
     };
     let watchers = sharing.viewers.len();
+    let name = dislarp_core::chat_names::display(&voice.name);
     let words = if !live {
         super::stage::share_status(voice).to_owned()
     } else if watchers > 0 {
-        format!("Streaming to {} · {watchers} watching", voice.name)
+        format!("Streaming to {name} · {watchers} watching")
     } else {
-        format!("Streaming to {}", voice.name)
+        format!("Streaming to {name}")
     };
     row![
         container(lead).width(LEAD).align_y(Alignment::Center),

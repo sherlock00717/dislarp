@@ -365,7 +365,7 @@ pub fn thread_sync(app: &mut App) -> Task<Message> {
     }
     let name = state
         .aside_room()
-        .map(|room| room.name.clone())
+        .map(|room| dislarp_core::chat_names::display(&room.name).into_owned())
         .unwrap_or_default();
     let (ready, loading, start, failed) = (
         core.ready,

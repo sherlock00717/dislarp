@@ -10,6 +10,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
+/// Serialises tests that turn the plugin on and off.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
+    TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// Sets whether the plugin formats names shown on screen.
 pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
@@ -71,6 +82,7 @@ mod tests {
 
     #[test]
     fn disabled_keeps_the_real_name() {
+        let _guard = super::test_guard();
         set_enabled(false);
         assert_eq!(display("general-chat"), "general-chat");
         set_enabled(true);

@@ -157,10 +157,11 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
         format!("{} calling", who_is_here(&room.people))
     };
     // A ring that pulses while it rings.
+    let name = dislarp_core::chat_names::display(&room.name);
     let ring = Pulse::new(
         container(
             app.ctx().face(
-                Face::new(room.avatar.as_deref(), &room.name, 72.0)
+                Face::new(room.avatar.as_deref(), name.clone(), 72.0)
                     .group(room_group_icon(room).as_ref().map(GroupIcon::as_face)),
             ),
         )
@@ -171,7 +172,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
     let answer = |accept: bool| Message::Call(Event::Answer(room.id.clone(), accept));
     let card = column![
         container(ring).center_x(Length::Fill),
-        text(room.name.as_str())
+        text(name)
             .size(18)
             .font(BOLD)
             .color(theme.text)
@@ -238,7 +239,10 @@ fn switch_prompt(app: &App) -> Option<(String, bool)> {
     let id = state.switch_voice.as_ref()?;
     let voice = &state.voice;
     let room = state.rooms.iter().find(|room| &room.id == id);
-    let target = room.map_or("the other channel", |room| room.name.as_str());
+    let target = room.map_or_else(
+        || "the other channel".into(),
+        |room| dislarp_core::chat_names::display(&room.name).into_owned(),
+    );
     let muted = if crate::call::stage::joins_muted(app) {
         " You'll join muted."
     } else {
@@ -252,20 +256,17 @@ fn switch_prompt(app: &App) -> Option<(String, bool)> {
             room.and_then(|room| room.people.iter().find(|person| &person.id == user))
                 .map_or("someone", |person| person.name.as_str())
         });
+    let current = dislarp_core::chat_names::display(&voice.name);
     Some(match watch {
         Some(name) if !voice.active() => (format!("Join {target} to watch {name}'s stream?"), true),
         Some(name) => (
             format!(
-                "You're already in {}. Leave it and join {target} to watch {name}'s stream?{muted}",
-                voice.name
+                "You're already in {current}. Leave it and join {target} to watch {name}'s stream?{muted}"
             ),
             false,
         ),
         None => (
-            format!(
-                "You're already in {}. Leave it and join {target}?{muted}",
-                voice.name
-            ),
+            format!("You're already in {current}. Leave it and join {target}?{muted}"),
             false,
         ),
     })

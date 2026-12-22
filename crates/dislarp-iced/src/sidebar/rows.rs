@@ -774,6 +774,7 @@ fn favorite_rows(
         if !name.to_lowercase().contains(&query) {
             return None;
         }
+        let shown = dislarp_core::chat_names::display(name).into_owned();
         if collapsed
             && state.selected.as_ref() != Some(&room.id)
             && room.unread == 0
@@ -782,7 +783,7 @@ fn favorite_rows(
             return None;
         }
         let mut row = room_row(state, room, dark, &posts, &spots);
-        row.name.clone_from(name);
+        row.name = shown;
         row.close = None;
         Some(SideRow::Room(Box::new(row)))
     };

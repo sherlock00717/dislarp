@@ -629,24 +629,33 @@ pub fn search_sync(app: &mut App) {
             let starts = index == 0 || hits[index - 1].room != hit.room;
             let parent_of = |parent: &String| {
                 let parent = state.rooms.iter().find(|room| room.id == *parent)?;
-                Some((crate::sidebar::room_icon(parent), parent.name.clone()))
+                Some((
+                    crate::sidebar::room_icon(parent),
+                    dislarp_core::chat_names::display(&parent.name).into_owned(),
+                ))
             };
             // A listed channel, or a thread Discord named with the results.
             let listed = state.rooms.iter().find(|room| room.id == hit.room);
             let heading = match (listed, &hit.thread) {
                 _ if !server || !starts => None,
-                (Some(room), _) => Some(Heading {
-                    icon: crate::sidebar::room_icon(room),
-                    marks: words.marks(&room.name),
-                    name: dislarp_core::chat_names::display(&room.name).into_owned(),
-                    parent: room.parent.as_ref().and_then(parent_of),
-                }),
-                (None, Some((name, parent))) => Some(Heading {
-                    icon: Icon::Thread,
-                    marks: words.marks(name),
-                    name: name.clone(),
-                    parent: parent.as_ref().and_then(parent_of),
-                }),
+                (Some(room), _) => {
+                    let name = dislarp_core::chat_names::display(&room.name).into_owned();
+                    Some(Heading {
+                        icon: crate::sidebar::room_icon(room),
+                        marks: words.marks(&name),
+                        name,
+                        parent: room.parent.as_ref().and_then(parent_of),
+                    })
+                }
+                (None, Some((name, parent))) => {
+                    let name = dislarp_core::chat_names::display(name).into_owned();
+                    Some(Heading {
+                        icon: Icon::Thread,
+                        marks: words.marks(&name),
+                        name,
+                        parent: parent.as_ref().and_then(parent_of),
+                    })
+                }
                 (None, None) => None,
             };
             Result {

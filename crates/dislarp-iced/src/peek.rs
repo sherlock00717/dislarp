@@ -175,9 +175,9 @@ pub fn view<'a>(app: &'a App, ctx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Me
     let theme = ctx.look.theme;
     let room = state.rooms.iter().find(|room| room.id == peek.room)?;
     let name = if room.direct {
-        room.name.clone()
+        dislarp_core::chat_names::display(&room.name).into_owned()
     } else {
-        format!("#{}", room.name)
+        format!("#{}", dislarp_core::chat_names::display(&room.name))
     };
     let note = match &peek.messages {
         None => Some("Loading messages...".to_owned()),

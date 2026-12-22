@@ -133,9 +133,15 @@ pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String
             continue;
         }
         // A name is shown as typed: one such as `[x](https://…)` would
-        // otherwise be a link of its own. A channel's comes escaped already.
-        let text = match mention.target {
-            Target::Channel(_) => mention.text.clone(),
+        // otherwise be a link of its own. A channel's comes escaped already;
+        // Better Chat Names formats it for display, then it is escaped again.
+        let text = match &mention.target {
+            Target::Channel(_) => {
+                let plain = unescaped(&mention.text);
+                let name = plain.strip_prefix('#').unwrap_or(&plain);
+                let shown = crate::chat_names::display(name);
+                format!("#{}", crate::links::escape_markdown(&shown))
+            }
             _ => crate::links::escape_markdown(&mention.text),
         };
         let color = mention.color.unwrap_or(link_color) & 0xff_ffff;
@@ -148,6 +154,25 @@ pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String
     }
     out.push_str(&escaped[last..]);
     out
+}
+
+/// `text` with Markdown's backslash escapes removed, as a channel's name is
+/// sent with escapes where it shows.
+fn unescaped(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(character) = chars.next() {
+        if character == '\\'
+            && chars
+                .clone()
+                .next()
+                .is_some_and(|next| next.is_ascii_punctuation())
+        {
+            continue;
+        }
+        plain.push(character);
+    }
+    plain
 }
 
 /// A message's `body` as its author would type it again, to edit: a channel's
@@ -546,11 +571,13 @@ mod tests {
 
     #[test]
     fn a_channels_mention_opens_it_and_shows_its_escaped_name() {
+        let _guard = crate::chat_names::test_guard();
+        crate::chat_names::set_enabled(false);
         let target = Target::Channel("discord:1:2".into());
         assert_eq!(super::target(&link(&target)), Some(target.clone()));
         let mentions = [Mentioned {
             text: "#off\\-topic".into(),
-            target,
+            target: target.clone(),
             color: None,
             at: vec![4],
         }];
@@ -558,6 +585,24 @@ mod tests {
             linked("see #off\\-topic", &mentions, 0x112233),
             "see <font color=\"#112233\">[#off\\-topic](<dislarp:channel/discord:1:2>)</font>"
         );
+        // With Better Chat Names on, the mention shows its formatted name,
+        // with any Markdown punctuation still escaped.
+        crate::chat_names::set_enabled(true);
+        assert_eq!(
+            linked("see #off\\-topic", &mentions, 0x112233),
+            "see <font color=\"#112233\">[#Off Topic](<dislarp:channel/discord:1:2>)</font>"
+        );
+        let punctuation = [Mentioned {
+            text: "#ops\\-\\[new\\]".into(),
+            target,
+            color: None,
+            at: vec![0],
+        }];
+        assert_eq!(
+            linked("#ops\\-\\[new\\]", &punctuation, 0x112233),
+            "<font color=\"#112233\">[#Ops \\[new\\]](<dislarp:channel/discord:1:2>)</font>"
+        );
+        crate::chat_names::set_enabled(false);
     }
 
     #[test]

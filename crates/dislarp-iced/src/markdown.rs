@@ -1068,6 +1068,21 @@ mod tests {
     }
 
     #[test]
+    fn better_chat_names_formats_channel_mentions() {
+        use dislarp_core::mention::{Mentioned, Target};
+        let mentions = [Mentioned {
+            text: "#off\\-topic".into(),
+            target: Target::Channel("1".into()),
+            color: None,
+            at: vec![0],
+        }];
+        dislarp_core::chat_names::set_enabled(true);
+        let body = parse("#off\\-topic", &mentions, 0, "m", |_| false);
+        dislarp_core::chat_names::set_enabled(false);
+        assert_eq!(body.plain(), "#Off Topic");
+    }
+
+    #[test]
     fn emoji_link_to_their_cards_out_of_code_and_links() {
         let custom = vec![dislarp_core::chat::CustomEmoji {
             text: ":pog:".into(),

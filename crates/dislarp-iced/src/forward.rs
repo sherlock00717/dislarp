@@ -246,8 +246,12 @@ impl<'a> View<'a> {
                 .cx
                 .avatar(server.icon.as_deref(), &server.name, 32.0, 10.0, 1.0),
             None if room.direct => self.cx.face(
-                Face::new(room.avatar.as_deref(), &room.name, 32.0)
-                    .group(room_group_icon(room).as_ref().map(GroupIcon::as_face)),
+                Face::new(
+                    room.avatar.as_deref(),
+                    dislarp_core::chat_names::display(&room.name),
+                    32.0,
+                )
+                .group(room_group_icon(room).as_ref().map(GroupIcon::as_face)),
             ),
             None => {
                 let ground = theme.field;
@@ -285,7 +289,7 @@ impl<'a> View<'a> {
         let line = row![
             face,
             column![
-                text(room.name.clone())
+                text(dislarp_core::chat_names::display(&room.name))
                     .size(16)
                     .font(MEDIUM)
                     .color(theme.text)

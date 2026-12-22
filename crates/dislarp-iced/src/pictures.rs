@@ -13,6 +13,7 @@
 //! redraw clock (`animated::Animated`).
 
 use std::{
+    borrow::Cow,
     cell::RefCell,
     collections::HashMap,
     sync::{Arc, Weak},
@@ -529,7 +530,7 @@ pub fn room_group_icon(room: &dislarp_core::chat::ChatRoom) -> Option<GroupIcon>
 /// What [`App::face`] draws.
 pub struct Face<'a> {
     pub url: Option<&'a str>,
-    pub name: &'a str,
+    pub name: Cow<'a, str>,
     /// What picks the tint without a picture, when not the name: a group
     /// DM's by its room id.
     pub key: Option<&'a str>,
@@ -569,10 +570,10 @@ pub struct Face<'a> {
 impl<'a> Face<'a> {
     /// A face of `size` from its picture's address, or else `name`'s
     /// initial on its tint: fully drawn, with no decoration or dot.
-    pub fn new(url: Option<&'a str>, name: &'a str, size: f32) -> Self {
+    pub fn new(url: Option<&'a str>, name: impl Into<Cow<'a, str>>, size: f32) -> Self {
         Self {
             url,
-            name,
+            name: name.into(),
             key: None,
             size,
             opacity: 1.0,
@@ -1244,7 +1245,7 @@ impl<'a> crate::ctx::Ctx<'a> {
             if (for_member && !initials.members) || (initials.reveal && revealed) {
                 return None;
             }
-            let letter = dislarp_core::themes::content::initial_letter(name)?;
+            let letter = dislarp_core::themes::content::initial_letter(name.as_ref())?;
             Some((initials, letter))
         });
         let avatar = if let Some((initials, letter)) = illuminated {
@@ -1297,8 +1298,8 @@ impl<'a> crate::ctx::Ctx<'a> {
                     .unwrap_or_else(|| {
                         self.avatar_tinted_exact(
                             url,
-                            name,
-                            key.unwrap_or(name),
+                            name.as_ref(),
+                            key.unwrap_or(name.as_ref()),
                             avatar_size,
                             radius,
                             opacity,

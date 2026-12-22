@@ -376,7 +376,7 @@ pub fn rail(
         })
         .map(|room| RailItem {
             id: room.id.clone(),
-            name: room.name.clone(),
+            name: dislarp_core::chat_names::display(&room.name).into_owned(),
             icon: room.avatar.clone(),
             group_icon: room_group_icon(room),
             kind: Kind::Dm,
@@ -3094,7 +3094,7 @@ impl<'a> View<'a> {
                 row![
                     self.cx.look.glyph(icon, 16, theme.muted),
                     column![
-                        elide(room.name.as_str())
+                        elide(dislarp_core::chat_names::display(&room.name))
                             .size(12)
                             .font(BOLD)
                             .color(theme.secondary),

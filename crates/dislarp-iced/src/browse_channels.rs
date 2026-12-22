@@ -189,13 +189,17 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
         BrowsedKind::Announcement => Icon::Announcement,
         BrowsedKind::Category | BrowsedKind::Text => Icon::Hash,
     };
-    let mut words = column![elide(channel.name.as_str()).size(15).font(SEMIBOLD).color(
-        if channel.by_category {
-            theme.muted
-        } else {
-            theme.text
-        }
-    )]
+    let shown = dislarp_core::chat_names::display(&channel.name);
+    let mut words = column![
+        elide(shown)
+            .size(15)
+            .font(SEMIBOLD)
+            .color(if channel.by_category {
+                theme.muted
+            } else {
+                theme.text
+            })
+    ]
     .spacing(2);
     if !channel.topic.is_empty() {
         words = words.push(elide(channel.topic.as_str()).size(12).color(theme.muted));

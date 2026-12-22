@@ -225,7 +225,7 @@ impl Quick {
             .collect();
         let found_room = |room: &dislarp_core::chat::ChatRoom| Found {
             id: room.id.clone(),
-            name: room.name.clone(),
+            name: dislarp_core::chat_names::display(&room.name).into_owned(),
             place: if room.direct {
                 "Direct message".to_owned()
             } else {

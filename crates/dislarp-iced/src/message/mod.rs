@@ -1790,12 +1790,13 @@ fn forward_footer<'a>(
             if room.locked {
                 return None;
             }
+            let name = dislarp_core::chat_names::display(&room.name);
             let label = if room.parent.is_some() {
-                format!("\"{}\"", room.name)
+                format!("\"{name}\"")
             } else if room.voice {
-                room.name.clone()
+                name.into_owned()
             } else {
-                format!("#{}", room.name)
+                format!("#{name}")
             };
             (None, label)
         }

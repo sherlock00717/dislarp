@@ -1130,9 +1130,9 @@ pub fn inbox_sync(app: &mut App) {
     let row_of = |room: &dislarp_core::chat::ChatRoom| InboxRow {
         id: room.id.clone(),
         name: if room.direct {
-            room.name.clone()
+            dislarp_core::chat_names::display(&room.name).into_owned()
         } else {
-            format!("#{}", room.name)
+            format!("#{}", dislarp_core::chat_names::display(&room.name))
         },
         avatar_name: room.name.clone(),
         place: places

@@ -2897,6 +2897,30 @@ fn local_folders_show_on_rail_follow_sort_and_menus_offer_local_actions() {
     assert_eq!(reopened.layout.organization.folder_sort, SortMode::Unread);
 }
 
+#[test]
+fn better_chat_names_formats_the_open_channel_and_its_sidebar_name() {
+    let _guard = super::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start_unguarded(&folder, true);
+    app.plugins.enable("better-chat-names").unwrap();
+    crate::plugins::display_plugins_from_registry(&app.plugins);
+    app.client
+        .dispatch(dislarp_core::application::Action::Navigate(
+            dislarp_core::application::Navigation::Server("coop".into()),
+        ));
+    app.client
+        .dispatch(dislarp_core::application::Action::SelectRoom(
+            "looking-for-group".into(),
+        ));
+    let _ = app.sync();
+    let shown = shows(&app, "Looking For Group");
+    let raw = shows(&app, "looking-for-group");
+    dislarp_core::chat_names::set_enabled(false);
+    assert!(shown && !raw, "the channel's formatted name shows");
+}
+
 /// Enabling a risky plugin asks first: the warning dialog states the Discord
 /// policy risk and the account consequences; Cancel leaves it off; Enable
 /// anyway turns it on, remembers the choice, and it comes back after a
