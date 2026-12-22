@@ -6556,6 +6556,53 @@ mod tests {
     }
 
     #[test]
+    fn extra_image_formats_decode_only_with_embed_more_images() {
+        let _guard = crate::extra_images::test_guard();
+        crate::extra_images::set_enabled(false);
+        let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]));
+        let mut bmp = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .unwrap();
+        let mut ico = Vec::new();
+        let frame = image::codecs::ico::IcoFrame::as_png(
+            image.as_raw(),
+            3,
+            2,
+            image::ExtendedColorType::Rgba8,
+        )
+        .unwrap();
+        image::codecs::ico::IcoEncoder::new(&mut ico)
+            .encode_images(&[frame])
+            .unwrap();
+        // A cursor uses the ICO container with type 2.
+        let mut cur = ico.clone();
+        cur[2] = 2;
+        cur[3] = 0;
+        for (name, data) in [("bmp", &bmp), ("ico", &ico), ("cur", &cur)] {
+            assert!(
+                decode_picture(data, 360, 270).is_none(),
+                "{name} waits for the plugin"
+            );
+        }
+        crate::extra_images::set_enabled(true);
+        for (name, data) in [("bmp", &bmp), ("ico", &ico), ("cur", &cur)] {
+            let picture = decode_picture(data, 360, 270).expect(name);
+            assert_eq!((picture.width, picture.height), (3, 2), "{name}");
+            assert_eq!(&picture.rgba[..4], &[10, 20, 30, 255], "{name}");
+        }
+        // PNG stays available with the plugin off.
+        let mut png = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        crate::extra_images::set_enabled(false);
+        assert!(decode_picture(&png, 360, 270).is_some());
+        assert!(decode_picture(&bmp, 360, 270).is_none());
+        assert!(decode_picture(&cur, 360, 270).is_none());
+    }
+
+    #[test]
     fn reads_frame_timings_as_the_decoders_give_them() {
         let decoded = |data: &[u8], format: AnimationFormat| -> Vec<u32> {
             let (_, frames) = image_frames(std::io::Cursor::new(data), format).unwrap();
