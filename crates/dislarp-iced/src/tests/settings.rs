@@ -3110,7 +3110,7 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     assert!(shows(&app, "Enable Translator?"));
     assert!(shows(
         &app,
-        "Translator sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
+        "Translator sends message text to the HTTPS endpoint you set, with its source and target language and your API key. Text is sent when you press Translate, use Translate in a message's menu or a $xx search prefix, or turn on Auto for a channel. Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Your provider may charge for these requests. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
     ));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("the dialog's Cancel");

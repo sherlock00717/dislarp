@@ -135,6 +135,29 @@ pub fn reveal_key(item: &str, index: usize) -> String {
     format!("{item}/a{index}")
 }
 
+/// The translation line under `message`, while it waits, shows its result,
+/// or shows an error, from the Translator plugin.
+fn translation_line<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    message: &ChatMessage,
+) -> Option<Element<'a, Message>> {
+    let state = ctx.translations.state(&message.item)?;
+    let line = state.line()?;
+    let theme = ctx.look.theme;
+    let color = match state {
+        crate::translator::State::Error(_) => theme.danger_text,
+        crate::translator::State::Done(_) => theme.secondary,
+        crate::translator::State::Pending => theme.muted,
+    };
+    Some(
+        text(line)
+            .size(theme.type_size("small", 12.0))
+            .font(theme.font("small", REGULAR))
+            .color(color)
+            .into(),
+    )
+}
+
 /// Row `index`'s message, beside its gutter.
 pub fn message_content<'a>(
     ctx: crate::ctx::Ctx<'a>,
@@ -240,6 +263,9 @@ pub fn message_content<'a>(
                 .font(theme.font("small", REGULAR))
                 .color(theme.muted),
         );
+    }
+    if let Some(line) = translation_line(ctx, message) {
+        content = content.push(container(line).padding(Padding::ZERO.top(4)));
     }
     let gallery = Gallery::of(
         &message.attachments,

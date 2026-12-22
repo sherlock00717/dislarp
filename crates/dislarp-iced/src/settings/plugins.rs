@@ -376,7 +376,7 @@ impl Settings {
                     cx.keep("translator", &cx.layout.translator);
                     self.plugin_note = Some(if on {
                         format!(
-                            "Automatic translation is on for {channel}; messages there are sent to your endpoint up to 10 per minute and 5000 characters per minute."
+                            "Automatic translation is on for {channel}; new messages there are sent to your endpoint up to 10 per minute and 5000 characters per minute, and results or errors show under each message. Your provider may charge for these requests."
                         )
                     } else {
                         format!("Automatic translation is off for {channel}.")
@@ -1182,7 +1182,7 @@ impl<'a> Page<'a> {
                 if m.id == "translator" {
                     let settings = dislarp_core::translator::settings();
                     parts.push(
-                        text("Sends only the message text you explicitly translate, its source and target language, and your API key to the HTTPS endpoint you set. Nothing is translated automatically. Your endpoint and key are saved in layout.json on this device; the translation cache holds at most 50 texts in memory until Dislarp closes or you clear it.")
+                        text("Translator sends message text to the HTTPS endpoint you set, with its source and target language and your API key. Text is sent only when you press Translate, use Translate in a message's menu or a $xx search prefix, or turn on Auto for a channel. Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Your provider may charge for these requests. Translations show under the message; the cache holds at most 50 texts in memory until Dislarp closes or you clear it. Your endpoint and key are saved in layout.json on this device.")
                             .size(12)
                             .color(theme.muted)
                             .into(),
@@ -1270,7 +1270,7 @@ impl<'a> Page<'a> {
                             .into(),
                     );
                     parts.push(
-                        text("A channel id with its source (auto if empty) and target. Auto: off by default; turn it on to send new messages in that channel to your provider automatically (code blocks and URLs are never sent; at most 10 messages and 5000 characters per minute).")
+                        text("A channel id with its source (auto if empty) and target. Auto: off by default; turn it on to send new messages in that channel to your provider automatically. Results and errors show under each message. Code blocks and URLs are never sent; at most 10 messages and 5000 characters per minute. Your provider may charge for requests.")
                             .size(12)
                             .color(theme.muted)
                             .into(),
@@ -1285,7 +1285,7 @@ impl<'a> Page<'a> {
                         let toggle =
                             button(text(if lang.auto { "Auto: on" } else { "Auto: off" }).size(11))
                                 .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                    Event::ToggleTranslatorAuto(channel_id.clone(), !lang.auto),
+                                    Event::ToggleTranslatorAuto(channel_id, !lang.auto),
                                 )));
                         parts.push(
                             row![

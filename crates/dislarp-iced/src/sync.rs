@@ -412,6 +412,7 @@ impl App {
                 self.timeline.latest_due = false;
                 tasks.push(crate::timeline::scroll::go_to_end(self));
             }
+            tasks.push(crate::translator::sync(self, messages_changed, switched));
             tasks.push(self.report());
         }
         tasks.push(crate::timeline::scroll::follow_jumps(self));

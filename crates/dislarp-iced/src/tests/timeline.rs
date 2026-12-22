@@ -2202,6 +2202,74 @@ fn a_follow_up_messages_clock_with_seconds_stays_clear_of_its_text() {
     );
 }
 
+/// Auto translation sends only new messages in a channel with Auto on, and
+/// shows the result or error under the message instead of only a banner.
+#[test]
+fn automatic_translation_offers_only_new_messages_and_shows_result_or_error_on_the_message() {
+    let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::translator::clear_cache();
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    let mut app = super::start_unguarded(&folder, true);
+    let settings = dislarp_core::translator::Settings {
+        endpoint: "https://translate.example.org/translate".into(),
+        api_key: "user-supplied-key".into(),
+        channel_languages: [(
+            "general".to_string(),
+            dislarp_core::translator::ChannelLanguage {
+                source: "auto".into(),
+                target: "fr".into(),
+                auto: true,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..dislarp_core::translator::Settings::default()
+    };
+    dislarp_core::translator::set(settings);
+    dislarp_core::translator::set_enabled(true);
+    let new = Arc::new(dislarp_core::chat::ChatMessage {
+        item: "new-1".into(),
+        author: "Sam".into(),
+        body: "Hello world".into(),
+        ..Default::default()
+    });
+    change(&mut app, |state| {
+        let mut messages = (*state.messages).clone();
+        messages.push(new);
+        state.messages = Arc::new(messages);
+    });
+    assert_eq!(
+        app.translations.state("new-1"),
+        Some(&crate::translator::State::Pending),
+        "Auto offers the new message"
+    );
+    assert!(
+        app.translations.state("general-0").is_none(),
+        "messages already in the room are not sent"
+    );
+    let _ = app.update(Message::Translated {
+        item: "new-1".into(),
+        result: Err("translation service answered 403: Invalid API key".into()),
+    });
+    assert!(shows(
+        &app,
+        "Translation failed: translation service answered 403: Invalid API key"
+    ));
+    let _ = app.update(Message::Translated {
+        item: "new-1".into(),
+        result: Ok(Some("Bonjour le monde".into())),
+    });
+    assert!(shows(&app, "Translated: Bonjour le monde"));
+    dislarp_core::translator::set(dislarp_core::translator::Settings::default());
+    dislarp_core::translator::set_enabled(false);
+    dislarp_core::translator::clear_cache();
+}
+
 #[test]
 fn a_nitro_avatar_plays_while_any_message_of_its_group_is_pointed_at() {
     use dislarp_core::chat::ChatMessage;

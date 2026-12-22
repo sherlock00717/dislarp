@@ -105,6 +105,8 @@ pub struct Ctx<'a> {
     pub browse_filter: &'a str,
     /// The thread's width beside the conversation, as dragged and kept.
     pub aside_width: f32,
+    /// Translation lines under messages, by message item.
+    pub translations: &'a crate::translator::Translations,
     /// What shows beside and over the conversation, as the root decides.
     pub open: Open,
 }

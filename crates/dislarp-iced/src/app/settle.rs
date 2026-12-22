@@ -76,6 +76,7 @@ impl App {
             account_pointed: self.account_pointed,
             browse_filter: &self.sidebar.browse_filter,
             aside_width: crate::thread::aside_width(self),
+            translations: &self.translations,
             open: crate::ctx::Open {
                 members: crate::header::members_shown(self),
                 aside: crate::thread::aside_shown(self),

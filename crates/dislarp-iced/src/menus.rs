@@ -1195,18 +1195,28 @@ pub fn act(
             let Some(message) = app.client.state().message(&item) else {
                 return focus;
             };
+            let message_item = message.item.clone();
             let body = message.body.clone();
             let channel = app.client.state().selected.clone().unwrap_or_default();
             let settings = dislarp_core::translator::settings();
             let (settings, text) = dislarp_core::translator::directed(&settings, &channel, &body);
             if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
-                app.client.dispatch(Action::Notice(error));
+                app.translations
+                    .set(&message_item, crate::translator::State::Error(error));
                 return Task::batch([app.sync(), focus]);
             }
-            Task::perform(
-                async move { dislarp_core::translator::translate(&text, &settings).await },
-                Message::Translated,
-            )
+            app.translations
+                .set(&message_item, crate::translator::State::Pending);
+            Task::batch([
+                Task::perform(
+                    async move { dislarp_core::translator::translate(&text, &settings).await },
+                    move |result| Message::Translated {
+                        item: message_item,
+                        result: result.map(Some),
+                    },
+                ),
+                app.sync(),
+            ])
         }
         MenuAct::CopySelection => match crate::timeline::selection::copied_selection(app) {
             Some(copied) => Task::batch([iced::clipboard::write(copied), focus]),

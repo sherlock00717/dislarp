@@ -1,10 +1,12 @@
 //! Translator plugin: opt-in, consent-gated translation through a
 //! user-supplied HTTPS endpoint and API key.
 //!
-//! Nothing is translated automatically. A caller must ask for a specific
-//! text (the Plugins page does so only when the person presses Translate),
-//! and [`translate`] checks the settings and the length limit before any
-//! request is made. No key or endpoint is built in.
+//! Nothing is translated by default. A person can translate a text
+//! explicitly (the Plugins page's Translate button, a message's Translate
+//! row, or a `$xx` search prefix), or opt in per channel with Auto. Auto
+//! skips code blocks and URLs and enforces the per-minute caps. [`translate`]
+//! checks the settings and the length limit before any request is made.
+//! No key or endpoint is built in.
 //!
 //! What is kept on this device: the endpoint, API key and language and limit
 //! settings in `layout.json`, and an in-memory cache of at most [`CACHE_CAP`]
@@ -100,6 +102,11 @@ pub fn set_enabled(on: bool) {
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
+
+/// Tests that change the shared enabled flag or use the fake provider take
+/// this lock so the tests beside them see their own values.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
 
 struct Held {
     settings: Settings,
@@ -478,9 +485,16 @@ pub async fn translate(text: &str, settings: &Settings) -> Result<String, String
     if let Some(hit) = cached(settings, text) {
         return Ok(hit);
     }
-    let client = http_client(settings)?;
     let body = serde_json::to_string(&request_body(settings, text))
         .map_err(|error| format!("could not build the translation request: {error}"))?;
+    #[cfg(test)]
+    if let Some(answer) = fake_exchange(settings.endpoint.trim(), &body) {
+        let (status, body) = answer?;
+        let translated = parse_response(status, &body)?;
+        remember(settings, text, &translated);
+        return Ok(translated);
+    }
+    let client = http_client(settings)?;
     let response = client
         .post(settings.endpoint.trim())
         .header(reqwest::header::CONTENT_TYPE, "application/json")
@@ -518,6 +532,26 @@ pub async fn translate(text: &str, settings: &Settings) -> Result<String, String
     Ok(translated)
 }
 
+/// Test-only fake provider: an HTTPS endpoint answers with the closure's
+/// status and body, so tests cover the request, cache and error paths
+/// without a network call.
+#[cfg(test)]
+type FakeProvider = Box<dyn Fn(&str, &str) -> Result<(u16, String), String>>;
+
+#[cfg(test)]
+thread_local! {
+    static FAKE_PROVIDER: std::cell::RefCell<Option<FakeProvider>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn fake_exchange(endpoint: &str, body: &str) -> Option<Result<(u16, String), String>> {
+    let fake = FAKE_PROVIDER.with(|slot| slot.borrow_mut().take());
+    let answer = fake.as_ref().map(|fake| fake(endpoint, body));
+    FAKE_PROVIDER.with(|slot| *slot.borrow_mut() = fake);
+    answer
+}
+
 /// Translates one message or search for `channel_id`: per-channel languages
 /// and a leading `$xx` target prefix are applied first. Only called from an
 /// explicit user action.
@@ -552,6 +586,9 @@ mod tests {
 
     #[test]
     fn default_settings_are_empty_and_plugin_is_off() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let settings = Settings::default();
         assert!(settings.endpoint.is_empty());
         assert!(settings.api_key.is_empty());
@@ -708,6 +745,9 @@ mod tests {
 
     #[test]
     fn automatic_translation_is_off_by_default_and_skips_code_and_urls() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         set_enabled(false);
         clear_cache();
         let mut settings = valid();
@@ -828,5 +868,66 @@ mod tests {
         settings.max_chars = 3;
         let error = block_on(translate("Hello", &settings)).unwrap_err();
         assert!(error.contains("too long to translate"));
+    }
+
+    #[test]
+    fn automatic_translation_uses_a_fake_https_provider_caches_and_shows_errors() {
+        let _guard = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        set_enabled(true);
+        clear_cache();
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let seen = calls.clone();
+        FAKE_PROVIDER.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(move |endpoint, body| {
+                assert_eq!(endpoint, "https://translate.example.org/translate");
+                let body: serde_json::Value = serde_json::from_str(body).expect("JSON body");
+                assert_eq!(body["q"], "Hello world");
+                assert_eq!(body["source"], "auto");
+                assert_eq!(body["target"], "fr");
+                assert_eq!(body["api_key"], "user-supplied-key");
+                seen.set(seen.get() + 1);
+                Ok((200, r#"{"translatedText":"Bonjour le monde"}"#.to_string()))
+            }));
+        });
+        let mut settings = valid();
+        settings.channel_languages.insert(
+            "chan".into(),
+            ChannelLanguage {
+                source: "auto".into(),
+                target: "fr".into(),
+                auto: true,
+            },
+        );
+        // Code and URLs are stripped before the request, and the answer is
+        // shown as the automatic translation.
+        let result = block_on(auto_translate(
+            "Hello world ```code``` https://example.org",
+            &settings,
+            "chan",
+        ))
+        .expect("automatic translation");
+        assert_eq!(result.as_deref(), Some("Bonjour le monde"));
+        assert_eq!(calls.get(), 1);
+        // The same text comes from the cache: no second provider call.
+        let again =
+            block_on(auto_translate("Hello world", &settings, "chan")).expect("cached translation");
+        assert_eq!(again.as_deref(), Some("Bonjour le monde"));
+        assert_eq!(calls.get(), 1);
+        // A provider error reaches the caller and is not cached.
+        clear_cache();
+        FAKE_PROVIDER.with(|slot| {
+            *slot.borrow_mut() = Some(Box::new(|_, _| {
+                Ok((403, r#"{"error":"Invalid API key"}"#.to_string()))
+            }));
+        });
+        let error =
+            block_on(auto_translate("Hello world", &settings, "chan")).expect_err("provider error");
+        assert_eq!(error, "translation service answered 403: Invalid API key");
+        assert_eq!(cache_len(), 0);
+        FAKE_PROVIDER.with(|slot| *slot.borrow_mut() = None);
+        set_enabled(false);
+        clear_cache();
     }
 }

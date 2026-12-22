@@ -210,6 +210,9 @@ pub struct App {
     /// The thread beside the channel, while it shows, the last message it
     /// had read, and the side composers' fields (`thread.rs`).
     pub aside: Option<Box<crate::thread::Aside>>,
+    /// Translation lines under messages, and which messages Auto already
+    /// offered (`translator.rs`).
+    pub translations: crate::translator::Translations,
     pub seen_aside: Option<String>,
     pub drafts: crate::thread::Drafts,
     pub popovers: crate::header_popovers::Popovers,
@@ -398,6 +401,7 @@ impl App {
             pressed_physical: None,
             viewer: Default::default(),
             aside: None,
+            translations: Default::default(),
             seen_aside: None,
             drafts: Default::default(),
             popovers: Default::default(),
@@ -563,14 +567,32 @@ impl App {
             Message::Control(command) => crate::control_file::control(self, &command),
             Message::Timeline(event) => crate::timeline::update(self, event),
             Message::DismissNotice => crate::banners::dismiss_notice(self),
-            Message::Translated(result) => {
-                let notice = match result {
-                    Ok(translated) => format!("Translation: {translated}"),
-                    Err(error) => error,
-                };
-                self.client
-                    .dispatch(dislarp_core::application::Action::Notice(notice));
-                Task::batch([self.sync(), self.ask()])
+            Message::Translated { item, result } => {
+                let shown = self.timeline.messages.iter().any(|m| m.item == item)
+                    || self
+                        .aside
+                        .as_deref()
+                        .is_some_and(|aside| aside.messages.iter().any(|m| m.item == item));
+                match result {
+                    Ok(Some(translated)) => {
+                        if shown {
+                            self.translations
+                                .set(&item, crate::translator::State::Done(translated));
+                        }
+                    }
+                    Ok(None) => {
+                        if shown {
+                            self.translations.remove(&item);
+                        }
+                    }
+                    Err(error) => {
+                        if shown {
+                            self.translations
+                                .set(&item, crate::translator::State::Error(error));
+                        }
+                    }
+                }
+                self.sync()
             }
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),

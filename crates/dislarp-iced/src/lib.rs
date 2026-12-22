@@ -136,6 +136,7 @@ mod themes;
 mod thread;
 use dislarp_iced_kit::tile;
 mod timeline;
+mod translator;
 mod typing;
 mod unreads;
 mod updates;
