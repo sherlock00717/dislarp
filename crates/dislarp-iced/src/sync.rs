@@ -94,9 +94,14 @@ pub struct Measuring<'a> {
 /// What the rail, the sidebar, the header and the history's edge are made
 /// from, as one number: the rooms' and servers' changes, where the window
 /// is, the people lists' changes, the topic, the history's state.
-pub fn lists_key(state: &dislarp_core::application::AppState, theme: &str) -> u64 {
+pub fn lists_key(
+    state: &dislarp_core::application::AppState,
+    theme: &str,
+    organization: &dislarp_core::organization::OrganizationState,
+) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::hash::DefaultHasher::new();
+    organization.hash(&mut hasher);
     (
         state.list_changes,
         state.category_changes,
@@ -266,7 +271,7 @@ impl App {
         }
         // The lists and the header change with the rooms and servers, not
         // with each message or presence: they're made again only then.
-        let key = lists_key(state, &self.theme.id);
+        let key = lists_key(state, &self.theme.id, &self.layout.organization);
         if self.lists_shown != Some(key) {
             self.lists_shown = Some(key);
             self.make_lists();

@@ -3724,3 +3724,64 @@ fn manual_reorder_moves_servers_and_dms() {
         "the server order is kept in layout.json"
     );
 }
+
+/// Organization changes rebuild the rail and sidebar, unpinning a DM in
+/// Settings clears its core pin too, and manual folder moves keep the
+/// Manual sort.
+#[test]
+fn organization_changes_refresh_lists_and_keep_pins_and_sorts_in_step() {
+    use crate::settings::organization::Event as Org;
+    use dislarp_core::organization::SortMode;
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Organization);
+    let state = app.client.state();
+    let before = crate::sync::lists_key(state, &app.theme.id, &app.layout.organization);
+    app.layout.organization.folder_sort = SortMode::Name;
+    assert_ne!(
+        before,
+        crate::sync::lists_key(state, &app.theme.id, &app.layout.organization),
+        "a folder sort change changes the lists key"
+    );
+    app.layout.organization.folder_sort = SortMode::Recent;
+
+    // A DM pinned by the layout must not stay pinned in the core after
+    // Settings unpins it.
+    let dm = state
+        .rooms
+        .iter()
+        .find(|room| room.direct)
+        .expect("a preview DM")
+        .id
+        .clone();
+    app.layout.pinned.push(dm.clone());
+    app.client
+        .dispatch(dislarp_core::application::Action::SetPinned(vec![
+            dm.clone(),
+        ]));
+    assert!(app.client.state().pinned.contains(&dm));
+    let event = |e| crate::app::settings(Event::Organization(e));
+    let _ = app.update(event(Org::UnpinDm(dm.clone())));
+    assert!(
+        !app.layout.pinned.contains(&dm),
+        "the layout pin is cleared"
+    );
+    assert!(
+        !app.client.state().pinned.contains(&dm),
+        "the core pin is cleared after unpinning in Settings"
+    );
+
+    // Reordering folders chooses Manual; sorting them by name chooses Name.
+    let _ = app.update(event(Org::CreateFolder));
+    let _ = app.update(event(Org::CreateFolder));
+    let _ = app.update(event(Org::SetFolderSort(SortMode::Name)));
+    assert_eq!(app.layout.organization.folder_sort, SortMode::Name);
+    let second = app.layout.organization.folder_order[1].clone();
+    let _ = app.update(event(Org::MoveFolder(second, 0)));
+    assert_eq!(
+        app.layout.organization.folder_sort,
+        SortMode::Manual,
+        "a move shows the fixed order"
+    );
+    let _ = app.update(event(Org::SortFolders));
+    assert_eq!(app.layout.organization.folder_sort, SortMode::Name);
+}

@@ -479,13 +479,15 @@ pub fn choose_local(app: &mut App, action: LocalAct, place: &str, key: &str) -> 
             if !app.layout.pinned.iter().any(|id| id == place) {
                 app.layout.pinned.push(place.to_owned());
             }
-            let pinned = app.layout.pinned.clone();
+            crate::layout::store(app.client.root(), "pinned", &app.layout.pinned);
+            let pinned = app.layout.effective_pinned();
             app.client.dispatch(Action::SetPinned(pinned));
         }
         LocalAct::UnpinDm => {
             app.layout.organization.unpin_dm(place);
             app.layout.pinned.retain(|id| id != place);
-            let pinned = app.layout.pinned.clone();
+            crate::layout::store(app.client.root(), "pinned", &app.layout.pinned);
+            let pinned = app.layout.effective_pinned();
             app.client.dispatch(Action::SetPinned(pinned));
         }
         LocalAct::MoveDmPinUp => app.layout.organization.move_dm_pin(place, -1),

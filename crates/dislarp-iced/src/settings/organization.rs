@@ -118,11 +118,13 @@ impl Settings {
             }
             Event::SortFolders => {
                 cx.layout.organization.sort_folders_by_name();
+                cx.layout.organization.folder_sort = SortMode::Name;
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::MoveFolder(id, index) => {
                 // The folder model's own validation is ignored, as before.
                 drop(cx.layout.organization.move_folder(&id, index));
+                cx.layout.organization.folder_sort = SortMode::Manual;
                 cx.keep("organization", &cx.layout.organization);
             }
             Event::MoveServer(server_id, delta) => {
@@ -150,7 +152,11 @@ impl Settings {
             }
             Event::UnpinDm(channel_id) => {
                 cx.layout.organization.unpin_dm(&channel_id);
+                // The layout's own pins came before local organization pins.
+                // Drop the DM there too, so it is not still pinned in the core.
+                cx.layout.pinned.retain(|id| id != &channel_id);
                 cx.keep("organization", &cx.layout.organization);
+                cx.keep("pinned", &cx.layout.pinned);
             }
             Event::CreateDmCategory => {
                 cx.layout.organization.create_dm_category(
@@ -176,6 +182,9 @@ impl Settings {
         if pinned != cx.client.state().pinned {
             cx.dispatch(Action::SetPinned(pinned));
         }
+        // The rail and sidebar are made from the organization too, so a
+        // sort, pin or folder change shows after this event.
+        cx.touch();
     }
 }
 

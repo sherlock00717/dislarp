@@ -5,9 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct ServerFolder {
     pub id: String,
     pub name: String,
@@ -19,26 +20,26 @@ pub struct ServerFolder {
     pub color: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum FolderOpenMode {
     OneAtATime,
     DedicatedSidebar,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct DmPin {
     pub channel_id: String,
     pub category: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct DmCategory {
     pub id: String,
     pub name: String,
     pub channel_ids: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
 pub enum SortMode {
     #[default]
     Recent,
@@ -74,6 +75,31 @@ pub struct OrganizationState {
     /// Local channel pins in pin order, as room ids.
     #[serde(default)]
     pub channel_pins: Vec<String>,
+}
+
+impl Hash for OrganizationState {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for (id, folder) in &self.folders {
+            id.hash(state);
+            folder.hash(state);
+        }
+        for (id, pin) in &self.dm_pins {
+            id.hash(state);
+            pin.hash(state);
+        }
+        for (id, category) in &self.dm_categories {
+            id.hash(state);
+            category.hash(state);
+        }
+        self.folder_order.hash(state);
+        self.dm_pin_order.hash(state);
+        self.dm_sort.hash(state);
+        self.server_sort.hash(state);
+        self.server_order.hash(state);
+        self.dm_order.hash(state);
+        self.folder_sort.hash(state);
+        self.channel_pins.hash(state);
+    }
 }
 
 impl OrganizationState {

@@ -131,6 +131,7 @@ fn a_servers_menu_shows_and_changes_its_notifications() {
             "Edit server profile",
             "Leave server",
             "Copy link",
+            "Create local folder",
         ]
     );
     let shown = rows(&app);

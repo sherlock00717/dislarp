@@ -494,8 +494,13 @@ pub fn rail(
                     .server_ids
                     .iter()
                     .filter_map(|sid| state.servers.iter().find(|s| &s.id == sid))
-                    .map(|server| marks(server).mentions)
-                    .sum::<u64>()
+                    .map(|server| {
+                        let marks = marks(server);
+                        (usize::from(marks.unread), marks.mentions)
+                    })
+                    .fold((0usize, 0u64), |(unread, mentions), (one, count)| {
+                        (unread + one, mentions + count)
+                    })
             };
             folder_ids.sort_by_key(|id| std::cmp::Reverse(score(id)));
         }
@@ -591,7 +596,7 @@ pub fn rail(
                 .collect();
         }
         dislarp_core::organization::SortMode::Name => {
-            ordered.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            ordered.sort_by_key(|server| server.name.to_lowercase());
         }
         dislarp_core::organization::SortMode::Unread => {
             let mut scored: Vec<(&Arc<ChatServer>, ServerMarks)> =
@@ -1050,6 +1055,8 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                     if let Some(folder) = drag.server.strip_prefix("local:") {
                         if let Some(toward) = target.strip_prefix("local:") {
                             drop(org.move_folder_relative(folder, toward, before.unwrap_or(true)));
+                            // A drag fixes the order, so show it as Manual.
+                            org.folder_sort = dislarp_core::organization::SortMode::Manual;
                         }
                     } else if let Some(folder) = target.strip_prefix("local:") {
                         drop(org.move_server_to_folder(folder, &drag.server, None));
@@ -1068,6 +1075,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                                 &target,
                                 before.unwrap_or(false),
                             );
+                            org.server_sort = dislarp_core::organization::SortMode::Manual;
                         }
                     }
                     crate::layout::store(

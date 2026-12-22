@@ -898,7 +898,7 @@ impl Voice {
 impl Layout {
     /// The pinned DMs: the layout's own pins, plus the local
     /// organization's DM pins.
-    fn effective_pinned(&self) -> Vec<String> {
+    pub(crate) fn effective_pinned(&self) -> Vec<String> {
         let mut pinned = self.pinned.clone();
         for id in self.organization.dm_pins.keys() {
             if !pinned.contains(id) {
