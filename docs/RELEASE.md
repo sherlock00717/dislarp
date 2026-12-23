@@ -146,3 +146,22 @@ passphrase or key in the repository.
 `assets/branding/contact-sheet.png` shows the 7 icon variants
 (neon-synthwave, sakura-pink, mocha, aurora-green, ocean, sunset, monochrome)
 at 16, 32 and 256 px.
+
+## Free disk space
+
+Step 2 commands (they freed about 195 G):
+
+```bash
+rm -rf ~/dislarp/target/debug ~/dislarp/target/fast ~/dislarp/target/x86_64-pc-windows-msvc
+find ~/dislarp/target -type d -name incremental -prune -exec rm -rf {} \;
+rm -f ~/check-*.log ~/mission-*.log $(find ~ -maxdepth 1 -name '*build*.log' -mtime +7) ~/dirty-changes.patch ~/dirty-status.txt
+rm -rf /tmp/wine-test /tmp/wine-e2e /tmp/appimage_extracted_ccbc98418d74eadc97a83a50a42abf13 /tmp/nix-develop-* /tmp/nix-shell.*
+```
+
+Step 3 command (it freed 7.0 GiB):
+
+```bash
+nix-collect-garbage -d
+```
+
+Kept: `~/.cache/cargo` (absent), `~/.cache/cargo-xwin` (999 M, kept because under 5 G), and `~/dislarp/.local/windows/skia-static-production` (550 M, kept because under 10 G).
