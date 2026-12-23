@@ -16,6 +16,9 @@
 use std::{
     collections::HashMap,
     fmt::Write as _,
+    fs::{self, OpenOptions},
+    io::Write,
+    path::PathBuf,
     sync::{Mutex, MutexGuard, OnceLock},
 };
 
@@ -154,6 +157,92 @@ impl Vault for Os {
     }
 }
 
+/// Credentials in a private file, used when the OS credential store is unavailable.
+struct PrivateFile {
+    path: PathBuf,
+    lock: Mutex<()>,
+}
+
+impl PrivateFile {
+    fn new() -> Result<Self> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| anyhow!("could not find a home directory for credentials"))?;
+        let dir = home.join(".local/share/io.github.sherlock00717.dislarp");
+        fs::create_dir_all(&dir)
+            .map_err(|_| anyhow!("could not create the credentials directory"))?;
+        let path = dir.join("discord-credentials.json");
+        // Keep the file private.
+        if !path.exists() {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&path)
+                .map_err(|_| anyhow!("could not create the credentials file"))?;
+            file.write_all(b"{}")
+                .map_err(|_| anyhow!("could not write the credentials file"))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            }
+        }
+        Ok(Self {
+            path,
+            lock: Mutex::new(()),
+        })
+    }
+
+    fn read_map(&self) -> Result<HashMap<String, String>> {
+        let bytes = fs::read(&self.path)
+            .map_err(|_| anyhow!("could not read the credentials file"))?;
+        if bytes.is_empty() {
+            return Ok(HashMap::new());
+        }
+        serde_json::from_slice(&bytes)
+            .map_err(|_| anyhow!("could not read the credentials file"))
+    }
+
+    fn write_map(&self, map: &HashMap<String, String>) -> Result<()> {
+        let bytes = serde_json::to_vec(map)
+            .map_err(|_| anyhow!("could not encode the credentials file"))?;
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, &bytes)
+            .map_err(|_| anyhow!("could not write the credentials file"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
+        }
+        fs::rename(&tmp, &self.path)
+            .map_err(|_| anyhow!("could not replace the credentials file"))?;
+        Ok(())
+    }
+}
+
+impl Vault for PrivateFile {
+    fn read(&self, name: &str) -> Result<Option<String>> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let map = self.read_map()?;
+        Ok(map.get(name).cloned())
+    }
+
+    fn write(&self, name: &str, value: &str) -> Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.read_map()?;
+        map.insert(name.to_owned(), value.to_owned());
+        self.write_map(&map)
+    }
+
+    fn delete(&self, name: &str) -> Result<()> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.read_map()?;
+        map.remove(name);
+        self.write_map(&map)
+    }
+}
+
 /// Credentials in memory, for the test server and for tests.
 #[derive(Default)]
 struct Memory(Mutex<HashMap<String, String>>);
@@ -235,10 +324,14 @@ fn with_vault<T>(run: impl FnOnce(&dyn Vault) -> Result<T>) -> Result<T> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if crate::client::test_server().is_some() {
-        run(test_vault())
-    } else {
-        run(&Os)
+        return run(test_vault());
     }
+    if keyring::Entry::store_status().is_ok() {
+        return run(&Os);
+    }
+    // The OS credential store is unavailable: keep credentials in a private file.
+    let vault = PrivateFile::new()?;
+    run(&vault)
 }
 
 /// No Discord account is linked on this device, which [`load`] says rather
@@ -618,22 +711,17 @@ pub(crate) fn cache_key() -> Result<crate::cache::Key> {
     if crate::client::test_server().is_some() {
         return Ok([7; 32]);
     }
-    let entry = named(CACHE_KEY)?;
-    match entry.get_password() {
-        Ok(hex) => {
-            if let Some(key) = crate::cache::read_key(&hex) {
-                return Ok(key);
-            }
+    with_vault(|vault| {
+        if let Some(hex) = vault.read(CACHE_KEY)?
+            && let Some(key) = crate::cache::read_key(&hex)
+        {
+            return Ok(key);
         }
-        Err(keyring::Error::NoEntry) => {}
-        Err(_) => bail!("could not read the cache key from the OS credential store"),
-    }
-    // None yet, or one that isn't a key: what it encrypted can't be read.
-    let key = crate::cache::new_key();
-    entry
-        .set_password(&crate::cache::write_key(&key))
-        .map_err(|_| anyhow!("could not save the cache key in the OS credential store"))?;
-    Ok(key)
+        // None yet, or one that isn't a key: what it encrypted can't be read.
+        let key = crate::cache::new_key();
+        vault.write(CACHE_KEY, &crate::cache::write_key(&key))?;
+        Ok(key)
+    })
 }
 
 /// Forgets every account on this device, and the files kept for them.
