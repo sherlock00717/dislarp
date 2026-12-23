@@ -1,0 +1,57 @@
+# Build the Windows x64 installer without Wine. Actions > Windows installer >
+# Run workflow. The x64 ZIP is cross-built on Linux, then Inno Setup compiles
+# the installer natively on a Windows runner.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer
+
+jobs:
+  windows-zip:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+      # Wine does not start on GitHub's Linux runners, so make only the ZIP.
+      - run: nix develop path:./nix#windows --command scripts/build-windows discord --no-installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64
+          path: target/dist/discord/Dislarp-*-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  windows-installer:
+    needs: windows-zip
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x64
+          path: dist
+      - name: Compile the x64 Setup EXE with Inno Setup
+        shell: pwsh
+        run: |
+          $zip = (Get-ChildItem "dist/Dislarp-*-windows-x64.zip").FullName
+          python scripts/package-windows.py --installer-from-zip $zip --output installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: installer/*-windows-x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
