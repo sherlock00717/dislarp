@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dislarp": {
+      "command": "dislarp",
+      "args": ["mcp", "."]
+    }
+  }
+}

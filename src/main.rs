@@ -25,6 +25,7 @@ mod icon;
 mod instance;
 #[cfg(feature = "desktop")]
 mod keybinds;
+mod mcp;
 #[cfg(feature = "desktop")]
 mod motion;
 #[cfg(feature = "desktop")]
@@ -82,6 +83,13 @@ fn main() -> Result<()> {
     let mut arguments: Vec<_> = std::env::args().skip(1).collect();
     // `dislarp theme check | install | new | export`: a theme's tools, with
     // no window.
+    // `dislarp mcp [ROOT]`: a Model Context Protocol server over stdio.
+    if arguments.first().is_some_and(|argument| argument == "mcp") {
+        #[cfg(all(windows, feature = "desktop"))]
+        let _ = has_console();
+        logging::init_to_stderr();
+        std::process::exit(mcp::run(&arguments[1..]));
+    }
     #[cfg(feature = "desktop")]
     if arguments
         .first()
@@ -258,6 +266,7 @@ fn help() -> String {
          \x20      dislarp --call-experiment [--resume PATH]\n\
          \x20      dislarp [--voice-demo | --audio-devices]\n\
          \x20      dislarp theme check FOLDER [--marketplace]\n\
+         \x20      dislarp mcp [ROOT] runs a Model Context Protocol server over stdio for ROOT (default: current directory).\n\
          \x20      dislarp theme install FOLDER [--data-dir PATH]\n\
          \x20      dislarp theme new NAME [--light] [--from THEME] [--author NAME]\n\
          \x20      dislarp theme export CUSTOM-THEME FOLDER\n\
@@ -276,6 +285,7 @@ fn help() -> String {
          --voice-demo creates two local accounts and a server with encrypted text and voice channels.\n\
          --audio-devices lists native audio devices and cameras without recording.\n\
          theme check FOLDER [--marketplace] runs an install's checks on a theme's folder, and with --marketplace a listing's.\n\
+         mcp [ROOT] exposes read_file, write_file, list_directory and search_files over stdio, scoped to ROOT.\n\
          theme install FOLDER [--data-dir FOLDER] installs a checked local theme.\n\
          theme new NAME [--light] [--from THEME] [--author NAME] [--id ID] [--dir FOLDER] [--data-dir FOLDER] makes a theme's folder from the template or another theme.\n\
          theme export THEME FOLDER [--author NAME] [--data-dir FOLDER] writes one of your own themes as a package. See docs/themes.md.\n\
