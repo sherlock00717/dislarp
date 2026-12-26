@@ -390,6 +390,7 @@ fn a_pictures_menu_in_the_thread_beside_opens_with_its_messages_rows() {
             gif: None,
             url: Some("https://example.com/map.png".into()),
             description: None,
+            fake: false,
         }];
     });
     let _ = app.update(Message::Image(Event::Menu("t0".into(), 0, false)));

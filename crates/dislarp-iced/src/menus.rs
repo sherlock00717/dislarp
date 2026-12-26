@@ -83,6 +83,9 @@ pub struct Menu {
     /// it's closed, and when the last one began to move.
     pub closing: Option<usize>,
     pub moved: Option<Instant>,
+    /// When the menu began its closing reveal and how long it takes, while
+    /// it is still drawn.
+    pub leaving: Option<(Instant, Duration)>,
     /// A submenu's row right-clicked, and its own choices beside the
     /// submenu (a folder's server's), with the row the keys light.
     pub side: Option<(usize, Vec<MenuRow>)>,
@@ -119,6 +122,7 @@ impl Menu {
             sub_lit: None,
             closing: None,
             moved: None,
+            leaving: None,
             side: None,
             side_lit: None,
             scrolled: 0.0,
@@ -250,7 +254,7 @@ pub enum LocalAct {
     MoveDmPinDown,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum MenuAct {
     AddReaction,
     ViewReactions,
@@ -258,8 +262,16 @@ pub enum MenuAct {
     Reply,
     Forward,
     CopyText,
+    /// Open the composer's selection in Google Translate.
+    OpenGoogleSelection(crate::composer::Writing),
+    /// Translate the selected text in a writing field, in place.
+    TranslateSelection(crate::composer::Writing),
+    /// Translate selected timeline text and copy the answer.
+    TranslateText(String),
     /// Translate the message through the Translator plugin.
     Translate,
+    /// Translate a message from its quick-translate button.
+    QuickTranslate(String),
     CopySelection,
     EndPoll,
     /// Pin, or unpin.
@@ -270,6 +282,14 @@ pub enum MenuAct {
     Delete,
     /// Delete without asking, as Shift and the hover bar's Delete do.
     DeleteNow,
+    /// Message Logger: clear one message's edit/attachment history.
+    ClearMessageHistory,
+    /// Message Logger: toggle a deleted message's highlight locally.
+    ToggleDeletedHighlight,
+    /// Message Logger: clear every message's history in the place's channel.
+    ClearChannelLog,
+    /// Message Logger: clear every message's history in the DM with a user.
+    ClearUserLog,
     Field(crate::composer::Writing, MenuEdit),
     /// The composer's + menu.
     Upload,
@@ -472,14 +492,18 @@ fn slides(layout: &crate::layout::Layout) -> bool {
     layout.submenus_slide.unwrap_or(true)
 }
 
-/// Frames while a list folding down is moving, and only then.
+/// Frames while a list folding down or a menu closing is moving, and only
+/// then.
 pub fn subscription(app: &App) -> Option<iced::Subscription<Message>> {
     let menu = app.win.menu.as_ref()?;
     let moving = slides(&app.layout)
         && menu
             .moved
             .is_some_and(|moved| moved.elapsed() < FOLD_TIME + Duration::from_millis(20));
-    moving.then(|| iced::window::frames().map(|_| Message::Menu(Event::Frame)))
+    let leaving = menu.leaving.is_some_and(|(started, duration)| {
+        started.elapsed() < duration + Duration::from_millis(20)
+    });
+    (moving || leaving).then(|| iced::window::frames().map(|_| Message::Menu(Event::Frame)))
 }
 
 /// What's done in the open menu, its submenu and a message's hover bar.
@@ -513,6 +537,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::Light(index) => menu_light(app, index),
         Event::Frame => {
+            let leaving_done = app
+                .win
+                .menu
+                .as_ref()
+                .and_then(|menu| menu.leaving)
+                .is_some_and(|(started, duration)| started.elapsed() >= duration);
+            if leaving_done {
+                app.win.menu = None;
+                return crate::composer::refocus(app);
+            }
             if let Some(menu) = &mut app.win.menu
                 && menu.moved.is_some_and(|moved| moved.elapsed() >= FOLD_TIME)
             {
@@ -573,6 +607,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         }
         Event::Act(act, item, at) => self::act(app, act, item, at, None),
         Event::Close => {
+            if let Some(menu) = &mut app.win.menu {
+                if let Some((started, duration)) = menu.leaving {
+                    if started.elapsed() >= duration {
+                        app.win.menu = None;
+                        return crate::composer::refocus(app);
+                    }
+                    return Task::none();
+                }
+                if let Some(spec) = crate::app::layers::surface_spec(
+                    dislarp_core::better_animations::Surface::ContextMenu,
+                    app.layout.reduced_motion(),
+                    app.theme.raised,
+                ) {
+                    menu.leaving = Some((Instant::now(), spec.exit_duration));
+                    return Task::none();
+                }
+            }
             app.win.menu = None;
             crate::composer::refocus(app)
         }
@@ -602,14 +653,47 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     let Some(message) = crate::timeline::row_message(app, index).cloned() else {
         return Task::none();
     };
-    if message.deleted {
-        return Task::none();
-    }
     let row = MenuRow::new;
     let mut rows = Vec::new();
     let state = app.client.state();
-    let writes = crate::composer::composer_look(app.ctx()).enabled;
     let sent = message.delivery == dislarp_core::chat::Delivery::default();
+    // A kept deleted message keeps a reduced menu: Toggle Deleted Highlight,
+    // Clear Message History, Copy text and Copy Message ID; the edit,
+    // reply, forward, thread, pin, delete, mark-unread and apps rows go.
+    if message.deleted {
+        for (id, label) in dislarp_core::message_logger::menu(&message) {
+            match id {
+                "toggle-deleted-highlight" => {
+                    rows.push(row(MenuAct::ToggleDeletedHighlight, label, Icon::Eye))
+                }
+                "clear-message-history" => rows.push(MenuRow {
+                    danger: true,
+                    ..row(MenuAct::ClearMessageHistory, label, Icon::History)
+                }),
+                _ => {}
+            }
+        }
+        if !message.body.is_empty() {
+            rows.push(
+                row(MenuAct::CopyText, "Copy text", Icon::Copy).shortcut(Shortcut::Char('c')),
+            );
+        }
+        if state.message_link(&message.item).is_some() {
+            rows.push(MenuRow {
+                separated: !rows.is_empty(),
+                ..row(MenuAct::CopyId, "Copy Message ID", Icon::Id)
+            });
+        }
+        if rows.is_empty() {
+            return Task::none();
+        }
+        app.win.menu = Some(Menu {
+            item: Some(message.item.clone()),
+            ..Menu::new(at, rows)
+        });
+        return operation::focus(NOBODY);
+    }
+    let writes = crate::composer::composer_look(app.ctx()).enabled;
     let reacts = message.can_react && adds_reactions(app, index);
     if reacts {
         rows.push(
@@ -648,10 +732,28 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
     if !message.body.is_empty() {
         rows.push(row(MenuAct::CopyText, "Copy text", Icon::Copy).shortcut(Shortcut::Char('c')));
     }
-    if !message.body.is_empty() && dislarp_core::translator::enabled() {
-        rows.push(row(MenuAct::Translate, "Translate", Icon::TextSelect));
+    let translated = app.translations.state(&message.item).is_some();
+    if dislarp_core::translator::enabled()
+        && (translated || crate::translator::has_content(&message))
+    {
+        rows.push(row(
+            MenuAct::Translate,
+            if translated {
+                "Untranslate Message"
+            } else {
+                "Translate Message"
+            },
+            Icon::TextSelect,
+        ));
     }
-    if crate::timeline::selection::copied_selection(app).is_some() {
+    if let Some(selection) = crate::timeline::selection::copied_selection(app) {
+        if dislarp_core::translator::enabled() {
+            rows.push(row(
+                MenuAct::TranslateText(selection),
+                "Translate selection",
+                Icon::TextSelect,
+            ));
+        }
         rows.push(row(
             MenuAct::CopySelection,
             "Copy selection",
@@ -702,6 +804,19 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         rows.push(MenuRow {
             separated: true,
             ..row(MenuAct::CopyId, "Copy Message ID", Icon::Id)
+        });
+    }
+    // The Message Logger's Clear Message History, on a live message it
+    // holds edits or deleted attachments for.
+    if dislarp_core::message_logger::has_history(&message.item) {
+        rows.push(MenuRow {
+            danger: true,
+            separated: true,
+            ..row(
+                MenuAct::ClearMessageHistory,
+                "Clear Message History",
+                Icon::History,
+            )
         });
     }
     if rows.is_empty() {
@@ -830,7 +945,7 @@ pub fn choose(app: &mut App, index: usize) -> Task<Message> {
     }
     // One with a submenu opens it, unless clicking it does its own thing.
     if !row.submenu.is_empty() {
-        match row.click {
+        match row.click.clone() {
             Some(click) => {
                 let row = MenuRow {
                     act: click,
@@ -999,7 +1114,14 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
     } else {
         crate::composer::refocus(app)
     };
-    match row.act {
+    match row.act.clone() {
+        MenuAct::ClearMessageHistory
+        | MenuAct::ToggleDeletedHighlight
+        | MenuAct::ClearChannelLog
+        | MenuAct::ClearUserLog => {
+            let item = menu.item.clone().unwrap_or_default();
+            Task::batch([focus, act(app, row.act.clone(), item, menu.at, menu.place)])
+        }
         MenuAct::Person(choice) => match &menu.voice {
             Some((room, user)) => {
                 let task = crate::call::popups::person::choose_voice(
@@ -1037,7 +1159,7 @@ fn carry_out(app: &mut App, row: &MenuRow, ticked: Option<bool>, stays: bool) ->
             let index = row.key.parse().unwrap_or_default();
             Task::batch([
                 focus,
-                crate::image_viewer::media_act(app, row.act, item, index),
+                crate::image_viewer::media_act(app, row.act.clone(), item, index),
             ])
         }
         MenuAct::CopyTextLink => Task::batch([focus, iced::clipboard::write(row.key.clone())]),
@@ -1192,31 +1314,40 @@ pub fn act(
                 ));
                 return Task::batch([app.sync(), focus]);
             }
-            let Some(message) = app.client.state().message(&item) else {
-                return focus;
-            };
-            let message_item = message.item.clone();
-            let body = message.body.clone();
-            let channel = app.client.state().selected.clone().unwrap_or_default();
-            let settings = dislarp_core::translator::settings();
-            let (settings, text) = dislarp_core::translator::directed(&settings, &channel, &body);
-            if let Err(error) = dislarp_core::translator::prepare(&settings, &text) {
-                app.translations
-                    .set(&message_item, crate::translator::State::Error(error));
+            let message_item = item.clone();
+            if app.translations.state(&message_item).is_some() {
+                app.translations.remove(&message_item);
                 return Task::batch([app.sync(), focus]);
             }
-            app.translations
-                .set(&message_item, crate::translator::State::Pending);
-            Task::batch([
-                Task::perform(
-                    async move { dislarp_core::translator::translate(&text, &settings).await },
-                    move |result| Message::Translated {
-                        item: message_item,
-                        result: result.map(Some),
-                    },
-                ),
-                app.sync(),
-            ])
+            let message = app.client.state().message(&message_item);
+            if message.is_none() {
+                return focus;
+            }
+            let task = crate::translator::translate_message(app, &message_item);
+            Task::batch([task, app.sync(), focus])
+        }
+        MenuAct::QuickTranslate(item) => {
+            if !dislarp_core::translator::enabled() {
+                return Task::batch([app.sync(), focus]);
+            }
+            if app.translations.state(&item).is_some() {
+                app.translations.remove(&item);
+                Task::batch([app.sync(), focus])
+            } else if app.client.state().message(&item).is_some() {
+                Task::batch([
+                    crate::translator::quick_translate(app, &item),
+                    app.sync(),
+                    focus,
+                ])
+            } else {
+                focus
+            }
+        }
+        MenuAct::TranslateSelection(which) => {
+            Task::batch([crate::composer::translate_selection(app, which), focus])
+        }
+        MenuAct::TranslateText(text) => {
+            Task::batch([crate::composer::translate_selection_text(app, &text), focus])
         }
         MenuAct::CopySelection => match crate::timeline::selection::copied_selection(app) {
             Some(copied) => Task::batch([iced::clipboard::write(copied), focus]),
@@ -1230,6 +1361,42 @@ pub fn act(
         MenuAct::DeleteNow => {
             app.client.dispatch(Action::DeleteNow(item));
             Task::batch([app.sync(), focus])
+        }
+        MenuAct::ClearMessageHistory => {
+            dislarp_core::message_logger::clear_message(&item);
+            app.client.dispatch(Action::RefreshLogger);
+            app.sync()
+        }
+        MenuAct::ToggleDeletedHighlight => {
+            dislarp_core::message_logger::toggle_highlight(&item);
+            app.client.dispatch(Action::RefreshLogger);
+            app.sync()
+        }
+        MenuAct::ClearChannelLog => {
+            let channel = dislarp_core::discord::parse_room(&place.unwrap_or_default())
+                .map(|(_, channel)| channel.to_owned());
+            if let Some(channel) = channel {
+                dislarp_core::message_logger::clear_channel(&channel);
+            }
+            app.client.dispatch(Action::RefreshLogger);
+            app.sync()
+        }
+        MenuAct::ClearUserLog => {
+            let user = place.unwrap_or_default();
+            let room = app
+                .client
+                .state()
+                .rooms
+                .iter()
+                .find(|room| room.direct && room.person.as_deref() == Some(user.as_str()))
+                .map(|room| room.id.clone());
+            if let Some(room) = room
+                && let Some((_, channel)) = dislarp_core::discord::parse_room(&room)
+            {
+                dislarp_core::message_logger::clear_channel(channel);
+            }
+            app.client.dispatch(Action::RefreshLogger);
+            app.sync()
         }
         MenuAct::Forward => {
             app.client.dispatch(Action::StartForward(item));
@@ -1253,6 +1420,7 @@ pub fn act(
             Task::batch([iced::clipboard::write(copied), focus])
         }
         MenuAct::Field(which, edit) => crate::composer::field_menu(app, which, edit),
+        MenuAct::OpenGoogleSelection(which) => crate::composer::open_google_selection(app, which),
         MenuAct::Upload => Task::batch([focus, crate::uploads::attach(app)]),
         MenuAct::NewThread if item.is_empty() => {
             app.client
@@ -1365,6 +1533,9 @@ pub fn menu_key(app: &mut App, key: &keyboard::Key, named: Option<key::Named>) -
     let Some(menu) = &mut app.win.menu else {
         return Task::none();
     };
+    if menu.leaving.is_some() {
+        return Task::none();
+    }
     let plain = !app.modifiers.command() && !app.modifiers.alt();
     if plain
         && app.layout.reaction_digits
@@ -1804,6 +1975,7 @@ impl<'a> View<'a> {
             shadow,
             ..Default::default()
         });
+        let panel: Element<'a, Message> = self.revealed(panel.into());
         let mut place = Place::new(opaque(panel), menu.at, MENU_MARGIN).anchor(menu.anchor);
         if folding {
             // A list's row's own choices, beside the menu level with it.
@@ -2086,7 +2258,7 @@ impl<'a> View<'a> {
             self.cx,
             dislarp_core::themes::package::art::ArtSurface::Menu,
         );
-        opaque(crate::theme_art::outlined(
+        let panel: Element<'a, Message> = crate::theme_art::outlined(
             panel,
             self.cx,
             dislarp_core::themes::layout::BorderPlace::Menu,
@@ -2094,7 +2266,28 @@ impl<'a> View<'a> {
             8.0,
             1.0,
             theme.menu_line,
-        ))
+        )
+        .into();
+        opaque(self.revealed(panel))
+    }
+
+    /// `panel` revealing with BetterAnimations' ContextMenu preset, or as
+    /// it is when the plugin is off or motion is reduced.
+    fn revealed(self, panel: Element<'a, Message>) -> Element<'a, Message> {
+        let menu = self.s;
+        match crate::app::layers::surface_spec(
+            dislarp_core::better_animations::Surface::ContextMenu,
+            self.cx.layout.reduced_motion(),
+            self.cx.look.theme.raised,
+        ) {
+            Some(spec) => crate::widgets::reveal_gone(
+                panel,
+                menu.leaving.is_none(),
+                spec,
+                Message::Menu(Event::Close),
+            ),
+            None => panel,
+        }
     }
 }
 
@@ -2197,4 +2390,83 @@ fn step(rows: &[MenuRow], from: usize, step: usize) -> Option<usize> {
     (0..count)
         .map(|offset| (from + offset * step) % count)
         .find(|&index| !rows[index].disabled)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dislarp_core::better_animations::{
+        self, AnimationConfig, Easing, Phase, Settings, Surface,
+    };
+
+    struct Restore {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        enabled: bool,
+        settings: Settings,
+    }
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            better_animations::set_enabled(self.enabled);
+            better_animations::set(self.settings.clone());
+        }
+    }
+
+    #[test]
+    fn closing_a_menu_waits_for_its_reveal_then_clears_it() {
+        let lock = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let restore = Restore {
+            _lock: lock,
+            enabled: better_animations::enabled(),
+            settings: better_animations::settings(),
+        };
+        better_animations::set_enabled(false);
+        better_animations::set(Settings::default());
+        let folder = tempfile::tempdir().expect("test folder");
+        let mut app = crate::tests::start_unguarded(&folder, true);
+        better_animations::set_enabled(true);
+        let mut settings = Settings::default();
+        settings.set_config(
+            Surface::ContextMenu,
+            Phase::Exit,
+            AnimationConfig {
+                duration: 150,
+                easing: Easing::Linear,
+                ..Default::default()
+            },
+        );
+        better_animations::set(settings);
+        app.win.menu = Some(Menu::new(
+            Point::new(100.0, 100.0),
+            vec![MenuRow::plain(MenuAct::CopyText, "Copy")],
+        ));
+
+        let _ = app.update(Message::Menu(Event::Close));
+        let leaving = app
+            .win
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.leaving)
+            .expect("the menu is kept while its exit plays");
+        assert_eq!(leaving.1, Duration::from_millis(150));
+        assert!(
+            !app.layers()
+                .any(|layer| layer == crate::app::layers::Layer::Menu),
+            "a closing menu is no layer that takes keys"
+        );
+        let _ = app.update(Message::Menu(Event::Close));
+        assert!(
+            app.win.menu.is_some(),
+            "a second dismiss does not cut the exit short"
+        );
+
+        let past = Instant::now() - Duration::from_secs(1);
+        app.win.menu.as_mut().expect("still closing").leaving =
+            Some((past, Duration::from_millis(150)));
+        let _ = app.update(Message::Menu(Event::Frame));
+        assert!(app.win.menu.is_none(), "the menu clears once gone");
+        drop(restore);
+    }
 }

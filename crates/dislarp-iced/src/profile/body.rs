@@ -950,6 +950,20 @@ fn handle_line<'a>(
         );
         line = line.push(crate::tag_card::opens(chip, tag));
     }
+    // Staff Tag plugin: a crown or BotTag after the server tag, gated by the
+    // profile/popout place setting.
+    let staff_place = if mode == Mode::Side {
+        dislarp_core::staff_tag::TagPlace::UserProfile
+    } else {
+        dislarp_core::staff_tag::TagPlace::UserPopout
+    };
+    if let Some(channel) = ctx.state.selected.as_deref()
+        && let Some(staff) =
+            ctx.app
+                .staff_tag_for(&profile.id, channel, shown.look.bot, staff_place)
+    {
+        line = line.push(crate::message::staff_tag_chip(ctx, &staff, 1.0));
+    }
     // Discord's panel keeps the row 21 px high with or without badges.
     if mode == Mode::Docked {
         line = line.height(21);
@@ -1080,7 +1094,7 @@ pub(crate) fn badge_rows<'a>(ctx: crate::ctx::Ctx<'a>, shown: &'a Shown) -> Elem
             pill = pill.push(
                 tooltip(face, tip, tooltip::Position::Top)
                     .gap(6)
-                    .delay(BADGE_TIP_DELAY),
+                    .delay(crate::shell::tooltip_delay(BADGE_TIP_DELAY)),
             );
         }
         let (ground, edge) = (

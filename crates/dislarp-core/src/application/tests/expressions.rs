@@ -573,6 +573,7 @@ fn a_stickers_card_says_where_it_is_from_as_discords_does() {
                         format!("https://media.discordapp.net/stickers/{id}.png?size=160").into(),
                     ),
                     description: None,
+                    fake: false,
                 }],
                 ..message(&format!("d:{id}"), false)
             })
@@ -599,6 +600,55 @@ fn a_stickers_card_says_where_it_is_from_as_discords_does() {
         ("This is a Wumpus Beyond sticker.".into(), None)
     );
     assert_eq!(says(&app, "99"), (card::OTHER_STICKER.into(), None));
+}
+
+#[test]
+fn fake_nitro_cards_add_the_fake_item_notice() {
+    use crate::{
+        chat::{Attachment, CustomEmoji, Placement},
+        emoji::card,
+    };
+    let mut app = discord_server();
+    let fake_sticker = Attachment {
+        name: "fake.png".into(),
+        size: None,
+        image: true,
+        dimensions: None,
+        preview: None,
+        preview_failed: false,
+        placement: Placement::Sticker,
+        spoiler: false,
+        video: false,
+        audio: false,
+        gif: None,
+        url: Some("https://media.discordapp.net/stickers/999.png?size=160".into()),
+        description: None,
+        fake: true,
+    };
+    app.state.messages = Arc::new(timeline(vec![ChatMessage {
+        body: ":pog:".into(),
+        emoji: vec![CustomEmoji {
+            text: ":pog:".into(),
+            id: "999".into(),
+            animated: false,
+            usable: true,
+            picture: "https://media.discordapp.net/emojis/999.png?size=48&name=pog".into(),
+            fake: true,
+        }],
+        attachments: vec![fake_sticker],
+        ..message("d:1", false)
+    }]));
+    let emoji_card = card::emoji(&card::Target::Custom("999".into()), None, &app.state);
+    assert_eq!(emoji_card.name, ":pog:");
+    assert_eq!(
+        emoji_card.description,
+        format!("{} {}", card::OTHER_EMOJI, card::FAKE_EMOJI)
+    );
+    let sticker_card = card::sticker(&app, "d:1", 0).expect("sticker card");
+    assert_eq!(
+        sticker_card.description,
+        format!("{} {}", card::OTHER_STICKER, card::FAKE_STICKER)
+    );
 }
 
 #[test]

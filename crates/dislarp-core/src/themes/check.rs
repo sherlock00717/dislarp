@@ -2131,7 +2131,7 @@ mod tests {
                 &format!(r#""layout": {layout}"#),
             )
         };
-        // Yap's on-accent on its accent, and text on raised, read.
+        // Macchiato's on-accent on its accent, and text on raised, read.
         let report = check(
             &files(&with(r#"{ "messages": "bubbles" }"#)),
             Strictness::Install,

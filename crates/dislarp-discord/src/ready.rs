@@ -99,6 +99,8 @@ pub mod permission {
     pub const USE_EXTERNAL_SOUNDS: u64 = 1 << 45;
     /// Posting polls, besides sending messages.
     pub const SEND_POLLS: u64 = 1 << 49;
+    /// Sending voice messages, besides attaching files.
+    pub const SEND_VOICE_MESSAGES: u64 = 1 << 46;
     /// Pinning messages and unpinning them, which `MANAGE_MESSAGES` once gave.
     pub const PIN_MESSAGES: u64 = 1 << 51;
     /// Sending without waiting out a channel's slowmode, which

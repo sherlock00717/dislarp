@@ -1379,11 +1379,17 @@ fn stream_audio_can_change_while_sharing_without_picking_a_new_source() {
     });
     let _ = crate::call::update(&mut app, Event::Open(Popup::Share));
     let count = app.call.share_listing.expect("listing");
+    // A screen is listed: in a portal session (Wayland), an empty listing
+    // while a stream is live is the system dialog alone and switches at once.
     let _ = crate::call::update(
         &mut app,
         Event::Share(crate::call::ShareEvent::Listed(
             count,
-            std::sync::Arc::new(crate::call::Listing(vec![])),
+            std::sync::Arc::new(crate::call::Listing(vec![Shareable {
+                source: Source::Display(1),
+                title: "Entire screen".into(),
+                program: None,
+            }])),
         )),
     );
     assert_eq!(app.call.popup, Some(Popup::Share));

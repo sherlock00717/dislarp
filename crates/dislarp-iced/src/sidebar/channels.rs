@@ -878,9 +878,20 @@ impl<'a> super::View<'a> {
         if call {
             listed.sort_by_key(|(live, _)| live.unwrap_or(usize::MAX));
         }
+        let anim = crate::rail::anim::Animator::new();
+        let side_width = super::width(self.cx.layout, self.cx.look.theme);
         for (live, person) in listed {
             let live = live.map(|place| &voice.participants[place]);
-            people = people.push(self.voice_person(&room.id, person, live));
+            // BetterAnimations' voice list: someone in the channel slips and
+            // fades in with the Channel List preset when they join.
+            let row = self.voice_person(&room.id, person, live);
+            let row = anim.reveal(
+                row,
+                dislarp_core::better_animations::Surface::ChannelList,
+                (side_width, super::PERSON),
+                self.cx.look.theme.sidebar,
+            );
+            people = people.push(row);
         }
         column![line, people].spacing(GAP).into()
     }
@@ -1202,14 +1213,16 @@ impl<'a> super::View<'a> {
         );
         // A busy voice channel's card beside it, under the pointer.
         if pointed && room.voice && !room.people.is_empty() && !self.s.voice_card_off {
-            return iced::widget::tooltip(
-                row,
-                self.voice_channel_card(&room.people),
-                iced::widget::tooltip::Position::Right,
-            )
-            .gap(VOICE_CARD_GAP)
-            .snap_within_viewport(true)
-            .into();
+            let card = crate::rail::anim::Animator::new().reveal(
+                self.voice_channel_card(&room.id, &room.people),
+                dislarp_core::better_animations::Surface::Tooltips,
+                (super::VOICE_CARD_WIDTH, 96.0),
+                theme.sidebar,
+            );
+            return iced::widget::tooltip(row, card, iced::widget::tooltip::Position::Right)
+                .gap(VOICE_CARD_GAP)
+                .snap_within_viewport(true)
+                .into();
         }
         row
     }

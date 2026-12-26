@@ -31,6 +31,14 @@ pub struct StickerUse {
     pub uses: u32,
 }
 
+/// A FakeNitro message held back until the user confirms sending it in a
+/// channel without Embed Links.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingEmbedSend {
+    pub room: String,
+    pub body: String,
+}
+
 /// How many stickers Frequently Used offers: Discord's client keeps twenty.
 pub const FREQUENT_STICKERS: usize = 20;
 
@@ -71,6 +79,14 @@ pub struct StickerPicker {
     /// The stickers the Discord account uses, by id, which Frequently Used
     /// ranks as its clients do.
     pub discord_used: Vec<(String, PlaceUses)>,
+    /// A sticker link being sent as a message of its own that Discord hasn't
+    /// answered yet: its room and URL, so a failure can put it back in the
+    /// composer instead of losing it. `None` when nothing is waiting.
+    pub pending_direct_sticker: Option<(String, String)>,
+    /// A FakeNitro message (a sticker link, or composer content carrying a
+    /// fake emoji/sticker link) waiting for Embed Links confirmation. Sending
+    /// the same body in the same room again confirms it.
+    pub pending_embed_send: Option<PendingEmbedSend>,
     /// Discord's default packs: those kept on disk until its answer comes.
     pub packs: Vec<StickerCollection>,
     /// Discord is being asked for the packs.
@@ -183,6 +199,13 @@ impl StickerPicker {
     pub fn listed(&self, nitro: bool) -> Vec<ListedCollection<'_>> {
         let search = self.query.trim().to_lowercase();
         let here = self.server_for.as_deref();
+        // FakeNitro's sticker bypass makes every sticker sendable here, as
+        // upstream's `canUseCustomStickersEverywhere` patch does; without it
+        // only real Nitro with the channel's Use External Stickers permission
+        // reaches another server's stickers.
+        let bypass = crate::plugins::fake_nitro::sticker_bypass();
+        let nitro = nitro || bypass;
+        let external = bypass || (nitro && self.external);
         // Where each sticker is from, by id: Discord's packs are anyone's, the
         // open server's are usable here without Nitro, and another server's
         // with it, as Discord's client has them. One from nowhere this account
@@ -203,7 +226,7 @@ impl StickerPicker {
         }
         let usable = |sticker: &Sticker| match from.get(sticker.id.as_str()) {
             Some(None) => true,
-            Some(Some(server)) => here == Some(*server) || (nitro && self.external),
+            Some(Some(server)) => here == Some(*server) || external,
             None => false,
         };
         // The open server's first, then the rest in the order of the server
@@ -215,7 +238,7 @@ impl StickerPicker {
             .collect();
         servers.sort_by_key(|server| here != Some(server.id.as_str()));
         let in_server = |server: &ServerStickers| {
-            let usable = here == Some(server.id.as_str()) || (nitro && self.external);
+            let usable = here == Some(server.id.as_str()) || external;
             move |_: &Sticker| usable
         };
         if !search.is_empty() {
@@ -666,14 +689,132 @@ impl Application {
         let Some(sticker) = picked else {
             return vec![];
         };
+        // FakeNitro's send-side sticker rules: another server's sticker this
+        // account cannot use as a real sticker goes as a link (or, for an
+        // animated APNG, its media link here when upload conversion is not
+        // available); Discord's own packs are always sendable.
+        if crate::plugins::fake_nitro::enabled() {
+            use crate::plugins::fake_nitro::StickerPlan;
+            let sticker_guild = self.state.stickers.servers.iter().find_map(|server| {
+                server
+                    .stickers
+                    .iter()
+                    .any(|known| known.id == sticker.id)
+                    .then(|| server.id.clone())
+            });
+            if let Some(guild) = sticker_guild {
+                let current = self.state.stickers.server_for.clone();
+                let listed = self.state.rooms.iter().find(|listed| listed.id == room);
+                // Upstream checks the channel's Attach Files permission and how
+                // many files the message already carries before converting an
+                // APNG sticker: the real room and staged files decide the
+                // `CancelNeedsAttach` and `CancelUploadLimit` branches.
+                let has_attach = listed.map_or(true, |listed| listed.can_attach);
+                let upload_limit = listed.map_or(u64::MAX, |listed| listed.upload_limit);
+                let upload_count = self.state.staged.get(&room).map_or(0, Vec::len);
+                let plan = crate::plugins::fake_nitro::plan_sticker(
+                    &sticker.id,
+                    &sticker.name,
+                    sticker.format,
+                    true,
+                    Some(guild.as_str()),
+                    current.as_deref(),
+                    self.discord_premium_type(),
+                    self.state.stickers.external,
+                    has_attach,
+                    upload_count,
+                );
+                let content = match plan {
+                    StickerPlan::SendSticker => None,
+                    StickerPlan::Link(content) => Some(content),
+                    StickerPlan::AnimatedUpload {
+                        sticker_id,
+                        name,
+                        url,
+                    } => {
+                        // Download, conversion and sending happen off the UI
+                        // thread in the chat actor; this closes the picker
+                        // and queues that work, as upstream's async preSend
+                        // adds the `.gif` upload and clears `stickerIds`.
+                        let (reply, quiet_reply) = match self.state.compose.get(&room) {
+                            Some(Compose::Reply { item, ping, .. }) => (Some(item.clone()), !ping),
+                            _ => (None, false),
+                        };
+                        let mut effects = self.close_stickers();
+                        effects.push(Effect::Backend(Command::Discord(
+                            DiscordCommand::FakeNitroStickerUpload {
+                                room,
+                                sticker_id,
+                                name,
+                                url,
+                                reply,
+                                quiet_reply,
+                                upload_limit,
+                            },
+                        )));
+                        return effects;
+                    }
+                    StickerPlan::CancelNeedsAttach => {
+                        self.state.notice = Some(
+                            "You cannot send this message because you lack permission to attach files. Remove the sticker and try again."
+                                .into(),
+                        );
+                        return vec![];
+                    }
+                    StickerPlan::CancelUploadLimit => {
+                        self.state.notice =
+                            Some("You have reached the maximum number of files.".into());
+                        return vec![];
+                    }
+                };
+                if let Some(body) = content {
+                    let has_embed = self
+                        .state
+                        .rooms
+                        .iter()
+                        .find(|listed| listed.id == room)
+                        .map(|listed| listed.can_embed_links)
+                        .unwrap_or(true);
+                    if confirm_embed_send(
+                        &mut self.state.stickers.pending_embed_send,
+                        &room,
+                        &body,
+                        has_embed,
+                    ) == EmbedGate::Confirm
+                    {
+                        self.state.notice =
+                            Some(crate::plugins::fake_nitro::EMBED_CONFIRM_NOTICE.into());
+                        return vec![];
+                    }
+                    let (reply, quiet_reply) = match self.state.compose.get(&room) {
+                        Some(Compose::Reply { item, ping, .. }) => (Some(item.clone()), !ping),
+                        _ => (None, false),
+                    };
+                    let mut effects = self.close_stickers();
+                    effects.push(Effect::Backend(Command::Send {
+                        room,
+                        body,
+                        reply,
+                        options: crate::chat::SendOptions {
+                            quiet_reply,
+                            silent: false,
+                        },
+                        files: vec![],
+                    }));
+                    return effects;
+                }
+            }
+        }
         // A sticker this account may not use (a lock in the picker) goes
         // nothing unless the Send Stickers As Links plugin turns it
         // into a link.
-        if !sticker.usable && !crate::send_stickers_as_links::enabled() {
+        let links = crate::send_stickers_as_links::enabled();
+        if !sticker.usable && !links {
             return vec![];
         }
         // For a sticker this account may not use, the plugin decides
-        // whether its link is sent in place of the sticker.
+        // whether its link is sent in place of the sticker. Sendable
+        // stickers always go as stickers.
         let channel_has_embed_links = self
             .state
             .rooms
@@ -681,20 +822,18 @@ impl Application {
             .find(|r| r.id == room)
             .map(|r| r.can_embed_links)
             .unwrap_or(true);
-        let link = if !sticker.usable {
-            let settings = crate::send_stickers_as_links::settings();
-            match crate::send_stickers_as_links::should_send_as_link(
-                &sticker,
-                &settings,
-                channel_has_embed_links,
-            ) {
-                crate::send_stickers_as_links::SendLinkDecision::SendAsLink(url) => Some(url),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if !sticker.usable && link.is_none() {
+        let settings = crate::send_stickers_as_links::settings();
+        use crate::send_stickers_as_links::SendPlan;
+        let plan = crate::send_stickers_as_links::plan_send(
+            &sticker,
+            &settings,
+            sticker.usable,
+            channel_has_embed_links,
+            links,
+        );
+        if let Some(message) = plan.message() {
+            // Upstream shows an info toast and aborts the send.
+            self.state.notice = Some(message.to_owned());
             return vec![];
         }
         // The account's own count too, as Discord's client counts a send, so
@@ -728,43 +867,94 @@ impl Application {
             _ => (None, false),
         };
         let mut effects = self.close_stickers();
-        if let Some(url) = link {
-            // The plugin is on and the sticker was not sendable: the
-            // link is sent instead of the sticker.
-            let settings = crate::send_stickers_as_links::settings();
-            if settings.send_directly {
-                effects.push(Effect::Backend(Command::Send {
-                    room: room.clone(),
-                    body: url,
-                    reply,
-                    options: crate::chat::SendOptions {
+        match plan {
+            SendPlan::SendSticker => {
+                effects.push(Effect::Backend(Command::Discord(
+                    DiscordCommand::SendSticker {
+                        room,
+                        id,
+                        reply,
                         quiet_reply,
-                        silent: false,
                     },
-                    files: vec![],
-                }));
-            } else {
-                // The link goes into the chat box: the room's draft
-                // becomes the link, appended to any draft.
-                let existing = self.state.drafts.get(&room).cloned().unwrap_or_default();
-                let body = if existing.is_empty() {
-                    url
-                } else {
-                    format!("{existing} {url}")
-                };
-                self.state.drafts.insert(room.clone(), body);
+                )));
             }
-        } else {
-            effects.push(Effect::Backend(Command::Discord(
-                DiscordCommand::SendSticker {
-                    room,
-                    id,
-                    reply,
-                    quiet_reply,
-                },
-            )));
+            SendPlan::SendLink { url, direct } => {
+                // The plugin is on and the sticker was not sendable: the
+                // link is sent instead of the sticker.
+                if direct {
+                    self.state.stickers.pending_direct_sticker = Some((room.clone(), url.clone()));
+                    effects.push(Effect::Backend(Command::Send {
+                        room: room.clone(),
+                        body: url,
+                        reply,
+                        options: crate::chat::SendOptions {
+                            quiet_reply,
+                            silent: false,
+                        },
+                        files: vec![],
+                    }));
+                } else {
+                    // The link goes into the chat box, appended to any draft.
+                    let existing = self.state.drafts.get(&room).cloned().unwrap_or_default();
+                    let body = crate::send_stickers_as_links::insert_link(&existing, &url);
+                    self.state.drafts.insert(room.clone(), body);
+                }
+            }
+            SendPlan::SkipAnimated | SendPlan::SkipEmbedPerms => {
+                // Handled above, with the toast.
+            }
         }
         effects
+    }
+
+    /// Upstream's direct-send failure fallback: when a direct sticker link
+    /// could not be sent, show its error toast and put the link back in the
+    /// composer, appended to any draft. The message-send error handler calls
+    /// this for a room with a pending direct sticker link.
+    pub fn sticker_direct_failed(&mut self, room: &str, url: &str) {
+        if self
+            .state
+            .stickers
+            .pending_direct_sticker
+            .as_ref()
+            .is_some_and(|(pending_room, pending_url)| pending_room == room && pending_url == url)
+        {
+            self.state.stickers.pending_direct_sticker = None;
+        }
+        self.state.notice = Some(crate::send_stickers_as_links::DIRECT_FAILED_MESSAGE.to_owned());
+        let existing = self.state.drafts.get(room).cloned().unwrap_or_default();
+        let body = crate::send_stickers_as_links::insert_link(&existing, url);
+        self.state.drafts.insert(room.to_owned(), body);
+    }
+
+    /// Drops the pending direct sticker link for `room`, if it is that room's,
+    /// and returns its URL. `None` when no direct link is waiting for it.
+    pub(super) fn take_pending_direct_sticker(&mut self, room: &str) -> Option<String> {
+        if self
+            .state
+            .stickers
+            .pending_direct_sticker
+            .as_ref()
+            .is_some_and(|(pending_room, _)| pending_room == room)
+        {
+            self.state
+                .stickers
+                .pending_direct_sticker
+                .take()
+                .map(|(_, url)| url)
+        } else {
+            None
+        }
+    }
+
+    /// The FakeNitro message waiting for Embed Links confirmation, as its
+    /// room and body; sending the same body there again confirms it.
+    pub fn pending_embed_send(&self) -> Option<(&str, &str)> {
+        self.state
+            .stickers
+            .pending_embed_send
+            .as_ref()
+            .map(|pending| (pending.room.as_str(), pending.body.as_str()))
     }
 
     /// The search field changed.
@@ -877,6 +1067,154 @@ impl Application {
             }
         }
     }
+
+    /// Resolves the StaffTag for `user` in `channel` (a Discord room id), as
+    /// the message/popout/profile/member-list UI asks for it. Uses the
+    /// message's own channel rather than the selected one, the guild owner
+    /// id, group DM/thread/forum owners, member roles and channel permission
+    /// overwrites, and the member's highest colored role for `useRoleColor`.
+    #[cfg(feature = "discord")]
+    pub fn staff_tag_for(
+        &self,
+        user: &str,
+        channel: &str,
+        is_bot: bool,
+        place: crate::staff_tag::TagPlace,
+    ) -> Option<crate::staff_tag::StaffTag> {
+        use crate::staff_tag::TagContext;
+        if !crate::staff_tag::enabled() || user.is_empty() || user.starts_with('@') {
+            return None;
+        }
+        let settings = crate::staff_tag::settings();
+        if !settings.tag_places.allows(place) {
+            return None;
+        }
+        let snapshot = self.discord.as_ref()?;
+        let (guild, channel_id) = crate::discord::parse_room(channel)?;
+        let me = snapshot.user_id.as_deref();
+        if guild == crate::discord::DM_GUILD {
+            let conversation = snapshot
+                .conversations
+                .iter()
+                .find(|conversation| conversation.id == channel_id);
+            let group = conversation.is_some_and(|conversation| conversation.group);
+            let owner = conversation.and_then(|conversation| conversation.owner.as_deref());
+            let ctx = TagContext {
+                user_id: user,
+                is_bot,
+                me_id: me,
+                channel_id: Some(channel_id),
+                guild_owner_id: None,
+                group_dm: group,
+                channel_owner_id: owner,
+                is_thread: false,
+                is_forum_post: false,
+                permissions: 0,
+                role_color: None,
+            };
+            return crate::staff_tag::resolve(&ctx, &settings);
+        }
+        let server = snapshot.servers.iter().find(|server| server.id == guild)?;
+        let channel_object = server.server.channel(channel_id);
+        let roles = self.member_roles(channel, user);
+        let permissions = match channel_object {
+            Some(object) => server.channel_permissions(object, user, &roles),
+            None => server.server_permissions(user, &roles),
+        };
+        let is_thread = channel_object
+            .and_then(|object| object.thread.as_deref())
+            .is_some();
+        let is_forum_post = is_thread
+            && channel_object
+                .and_then(|object| server.server.parent(object))
+                .is_some_and(|parent| parent.forum.is_some() || parent.media);
+        let channel_owner = channel_object
+            .and_then(|object| object.thread.as_deref())
+            .and_then(|thread| thread.owner.as_deref());
+        let role_color = server.server.color(&roles);
+        let ctx = TagContext {
+            user_id: user,
+            is_bot,
+            me_id: me,
+            channel_id: Some(channel_id),
+            guild_owner_id: server.owner_id.as_deref(),
+            group_dm: false,
+            channel_owner_id: channel_owner,
+            is_thread,
+            is_forum_post,
+            permissions,
+            role_color,
+        };
+        let _ = place;
+        crate::staff_tag::resolve(&ctx, &settings)
+    }
+
+    /// Without Discord no staff tag can be resolved.
+    #[cfg(not(feature = "discord"))]
+    pub fn staff_tag_for(
+        &self,
+        _user: &str,
+        _channel: &str,
+        _is_bot: bool,
+        _place: crate::staff_tag::TagPlace,
+    ) -> Option<crate::staff_tag::StaffTag> {
+        None
+    }
+}
+
+/// What the embed-permission gate decided for a FakeNitro send.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EmbedGate {
+    /// Send as usual: either no confirmation is needed, or a matching
+    /// pending send was confirmed by sending it again.
+    Send,
+    /// Hold the send and wait for confirmation.
+    Confirm,
+}
+
+/// Checks whether sending FakeNitro `body` in `room` must wait for the
+/// user's Embed Links confirmation. A matching pending send counts as
+/// confirmed and is cleared; a new one is recorded as pending.
+pub(super) fn confirm_embed_send(
+    pending: &mut Option<PendingEmbedSend>,
+    room: &str,
+    body: &str,
+    has_embed_permission: bool,
+) -> EmbedGate {
+    use crate::plugins::fake_nitro;
+    if !fake_nitro::has_fake_nitro_content(body)
+        || !fake_nitro::should_confirm_embed(true, has_embed_permission)
+    {
+        if pending.as_ref().is_some_and(|waiting| waiting.room == room) {
+            *pending = None;
+        }
+        return EmbedGate::Send;
+    }
+    if pending
+        .as_ref()
+        .is_some_and(|waiting| waiting.room == room && waiting.body == body)
+    {
+        *pending = None;
+        return EmbedGate::Send;
+    }
+    *pending = Some(PendingEmbedSend {
+        room: room.to_owned(),
+        body: body.to_owned(),
+    });
+    EmbedGate::Confirm
+}
+
+/// Converts `apng` to a GIF at `resolution`×`resolution` and writes it to
+/// the temporary sticker directory, returning it as a staged `.gif` file
+/// that fits `upload_limit`.
+#[cfg(test)]
+pub(super) fn stage_apng_gif(
+    apng: &[u8],
+    name: &str,
+    resolution: u32,
+    upload_limit: u64,
+) -> Result<chat::Staged, String> {
+    crate::plugins::fake_nitro::stage_sticker_gif(apng, name, resolution, upload_limit)
 }
 
 /// The server the room `id` names, if it is in one: a DM's room names `@me`
@@ -900,7 +1238,10 @@ fn pictures(collection: &StickerCollection) -> impl Iterator<Item = String> + '_
 
 #[cfg(test)]
 mod tests {
-    use super::{PlaceUses, SEARCH_RESULTS, ServerStickers, StickerPicker, room_server};
+    use super::{
+        EmbedGate, PendingEmbedSend, PlaceUses, SEARCH_RESULTS, ServerStickers, StickerPicker,
+        confirm_embed_send, room_server, stage_apng_gif,
+    };
     use crate::chat::{Sticker, StickerCollection};
 
     fn sticker(id: &str, name: &str, tags: &str) -> Sticker {
@@ -1063,5 +1404,327 @@ mod tests {
         );
         assert_eq!(room_server("discord:@me:1400000000000000120"), None);
         assert_eq!(room_server("matrix:!room:example.org"), None);
+    }
+
+    #[test]
+    #[cfg(feature = "discord")]
+    fn staff_tag_uses_guild_channel_thread_and_group_owner_data() {
+        use crate::staff_tag::{TagPlace, TagType};
+        use dislarp_discord::marked::MarkedServer;
+        use dislarp_discord::ready::{Channel, Server, Thread};
+        use dislarp_discord::service::{Conversation, Snapshot, Status};
+        use std::sync::Arc;
+
+        let mut app = crate::application::Application::default();
+        let thread = Channel {
+            id: "31".into(),
+            name: "post".into(),
+            parent: Some("21".into()),
+            thread: Some(Box::new(Thread {
+                owner: Some("creator".into()),
+                ..Thread::default()
+            })),
+            ..Channel::default()
+        };
+        let server = MarkedServer::from(Server {
+            id: "10".into(),
+            name: "Test".into(),
+            owner_id: Some("owner".into()),
+            text_channels: vec![
+                Channel {
+                    id: "21".into(),
+                    name: "general".into(),
+                    ..Channel::default()
+                },
+                Channel {
+                    id: "22".into(),
+                    name: "forum".into(),
+                    forum: Some(Box::new(dislarp_discord::forum::Forum::default())),
+                    ..Channel::default()
+                },
+            ],
+            threads: vec![
+                thread,
+                Channel {
+                    id: "32".into(),
+                    name: "forum post".into(),
+                    parent: Some("22".into()),
+                    thread: Some(Box::new(Thread {
+                        owner: Some("poster".into()),
+                        ..Thread::default()
+                    })),
+                    ..Channel::default()
+                },
+            ],
+            ..Server::default()
+        });
+        app.discord = Some(Arc::new(Snapshot {
+            status: Status::Online,
+            user_id: Some("me".into()),
+            servers: vec![server],
+            conversations: vec![Arc::new(Conversation {
+                id: "50".into(),
+                name: "group".into(),
+                group: true,
+                owner: Some("gowner".into()),
+                ..Conversation::default()
+            })],
+            ..Snapshot::default()
+        }));
+        crate::staff_tag::set_enabled(true);
+        crate::staff_tag::set(crate::staff_tag::Settings::default());
+        let owner = app
+            .staff_tag_for("owner", "discord:10:21", false, TagPlace::Chat)
+            .expect("server owner tag");
+        assert_eq!(owner.tag_type, TagType::Owner);
+        assert!(owner.use_crown);
+        let thread = app
+            .staff_tag_for("creator", "discord:10:31", false, TagPlace::Chat)
+            .expect("thread creator tag");
+        assert_eq!(thread.tag_type, TagType::ThreadCreator);
+        let poster = app
+            .staff_tag_for("poster", "discord:10:32", false, TagPlace::Chat)
+            .expect("forum creator tag");
+        assert_eq!(poster.tag_type, TagType::ForumCreator);
+        let group = app
+            .staff_tag_for("gowner", "discord:@me:50", false, TagPlace::Chat)
+            .expect("group owner tag");
+        assert_eq!(group.tag_type, TagType::GroupOwner);
+        // A one-to-one DM has no group owner tag.
+        assert!(
+            app.staff_tag_for("gowner", "discord:@me:51", false, TagPlace::Chat)
+                .is_none()
+        );
+        // Place gating comes from settings.
+        let mut settings = crate::staff_tag::Settings::default();
+        settings.tag_places.chat = false;
+        crate::staff_tag::set(settings);
+        assert!(
+            app.staff_tag_for("owner", "discord:10:21", false, TagPlace::Chat)
+                .is_none()
+        );
+        crate::staff_tag::set_enabled(false);
+        assert!(
+            app.staff_tag_for("owner", "discord:10:21", false, TagPlace::Chat)
+                .is_none()
+        );
+        crate::staff_tag::set(crate::staff_tag::Settings::default());
+    }
+
+    #[test]
+    fn an_apng_sticker_stages_as_a_gif_attachment() {
+        let mut apng = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut apng, 4, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(2, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.set_frame_delay(1, 10).unwrap();
+            writer.write_image_data(&[200; 4 * 4 * 4]).unwrap();
+            writer.set_frame_delay(1, 10).unwrap();
+            writer.write_image_data(&[100; 4 * 4 * 4]).unwrap();
+            writer.finish().unwrap();
+        }
+        let staged = stage_apng_gif(&apng, "Waving hand!", 32, 1_000_000).expect("staged GIF");
+        assert_eq!(
+            staged.path.extension().and_then(|ext| ext.to_str()),
+            Some("gif")
+        );
+        assert!(staged.name.ends_with(".gif"));
+        assert!(staged.image);
+        let bytes = std::fs::read(&staged.path).unwrap();
+        assert!(bytes.starts_with(b"GIF89a"));
+        let decoded = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (32, 32));
+        let _ = std::fs::remove_file(&staged.path);
+        // A non-APNG and a too-small limit are refused, and a refused file is
+        // cleaned up rather than left in the temporary sticker folder.
+        assert!(stage_apng_gif(b"not an apng", "bad", 32, 1_000_000).is_err());
+        let big = format!("big-{}", uuid::Uuid::new_v4());
+        assert!(stage_apng_gif(&apng, &big, 32, 8).is_err());
+        let directory = std::env::temp_dir().join("dislarp-fake-nitro-stickers");
+        assert!(
+            !std::fs::read_dir(&directory)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| { entry.file_name().to_string_lossy().contains(&big) })
+        );
+    }
+
+    #[test]
+    fn apng_sticker_picker_uses_real_attach_permission_and_upload_count() {
+        use crate::application::{Action, Application, Effect};
+        use crate::chat::{Command, DiscordCommand, Staged};
+        use std::sync::Arc;
+        let _guard = crate::plugins::fake_nitro::FAKE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::plugins::fake_nitro::set_fake_nitro(true);
+        crate::plugins::fake_nitro::set(crate::plugins::fake_nitro::Settings::default());
+        let make_app = |can_attach: bool| {
+            let mut app = Application::default();
+            let mut room =
+                super::super::preview::preview_room("discord:10:21", "general", false, 3);
+            room.can_attach = can_attach;
+            app.state.rooms.push(Arc::new(room));
+            app.state.selected = Some("discord:10:21".into());
+            app.state.room_ready = true;
+            app.state.discord_online = true;
+            app.state.stickers.servers.push(ServerStickers {
+                id: "10".into(),
+                name: "Other".into(),
+                stickers: vec![Sticker {
+                    id: "5".into(),
+                    name: "Wave".into(),
+                    format: 2,
+                    ..Sticker::default()
+                }],
+            });
+            app.state.stickers.server_for = Some("99".into());
+            app.state.stickers.external = true;
+            app
+        };
+        // Without Attach Files the APNG sticker is refused with the modal text.
+        let mut app = make_app(false);
+        let refused = app.dispatch(Action::PickSticker("5".into()));
+        assert!(
+            !refused
+                .iter()
+                .any(|effect| matches!(effect, Effect::Backend(_)))
+        );
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some(
+                "You cannot send this message because you lack permission to attach files. Remove the sticker and try again."
+            )
+        );
+        // With ten staged files the upload limit is reached and the sticker is
+        // refused before any download starts.
+        let mut app = make_app(true);
+        let staged: Vec<Staged> = (0..crate::plugins::fake_nitro::MAX_UPLOADS)
+            .map(|index| Staged {
+                path: std::path::PathBuf::from(format!("/tmp/staged-{index}.png")),
+                name: format!("staged-{index}.png"),
+                size: 1,
+                image: true,
+                spoiler: false,
+            })
+            .collect();
+        app.state.staged.insert("discord:10:21".into(), staged);
+        let limited = app.dispatch(Action::PickSticker("5".into()));
+        assert!(
+            !limited
+                .iter()
+                .any(|effect| matches!(effect, Effect::Backend(_)))
+        );
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some("You have reached the maximum number of files.")
+        );
+
+        // With Attach Files and room to upload, the picker queues the async
+        // APNG download/conversion/send command and closes.
+        app.state.staged.remove("discord:10:21");
+        let sent = app.dispatch(Action::PickSticker("5".into()));
+        let command = sent
+            .into_iter()
+            .find_map(|effect| match effect {
+                Effect::Backend(Command::Discord(command)) => Some(command),
+                _ => None,
+            })
+            .expect("APNG upload command");
+        assert!(matches!(
+            command,
+            DiscordCommand::FakeNitroStickerUpload {
+                ref room,
+                ref sticker_id,
+                ref name,
+                ref url,
+                reply: None,
+                quiet_reply: false,
+                upload_limit,
+            } if room == "discord:10:21"
+                && sticker_id == "5"
+                && name == "Wave"
+                && url == "https://media.discordapp.net/stickers/5.png?size=160&name=Wave&lossless=true"
+                && upload_limit > 0
+        ));
+        assert!(!app.state.stickers.open);
+        crate::plugins::fake_nitro::set_fake_nitro(false);
+        crate::plugins::fake_nitro::set(crate::plugins::fake_nitro::Settings::default());
+    }
+
+    #[test]
+    fn sticker_links_confirm_once_without_embed_links() {
+        use crate::application::{Action, Application, Effect};
+        use crate::chat::{Command, Sticker};
+        use std::sync::Arc;
+        let _guard = crate::plugins::fake_nitro::FAKE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::plugins::fake_nitro::set_fake_nitro(true);
+        crate::plugins::fake_nitro::set(crate::plugins::fake_nitro::Settings::default());
+        let mut app = Application::default();
+        let mut room = super::super::preview::preview_room("discord:10:21", "general", false, 3);
+        room.can_embed_links = false;
+        app.state.rooms.push(Arc::new(room));
+        app.state.selected = Some("discord:10:21".into());
+        app.state.room_ready = true;
+        app.state.discord_online = true;
+        app.state.stickers.servers.push(ServerStickers {
+            id: "10".into(),
+            name: "Other".into(),
+            stickers: vec![Sticker {
+                id: "5".into(),
+                name: "Wave".into(),
+                format: 1,
+                ..Sticker::default()
+            }],
+        });
+        app.state.stickers.server_for = Some("99".into());
+        app.state.stickers.external = true;
+        let held = app.dispatch(Action::PickSticker("5".into()));
+        assert!(
+            !held
+                .iter()
+                .any(|effect| matches!(effect, Effect::Backend(_)))
+        );
+        assert_eq!(
+            app.state.notice.as_deref(),
+            Some(crate::plugins::fake_nitro::EMBED_CONFIRM_NOTICE)
+        );
+        assert!(app.pending_embed_send().is_some());
+        let sent = app.dispatch(Action::PickSticker("5".into()));
+        assert!(sent.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Send { room, body, .. })
+                if room == "discord:10:21"
+                    && body.contains("https://media.discordapp.net/stickers/5.png?size=160")
+        )));
+        assert!(app.pending_embed_send().is_none());
+        crate::plugins::fake_nitro::set_fake_nitro(false);
+        crate::plugins::fake_nitro::set(crate::plugins::fake_nitro::Settings::default());
+    }
+
+    #[test]
+    fn embed_gate_only_holds_fake_nitro_content_without_embed_permission() {
+        let _guard = crate::plugins::fake_nitro::FAKE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        crate::plugins::fake_nitro::set_fake_nitro(true);
+        crate::plugins::fake_nitro::set(crate::plugins::fake_nitro::Settings::default());
+        let body = "hi https://media.discordapp.net/emojis/9.gif?size=48";
+        let mut pending: Option<PendingEmbedSend> = None;
+        assert_eq!(
+            confirm_embed_send(&mut pending, "room", body, false),
+            EmbedGate::Confirm
+        );
+        assert_eq!(
+            confirm_embed_send(&mut pending, "room", body, false),
+            EmbedGate::Send
+        );
+        assert!(pending.is_none());
+        crate::plugins::fake_nitro::set_fake_nitro(false);
     }
 }

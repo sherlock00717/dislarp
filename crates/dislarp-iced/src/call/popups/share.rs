@@ -87,6 +87,13 @@ pub struct Share {
     pub quality: StreamQuality,
     /// It switches what's shared, at the stream's quality.
     pub switching: bool,
+    /// Whether this account may pick Discord's Nitro stream qualities (1080p
+    /// and above, 60 fps), through real Nitro or FakeNitro's bypass. The
+    /// preview has no account, so it offers every choice.
+    quality_allowed: bool,
+    /// Whether the "Higher quality" encoder preset is offered; FakeNitro's
+    /// stream-quality bypass allows it too.
+    high_quality_allowed: bool,
     count: u64,
     preview_stop: Arc<AtomicBool>,
     audio: StreamAudio,
@@ -115,11 +122,54 @@ impl Share {
                 .is_none_or(|(_, native)| resolution.bounds().1 <= native)
     }
 
-    fn resolution(&self) -> Resolution {
-        if self.supports(self.quality.resolution) {
-            self.quality.resolution
+    /// Whether this account may pick `resolution`: free accounts are capped
+    /// at 720p unless FakeNitro's stream-quality bypass is on.
+    fn resolution_allowed(&self, resolution: Resolution) -> bool {
+        self.quality_allowed || matches!(resolution, Resolution::P480 | Resolution::P720)
+    }
+
+    /// Whether this account may pick `fps`: free accounts are capped at 30
+    /// fps unless FakeNitro's stream-quality bypass is on.
+    fn frame_rate_allowed(&self, fps: u32) -> bool {
+        self.quality_allowed || fps <= 30
+    }
+
+    fn fps(&self) -> u32 {
+        if self.frame_rate_allowed(self.quality.fps) {
+            self.quality.fps
         } else {
+            30
+        }
+    }
+
+    /// The checkbox for `gpu`'s encoder, off when the account may not use it.
+    fn high_quality(&self, gpu: bool) -> bool {
+        self.high_quality_allowed
+            && if gpu {
+                self.quality.gpu_high_quality
+            } else {
+                self.quality.high_quality
+            }
+    }
+
+    fn resolution(&self) -> Resolution {
+        if self.supports(self.quality.resolution)
+            && self.resolution_allowed(self.quality.resolution)
+        {
+            self.quality.resolution
+        } else if self.resolution_allowed(Resolution::Source) {
             Resolution::Source
+        } else {
+            RESOLUTIONS
+                .iter()
+                .rev()
+                .map(|(resolution, _)| *resolution)
+                .find(|&resolution| {
+                    resolution != Resolution::Source
+                        && self.resolution_allowed(resolution)
+                        && self.supports(resolution)
+                })
+                .unwrap_or(Resolution::P480)
         }
     }
 
@@ -144,7 +194,12 @@ impl Share {
 
     fn go_live(&self) -> Command {
         Command::GoLive {
-            quality: self.quality,
+            quality: StreamQuality {
+                fps: self.fps(),
+                high_quality: self.quality.high_quality && self.high_quality_allowed,
+                gpu_high_quality: self.quality.gpu_high_quality && self.high_quality_allowed,
+                ..self.quality
+            },
             effective_resolution: self.resolution(),
         }
     }
@@ -180,7 +235,7 @@ impl Share {
                 .map_or("", |(_, title)| title.as_str())
                 .into(),
             Setting::Resolution => self.resolution_label(self.resolution()),
-            Setting::FrameRate => format!("{} fps", self.quality.fps).into(),
+            Setting::FrameRate => format!("{} fps", self.fps()).into(),
         }
     }
 }
@@ -360,6 +415,9 @@ pub(crate) fn list(
         .collect();
     let voice = &app.client.state().voice;
     let switching = voice.sharing.is_some();
+    let preview = app.client.state().preview;
+    let quality_allowed = preview || app.client.app.stream_quality_allowed();
+    let high_quality_allowed = preview || app.client.app.high_video_quality_allowed();
     let dialog_alone =
         switching && dialog && screens.is_empty() && windows.is_empty() && cameras.is_empty();
     let mut audio = voice.stream_audio;
@@ -413,6 +471,8 @@ pub(crate) fn list(
         pick: (!switching || dialog_alone).then_some(0),
         quality: voice.quality,
         switching,
+        quality_allowed,
+        high_quality_allowed,
         count,
         preview_stop: preview_stop.clone(),
         audio,
@@ -481,20 +541,25 @@ pub(in crate::call) fn share_event(app: &mut App, event: ShareEvent) -> Task<Mes
         ShareEvent::Resolution(resolution) => {
             if let Some(share) = &mut app.call.share
                 && share.supports(resolution)
+                && share.resolution_allowed(resolution)
             {
                 share.quality.resolution = resolution;
                 share.side = None;
             }
         }
         ShareEvent::Fps(fps) => {
-            if let Some(share) = &mut app.call.share {
+            if let Some(share) = &mut app.call.share
+                && share.frame_rate_allowed(fps)
+            {
                 share.quality.fps = fps;
                 share.side = None;
             }
         }
         ShareEvent::HighQuality => {
             let gpu = app.layout.voice.gpu_encoding.unwrap_or(true);
-            if let Some(share) = &mut app.call.share {
+            if let Some(share) = &mut app.call.share
+                && share.high_quality_allowed
+            {
                 let quality = if gpu {
                     &mut share.quality.gpu_high_quality
                 } else {
@@ -642,14 +707,18 @@ pub(super) fn share_menu<'a>(
         );
     }
     if !share.switching {
-        let (hint, quality) = if ctx.layout.voice.gpu_encoding.unwrap_or(true) {
+        let gpu = ctx.layout.voice.gpu_encoding.unwrap_or(true);
+        let (hint, quality) = if gpu {
             (
                 "Quality preset for the GPU encoder",
-                share.quality.gpu_high_quality,
+                share.high_quality(true),
             )
         } else {
-            ("Sharper, at twice the CPU", share.quality.high_quality)
+            ("Sharper, at twice the CPU", share.high_quality(false))
         };
+        let toggle = share
+            .high_quality_allowed
+            .then(|| event(ShareEvent::HighQuality));
         settings = settings.push(
             mouse_area(crate::call::popups::popup_row(
                 ctx,
@@ -657,7 +726,7 @@ pub(super) fn share_menu<'a>(
                 Some(hint.into()),
                 None,
                 Check::Box(quality),
-                Some(event(ShareEvent::HighQuality)),
+                toggle,
             ))
             .on_enter(event(ShareEvent::Side(None))),
         );
@@ -756,7 +825,7 @@ pub(super) fn side_list<'a>(
                     share.resolution_label(resolution),
                     None,
                     resolution == share.resolution(),
-                    !share.supports(resolution),
+                    !share.supports(resolution) || !share.resolution_allowed(resolution),
                     ShareEvent::Resolution(resolution),
                 ));
             }
@@ -766,8 +835,8 @@ pub(super) fn side_list<'a>(
                 rows = rows.push(choice(
                     format!("{fps} fps").into(),
                     None,
-                    fps == share.quality.fps,
-                    false,
+                    fps == share.fps(),
+                    !share.frame_rate_allowed(fps),
                     ShareEvent::Fps(fps),
                 ));
             }
@@ -881,6 +950,8 @@ mod tests {
                 ..StreamQuality::default()
             },
             switching: false,
+            quality_allowed: true,
+            high_quality_allowed: true,
             count: 0,
             preview_stop: Arc::new(AtomicBool::new(false)),
             audio: StreamAudio::Off,
@@ -909,5 +980,185 @@ mod tests {
         ));
         share.pick = Some(1);
         assert_eq!(share.resolution(), Resolution::P1440);
+    }
+
+    fn share(quality: StreamQuality, quality_allowed: bool, high_quality_allowed: bool) -> Share {
+        Share {
+            screens: vec![("Screen".into(), None)],
+            windows: vec![],
+            cameras: vec![],
+            sources: vec![],
+            dialog: false,
+            pick: Some(0),
+            quality,
+            switching: false,
+            quality_allowed,
+            high_quality_allowed,
+            count: 0,
+            preview_stop: Arc::new(AtomicBool::new(false)),
+            audio: StreamAudio::Off,
+            audio_options: vec![],
+            side: None,
+        }
+    }
+
+    #[test]
+    fn stream_quality_is_capped_without_nitro_or_the_fake_nitro_bypass() {
+        let share = share(
+            StreamQuality {
+                resolution: Resolution::P1080,
+                fps: 60,
+                high_quality: true,
+                gpu_high_quality: true,
+            },
+            false,
+            false,
+        );
+        assert!(share.resolution_allowed(Resolution::P480));
+        assert!(share.resolution_allowed(Resolution::P720));
+        assert!(!share.resolution_allowed(Resolution::P1080));
+        assert!(!share.resolution_allowed(Resolution::P1440));
+        assert!(!share.resolution_allowed(Resolution::Source));
+        assert!(share.frame_rate_allowed(15) && share.frame_rate_allowed(30));
+        assert!(!share.frame_rate_allowed(60));
+        assert_eq!(share.resolution(), Resolution::P720);
+        assert_eq!(share.fps(), 30);
+        assert!(!share.high_quality(true) && !share.high_quality(false));
+        assert!(matches!(
+            share.go_live(),
+            Command::GoLive {
+                quality: StreamQuality {
+                    resolution: Resolution::P1080,
+                    fps: 30,
+                    high_quality: false,
+                    gpu_high_quality: false,
+                },
+                effective_resolution: Resolution::P720,
+            }
+        ));
+    }
+
+    #[test]
+    fn stream_quality_is_unrestricted_with_nitro_or_the_fake_nitro_bypass() {
+        let quality = StreamQuality {
+            resolution: Resolution::P1440,
+            fps: 60,
+            high_quality: true,
+            gpu_high_quality: true,
+        };
+        let allowed = share(quality, true, true);
+        assert!(allowed.resolution_allowed(Resolution::P1440));
+        assert!(allowed.resolution_allowed(Resolution::Source));
+        assert!(allowed.frame_rate_allowed(60));
+        assert_eq!(allowed.resolution(), Resolution::P1440);
+        assert_eq!(allowed.fps(), 60);
+        assert!(allowed.high_quality(true) && allowed.high_quality(false));
+        assert!(matches!(
+            allowed.go_live(),
+            Command::GoLive {
+                quality: StreamQuality {
+                    resolution: Resolution::P1440,
+                    fps: 60,
+                    high_quality: true,
+                    gpu_high_quality: true,
+                },
+                effective_resolution: Resolution::P1440,
+            }
+        ));
+        // The two permissions are separate: only the encoder preset needs
+        // the high-video-quality permission.
+        let preset_only = share(quality, true, false);
+        assert!(preset_only.resolution_allowed(Resolution::Source));
+        assert!(!preset_only.high_quality(true));
+        let resolution_only = share(quality, false, true);
+        assert!(!resolution_only.resolution_allowed(Resolution::Source));
+        assert!(resolution_only.high_quality(true));
+    }
+
+    #[test]
+    fn capped_quality_events_are_ignored_and_allowed_ones_apply() {
+        let (mut app, _folder) = crate::tests::preview();
+        let start = StreamQuality {
+            resolution: Resolution::P1080,
+            fps: 30,
+            high_quality: false,
+            gpu_high_quality: false,
+        };
+        app.call.share = Some(share(start, false, false));
+        let _ = share_event(&mut app, ShareEvent::Resolution(Resolution::P1440));
+        let _ = share_event(&mut app, ShareEvent::Fps(60));
+        let _ = share_event(&mut app, ShareEvent::HighQuality);
+        let after = app.call.share.as_ref().expect("share");
+        assert_eq!(after.quality, start);
+
+        app.call.share = Some(share(start, true, true));
+        let _ = share_event(&mut app, ShareEvent::Resolution(Resolution::P1440));
+        let _ = share_event(&mut app, ShareEvent::Fps(60));
+        let _ = share_event(&mut app, ShareEvent::HighQuality);
+        let after = app.call.share.as_ref().expect("share");
+        assert_eq!(after.quality.resolution, Resolution::P1440);
+        assert_eq!(after.quality.fps, 60);
+        assert!(after.quality.gpu_high_quality);
+    }
+
+    #[test]
+    fn opening_the_menu_reads_the_account_permission_and_preview_keeps_all() {
+        let (mut app, _folder) = crate::tests::preview();
+        app.client.dispatch(Action::SelectRoom("lounge".into()));
+        let _ = app.sync();
+        assert!(app.client.state().voice.active());
+        let preview = open_share(&mut app);
+        assert!(preview.quality_allowed && preview.high_quality_allowed);
+        assert_eq!(preview.resolution(), Resolution::P1080);
+        let _ = crate::call::update(&mut app, Event::Close);
+        // A linked free account, as the core reports it: capped choices.
+        app.client.app.state.preview = false;
+        let free = open_share(&mut app);
+        assert!(!free.quality_allowed && !free.high_quality_allowed);
+        assert_eq!(free.resolution(), Resolution::P720);
+        assert_eq!(free.fps(), 30);
+    }
+
+    #[test]
+    fn a_nitro_account_gets_the_unrestricted_share_menu() {
+        use dislarp_core::dislarp_discord::service::{Account, Snapshot};
+        let (mut app, _folder) = crate::tests::preview();
+        app.client.dispatch(Action::SelectRoom("lounge".into()));
+        let _ = app.sync();
+        app.client.app.state.preview = false;
+        app.client
+            .apply(dislarp_core::chat::Event::Discord(Arc::new(Snapshot {
+                account: Some(Account {
+                    name: "Nitro".into(),
+                    username: "nitro".into(),
+                    avatar: String::new(),
+                    decoration: None,
+                    nameplate: None,
+                    premium_type: 2,
+                    mfa_enabled: false,
+                    has_email: false,
+                    nsfw_allowed: false,
+                    nsfw_commands_in_dms: false,
+                }),
+                ..Default::default()
+            })));
+        let _ = app.sync();
+        assert!(app.client.app.stream_quality_allowed());
+        let share = open_share(&mut app);
+        assert!(share.quality_allowed && share.high_quality_allowed);
+        assert!(share.resolution_allowed(Resolution::Source));
+        assert!(share.frame_rate_allowed(60));
+    }
+
+    fn open_share(app: &mut crate::app::App) -> Share {
+        let _ = crate::call::update(app, Event::Open(Popup::Share));
+        let count = app.call.share_listing.expect("listing");
+        let listing = Listing(vec![dislarp_core::stream_worker::Shareable {
+            source: Source::Display(1),
+            title: "Screen".into(),
+            program: None,
+        }]);
+        let _ = share_event(app, ShareEvent::Listed(count, Arc::new(listing)));
+        app.call.share.take().expect("share menu")
     }
 }

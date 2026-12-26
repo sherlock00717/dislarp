@@ -120,7 +120,23 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             app.friends.scroll = Some(scroll);
             return app.ask();
         }
-        Event::Message(user) => app.client.dispatch(Action::MessagePerson(user)),
+        Event::Message(user) => {
+            let state = app.client.state();
+            let preview = state.preview;
+            let has_dm = state
+                .rooms
+                .iter()
+                .any(|room| room.direct && room.person.as_deref() == Some(user.as_str()));
+            if preview && !has_dm {
+                // A preview friend without a sample DM still shows whose row
+                // was clicked, as a card beside the list, rather than asking
+                // a backend for a new one.
+                let at = app.pressed.get();
+                return app.open_card(user, at);
+            } else {
+                app.client.dispatch(Action::MessagePerson(user));
+            }
+        }
         Event::Menu(user) => {
             let at = app.pressed.get();
             return crate::person_menu::open_person_menu(
@@ -156,6 +172,11 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
         Event::Send => {
             let name = app.friends.add_name.clone();
             if !name.trim().is_empty() {
+                // The preview's local answer comes back in the same dispatch,
+                // so let the sync see a fresh send and clear the name.
+                if app.client.state().preview {
+                    app.friends.add_sent = false;
+                }
                 app.client.dispatch(Action::AddFriend(name));
             }
         }

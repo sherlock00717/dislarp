@@ -6,6 +6,13 @@ use crate::chat::{ProfileWidget, Wishlist};
 impl Application {
     /// Shows someone in the open conversation, or else a Discord friend.
     pub(super) fn show_profile(&mut self, user: String, large: bool) -> Vec<Effect> {
+        if self.state.preview
+            && let Some(profile) =
+                self.preview_person_profile(&user, self.state.selected.as_deref())
+        {
+            let room = self.sample_room_for(&profile.id);
+            return self.open_profile(room, profile, large);
+        }
         let (Some(room), Some(member)) = (self.state.selected_room(), self.state.person(&user))
         else {
             let effects = self.show_friend_profile(user.clone(), large);
@@ -111,11 +118,22 @@ impl Application {
         else {
             return vec![];
         };
+        if self.state.preview
+            && let Some(profile) = self.preview_person_profile(&person, Some(&id))
+        {
+            return self.open_profile(id, profile, true);
+        }
         let profile = dm_profile(room, person);
         self.open_profile(id, profile, true)
     }
 
     pub(super) fn show_friend_profile(&mut self, user: String, large: bool) -> Vec<Effect> {
+        if self.state.preview
+            && let Some(profile) = self.preview_person_profile(&user, None)
+        {
+            let room = self.sample_room_for(&profile.id);
+            return self.open_profile(room, profile, large);
+        }
         let listed = self
             .state
             .profile
@@ -144,7 +162,8 @@ impl Application {
             ..Default::default()
         };
         // Their DM's profile is their own; elsewhere, the open
-        // server's, as Discord shows someone clicked there.
+        // server's, as Discord shows someone clicked there. The preview
+        // has no profile to fetch, so a friend can open without a room.
         let room = self
             .state
             .rooms
@@ -152,8 +171,10 @@ impl Application {
             .find(|room| room.direct && room.person.as_ref() == Some(&user))
             .map(|room| room.id.clone())
             .or_else(|| self.state.selected.clone());
-        let Some(room) = room else {
-            return vec![];
+        let room = match room {
+            Some(room) => room,
+            None if self.state.preview => String::new(),
+            None => return vec![],
         };
         self.open_profile(room, profile, large)
     }
@@ -544,10 +565,354 @@ pub(super) fn keep_board(new: &mut Profile, old: &mut Profile) {
     new.board_named = old.board_named;
 }
 
+/// A preview sample person's profile, from what the preview's members,
+/// friends, DMs and sample messages know of them. The preview has no
+/// backend, so clicking any sample name, avatar, member row or friend row
+/// opens a card with what the demo knows.
+impl Application {
+    pub(super) fn preview_person_profile(
+        &self,
+        user: &str,
+        context: Option<&str>,
+    ) -> Option<Profile> {
+        if !self.state.preview {
+            return None;
+        }
+        let id = preview_person_id(&self.state, user)?;
+        let local = preview_local(&id);
+        let matches = |member: &ChatMember| {
+            member.id.eq_ignore_ascii_case(&id) || member.name.eq_ignore_ascii_case(&local)
+        };
+        // A room on screen gives the role they hold there; elsewhere, the
+        // highest role any preview room lists keeps the demo coherent.
+        let mut context_role = None;
+        let selected_context = context.is_some() && context == self.state.selected.as_deref();
+        if selected_context
+            && let Some(members) = self
+                .state
+                .members
+                .as_ref()
+                .and_then(|members| members.as_ref().ok())
+            && let Some(member) = members.iter().find(|member| matches(member))
+        {
+            context_role = Some(member.role);
+        }
+        if context_role.is_none()
+            && let Some(room) = context
+            && let Some(member) = super::preview::preview_members(room)
+                .into_iter()
+                .find(|member| matches(member))
+        {
+            context_role = Some(member.role);
+        }
+        let mut member: Option<ChatMember> = None;
+        if let Some(members) = self
+            .state
+            .members
+            .as_ref()
+            .and_then(|members| members.as_ref().ok())
+        {
+            for candidate in members.iter().cloned().filter(matches) {
+                merge_preview_member(&mut member, candidate);
+            }
+        }
+        if let Some(room) = context {
+            for candidate in super::preview::preview_members(room)
+                .into_iter()
+                .filter(matches)
+            {
+                merge_preview_member(&mut member, candidate);
+            }
+        }
+        for room in &self.state.rooms {
+            for candidate in super::preview::preview_members(&room.id)
+                .into_iter()
+                .filter(matches)
+            {
+                merge_preview_member(&mut member, candidate);
+            }
+        }
+        if let (Some(member), Some(role)) = (member.as_mut(), context_role) {
+            member.role = role;
+        }
+        let friend = self.state.friends.iter().find(|friend| {
+            friend.id.eq_ignore_ascii_case(&id) || friend.name.eq_ignore_ascii_case(&local)
+        });
+        let request = self.state.friend_requests.iter().find(|request| {
+            request.id.eq_ignore_ascii_case(&id) || request.name.eq_ignore_ascii_case(&local)
+        });
+        let dm = self.state.rooms.iter().find(|room| {
+            room.direct
+                && room
+                    .person
+                    .as_deref()
+                    .is_some_and(|person| person.eq_ignore_ascii_case(&id))
+        });
+        let message = self.state.messages.iter().rev().find(|message| {
+            message.sender.eq_ignore_ascii_case(&local)
+                || message.author.eq_ignore_ascii_case(&local)
+                || message.sender.eq_ignore_ascii_case(&id)
+        });
+        let name = member
+            .as_ref()
+            .map(|member| member.name.clone())
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                friend
+                    .map(|friend| friend.name.clone())
+                    .filter(|name| !name.is_empty())
+            })
+            .or_else(|| {
+                request
+                    .map(|request| request.name.clone())
+                    .filter(|name| !name.is_empty())
+            })
+            .or_else(|| {
+                dm.map(|room| room.name.clone())
+                    .filter(|name| !name.is_empty())
+            })
+            .or_else(|| {
+                message
+                    .map(|message| message.author.clone())
+                    .filter(|name| !name.is_empty())
+            })
+            .unwrap_or_else(|| preview_display_name(&id));
+        let role = member
+            .as_ref()
+            .map(|member| member.role)
+            .unwrap_or(Role::Member);
+        let roles = match role {
+            Role::Admin => Some("Admin"),
+            Role::Moderator => Some("Moderator"),
+            Role::Member => None,
+        }
+        .map(|name| {
+            vec![ProfileRole {
+                name: name.into(),
+                color: member.as_ref().and_then(|member| member.color),
+            }]
+        })
+        .unwrap_or_default();
+        let activities = member
+            .as_ref()
+            .map(|member| member.activities.clone())
+            .filter(|activities| !activities.is_empty())
+            .or_else(|| {
+                friend
+                    .map(|friend| friend.activities.clone())
+                    .filter(|activities| !activities.is_empty())
+            })
+            .or_else(|| {
+                dm.map(|room| room.activities.clone())
+                    .filter(|activities| !activities.is_empty())
+            })
+            .unwrap_or_default();
+        Some(Profile {
+            id: id.clone(),
+            name,
+            handle: id,
+            avatar: member
+                .as_ref()
+                .and_then(|member| member.avatar.clone())
+                .or_else(|| friend.and_then(|friend| friend.avatar.clone()))
+                .or_else(|| dm.and_then(|room| room.avatar.clone()))
+                .or_else(|| message.and_then(|message| message.avatar.clone()))
+                .or_else(|| request.and_then(|request| request.avatar.clone())),
+            decoration: member
+                .as_ref()
+                .and_then(|member| member.decoration.clone())
+                .or_else(|| friend.and_then(|friend| friend.decoration.clone()))
+                .or_else(|| dm.and_then(|room| room.decoration.clone())),
+            style: member
+                .as_ref()
+                .and_then(|member| member.style.clone())
+                .or_else(|| friend.and_then(|friend| friend.style.clone()))
+                .or_else(|| dm.and_then(|room| room.style.clone())),
+            presence: member
+                .as_ref()
+                .and_then(|member| member.presence)
+                .or_else(|| friend.and_then(|friend| friend.presence))
+                .or_else(|| dm.and_then(|room| room.presence)),
+            activity: member
+                .as_ref()
+                .and_then(|member| member.activity.clone())
+                .or_else(|| friend.and_then(|friend| friend.activity.clone()))
+                .or_else(|| dm.and_then(|room| room.activity.clone())),
+            activities,
+            roles,
+            ..Default::default()
+        })
+    }
+
+    /// A preview room to hang a sample profile on: the open one, else
+    /// their DM, else the first; the preview fetches nothing.
+    fn sample_room_for(&self, person: &str) -> String {
+        self.state
+            .selected
+            .clone()
+            .or_else(|| {
+                self.state
+                    .rooms
+                    .iter()
+                    .find(|room| room.direct && room.person.as_deref() == Some(person))
+                    .map(|room| room.id.clone())
+            })
+            .or_else(|| self.state.rooms.first().map(|room| room.id.clone()))
+            .unwrap_or_default()
+    }
+}
+
+/// Whether `user` names a preview sample person: `@name:preview.local`, or
+/// a display name the preview's sample data knows.
+fn preview_person_id(state: &AppState, user: &str) -> Option<String> {
+    let user = user.trim();
+    if user.is_empty() {
+        return None;
+    }
+    if let Some(rest) = user.strip_prefix('@')
+        && let Some((local, domain)) = rest.rsplit_once(':')
+    {
+        if domain.eq_ignore_ascii_case("preview.local") && !local.is_empty() {
+            return Some(format!("@{}:preview.local", local.to_lowercase()));
+        }
+        return None;
+    }
+    if user.contains(':') {
+        return None;
+    }
+    let name = user.strip_prefix('@').unwrap_or(user);
+    if name.is_empty() {
+        return None;
+    }
+    let known = state
+        .friends
+        .iter()
+        .any(|friend| friend.name.eq_ignore_ascii_case(name))
+        || state
+            .friend_requests
+            .iter()
+            .any(|request| request.name.eq_ignore_ascii_case(name))
+        || state
+            .rooms
+            .iter()
+            .any(|room| room.direct && room.name.eq_ignore_ascii_case(name))
+        || state.messages.iter().any(|message| {
+            message.author.eq_ignore_ascii_case(name) || message.sender.eq_ignore_ascii_case(name)
+        })
+        || state
+            .members
+            .as_ref()
+            .and_then(|members| members.as_ref().ok())
+            .is_some_and(|members| {
+                members
+                    .iter()
+                    .any(|member| member.name.eq_ignore_ascii_case(name))
+            })
+        || state.rooms.iter().any(|room| {
+            super::preview::preview_members(&room.id)
+                .iter()
+                .any(|member| member.name.eq_ignore_ascii_case(name))
+        });
+    known.then(|| format!("@{}:preview.local", name.to_lowercase()))
+}
+
+/// The lower-case local part of a sample id.
+fn preview_local(id: &str) -> String {
+    id.strip_prefix('@')
+        .unwrap_or(id)
+        .strip_suffix(":preview.local")
+        .unwrap_or(id)
+        .to_lowercase()
+}
+
+/// A sample id's display name when nothing else names them.
+fn preview_display_name(id: &str) -> String {
+    let local = preview_local(id);
+    let mut chars = local.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut name = first.to_uppercase().collect::<String>();
+            name.push_str(chars.as_str());
+            name
+        }
+        None => String::new(),
+    }
+}
+
+fn preview_role_rank(role: Role) -> u8 {
+    match role {
+        Role::Admin => 2,
+        Role::Moderator => 1,
+        Role::Member => 0,
+    }
+}
+
+/// Keeps every field a sample member has across its rooms: the highest
+/// role, and the first known picture, style, presence and activity.
+fn merge_preview_member(current: &mut Option<ChatMember>, candidate: ChatMember) {
+    let Some(existing) = current.as_mut() else {
+        *current = Some(candidate);
+        return;
+    };
+    if preview_role_rank(candidate.role) > preview_role_rank(existing.role) {
+        existing.role = candidate.role;
+    }
+    if existing.name.is_empty() {
+        existing.name = candidate.name;
+    }
+    existing.username = existing.username.take().or(candidate.username);
+    existing.avatar = existing.avatar.take().or(candidate.avatar);
+    existing.decoration = existing.decoration.take().or(candidate.decoration);
+    existing.nameplate = existing.nameplate.take().or(candidate.nameplate);
+    existing.style = existing.style.take().or(candidate.style);
+    existing.group = existing.group.take().or(candidate.group);
+    existing.presence = existing.presence.or(candidate.presence);
+    existing.color = existing.color.or(candidate.color);
+    existing.color_end = existing.color_end.or(candidate.color_end);
+    existing.activity = existing.activity.take().or(candidate.activity);
+    if existing.activities.is_empty() {
+        existing.activities = candidate.activities;
+    }
+    existing.roles = if existing.roles.is_empty() {
+        candidate.roles
+    } else {
+        existing.roles.clone()
+    };
+    existing.timed_out_until = existing.timed_out_until.or(candidate.timed_out_until);
+    existing.tag = existing.tag.take().or(candidate.tag);
+    existing.group_icon = existing.group_icon.take().or(candidate.group_icon);
+    existing.role_icon = existing.role_icon.take().or(candidate.role_icon);
+    existing.boosting_since = existing.boosting_since.or(candidate.boosting_since);
+}
+
 /// What a one-to-one DM knows of its other person's profile.
 pub(super) fn dm_profile(room: &ChatRoom, person: String) -> Profile {
+    let preview = person.starts_with('@') && person.ends_with(":preview.local");
+    let roles = if preview {
+        super::preview::preview_members(&room.id)
+            .into_iter()
+            .find(|member| member.id == person)
+            .and_then(|member| match member.role {
+                Role::Admin => Some("Admin"),
+                Role::Moderator => Some("Moderator"),
+                Role::Member => None,
+            })
+            .map(|name| {
+                vec![ProfileRole {
+                    name: name.into(),
+                    color: None,
+                }]
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     Profile {
-        name: room.name.clone(),
+        name: if preview && room.name.is_empty() {
+            preview_display_name(&person)
+        } else {
+            room.name.clone()
+        },
         // A Discord username comes with the profile.
         handle: if room.network == Network::Discord {
             String::new()
@@ -560,6 +925,7 @@ pub(super) fn dm_profile(room: &ChatRoom, person: String) -> Profile {
         presence: room.presence,
         activity: room.activity.clone(),
         activities: room.activities.clone(),
+        roles,
         id: person,
         ..Default::default()
     }

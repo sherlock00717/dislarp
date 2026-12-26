@@ -4,11 +4,40 @@
 //! in local storage only. The UI reads this state to paint the chat stage;
 //! the core owns the model and validation.
 
+use crate::background_video::BackgroundVideo;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// The largest image file the window is asked to decode as a background.
 pub const MAX_BACKGROUND_BYTES: u64 = 64 << 20;
+
+/// Which single window background source is chosen: none, an image or a
+/// video. A window draws at most one background at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundType {
+    #[default]
+    None,
+    Image,
+    Video,
+}
+
+/// Enforces that an image and a video are never both chosen or usable.
+///
+/// A usable video wins over an image because it draws above it; otherwise an
+/// image is kept and the video cleared (even a disabled one, so only one
+/// source stays stored). Returns whether the other slot was cleared.
+pub fn exclusive(image: &mut Option<BackgroundImage>, video: &mut Option<BackgroundVideo>) -> bool {
+    if image.is_none() || video.is_none() {
+        return false;
+    }
+    if video.as_ref().is_some_and(BackgroundVideo::is_usable) {
+        *image = None;
+    } else {
+        *video = None;
+    }
+    true
+}
 
 /// Why `source` can't be drawn as a background, or `Ok(())` when it can.
 ///
@@ -286,5 +315,43 @@ mod tests {
         s.set(Some(BackgroundImage::new("x")));
         s.clear();
         assert!(s.image.is_none());
+    }
+
+    #[test]
+    fn exclusive_keeps_only_one_source() {
+        let mut image = Some(BackgroundImage::new("/tmp/a.png"));
+        let mut video = Some(BackgroundVideo::new("/tmp/a.mp4"));
+        assert!(exclusive(&mut image, &mut video));
+        assert!(image.is_none(), "an enabled video clears the image");
+        assert_eq!(video.unwrap().source, "/tmp/a.mp4");
+
+        let mut image = Some(BackgroundImage::new("/tmp/a.png"));
+        let mut video = Some(BackgroundVideo::new("/tmp/a.mp4"));
+        video.as_mut().unwrap().enabled = false;
+        assert!(exclusive(&mut image, &mut video));
+        assert!(video.is_none(), "a disabled video is cleared for the image");
+        assert_eq!(image.unwrap().source, "/tmp/a.png");
+
+        let mut image = Some(BackgroundImage::new("/tmp/a.png"));
+        let mut video = None;
+        assert!(!exclusive(&mut image, &mut video), "one source unchanged");
+        assert!(image.is_some());
+
+        let mut image = None;
+        let mut video = Some(BackgroundVideo::new("/tmp/a.mp4"));
+        assert!(!exclusive(&mut image, &mut video));
+        assert!(video.is_some());
+    }
+
+    #[test]
+    fn background_type_serializes_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&BackgroundType::None).unwrap(),
+            "\"none\""
+        );
+        assert_eq!(
+            serde_json::to_string(&BackgroundType::Video).unwrap(),
+            "\"video\""
+        );
     }
 }

@@ -79,6 +79,7 @@ fn cells<'a>(
             .width(gallery.size.width)
             .height(gallery.size.height)
     ];
+    let theme = ctx.look.theme;
     let page = embed
         .filter(|embed| embed.video && !embed.url.is_empty())
         .map(|embed| embed.url.as_str());
@@ -90,6 +91,8 @@ fn cells<'a>(
     let pointed = own && ctx.pointed.message.as_deref() == Some(message.item.as_str());
     for &(at, cell) in &gallery.cells {
         let attachment = &message.attachments[at];
+        let lost_attachment =
+            dislarp_core::message_logger::attachment_deleted(&message.item, &attachment.name);
         let covered = covered(ctx, message, at);
         // A picture smaller than its tile shows at its own size, centred,
         // not blown up to the tile, as Discord's (a 48 px icon among
@@ -133,7 +136,31 @@ fn cells<'a>(
                     .covered(covered),
             ),
         };
-        let mut shot: Element<'a, Message> = if covered {
+        let mut shot: Element<'a, Message> = if lost_attachment {
+            // Vencord greys a removed attachment and makes it non-interactive;
+            // hovering the row lifts the wash as its CSS `:hover` does.
+            let wash = if pointed {
+                None
+            } else {
+                Some(iced::Color::from_rgba8(0x80, 0x80, 0x80, 0.45))
+            };
+            let mut layers = stack![shot];
+            if let Some(wash) = wash {
+                layers = layers.push(
+                    container(Space::new().width(cell.width).height(cell.height))
+                        .width(cell.width)
+                        .height(cell.height)
+                        .style(move |_| container::Style {
+                            background: Some(wash.into()),
+                            ..Default::default()
+                        }),
+                );
+            }
+            layers = layers.push(
+                container(text("Deleted").size(11).font(MEDIUM).color(theme.danger)).padding(4),
+            );
+            layers.into()
+        } else if covered {
             pressed(ctx, index, message, at, shot)
         } else if attachment.video && !media::loading(attachment) && !ctx.state.preview {
             media_press(
@@ -155,7 +182,7 @@ fn cells<'a>(
         } else {
             pressed(ctx, index, message, at, shot)
         };
-        if pointed && !covered {
+        if pointed && !covered && !lost_attachment {
             let save = ctx
                 .look
                 .icon_button(
@@ -187,6 +214,32 @@ fn cells<'a>(
             && attachment.gif.is_some()
         {
             shot = stack![shot, container(gif_badge()).padding(6)].into();
+        }
+        // Embed More Images' format indicator: the uppercase extension of a
+        // picture the plugin handles, while its setting is on.
+        if !covered
+            && !attachment.video
+            && !media::loading(attachment)
+            && let Some(label) = dislarp_core::extra_images::format_badge(&attachment.name)
+        {
+            shot = stack![
+                shot,
+                container(text(label).size(11).font(BOLD).color(Color::WHITE))
+                    .style(|_| {
+                        rounded(Color::from_rgba8(0x00, 0x02, 0x05, 0x99 as f32 / 255.0), 4)
+                    })
+                    .align_x(Alignment::Start)
+                    .align_y(Alignment::End)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(Padding {
+                        top: 2.0,
+                        right: 6.0,
+                        bottom: 6.0,
+                        left: 6.0,
+                    })
+            ]
+            .into();
         }
         // Built for the message under the pointer alone: the star looks
         // its GIF up among the favourites.
@@ -332,14 +385,40 @@ pub(super) fn stickers<'a>(
             Some(picture) => ctx.shot(Shot::new(Some(picture), size).fit(Fit::Contain).bare()),
             None => ctx.shot(Shot::new(None, size).radius(12.0)),
         };
-        // A click opens its card under it.
+        // A click opens its card under it; a removed attachment stays inert,
+        // washed out and marked deleted like Vencord's deleted attachment.
+        let lost =
+            dislarp_core::message_logger::attachment_deleted(&message.item, &attachment.name);
         let open = Message::Info(crate::info_cards::Event::Sticker(
             message.item.clone(),
             index,
         ));
-        let pressable = iced::widget::mouse_area(shown)
-            .on_press(open)
-            .interaction(iced::mouse::Interaction::Pointer);
+        let pressable: Element<'a, Message> = if lost {
+            let wash = iced::Color::from_rgba8(0x80, 0x80, 0x80, 0.45);
+            stack![
+                shown,
+                container(Space::new().width(STICKER).height(STICKER))
+                    .width(STICKER)
+                    .height(STICKER)
+                    .style(move |_| container::Style {
+                        background: Some(wash.into()),
+                        ..Default::default()
+                    }),
+                container(
+                    text("Deleted")
+                        .size(11)
+                        .font(MEDIUM)
+                        .color(ctx.look.theme.danger)
+                )
+                .padding(4),
+            ]
+            .into()
+        } else {
+            iced::widget::mouse_area(shown)
+                .on_press(open)
+                .interaction(iced::mouse::Interaction::Pointer)
+                .into()
+        };
         stickers = stickers.push(crate::widgets::Spot::new(pressable, ctx.link_spot).by_press());
     }
     any.then(|| stickers.into())
@@ -377,18 +456,26 @@ pub fn file_row<'a>(
     icon: Icon,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
+    let lost = dislarp_core::message_logger::attachment_deleted(item, &attachment.name);
     let size = attachment.size.map(chat::file_size);
-    let detail = match (attachment.image, attachment.preview_failed, size) {
+    let mut detail = match (attachment.image, attachment.preview_failed, size) {
         (true, true, Some(size)) => format!("{size} · Preview unavailable"),
         (true, true, None) => "Preview unavailable".to_owned(),
         (_, _, Some(size)) => size,
         _ => String::new(),
     };
+    if lost {
+        detail = if detail.is_empty() {
+            "Deleted".to_owned()
+        } else {
+            format!("Deleted · {detail}")
+        };
+    }
     let mut words = column![
         text(attachment.name.as_str())
             .size(theme.type_size("body", 14.0))
             .font(theme.font("body", MEDIUM))
-            .color(theme.text)
+            .color(if lost { theme.danger } else { theme.text })
             .wrapping(text::Wrapping::None)
     ];
     if !detail.is_empty() {
@@ -399,18 +486,27 @@ pub fn file_row<'a>(
                 .color(theme.muted),
         );
     }
-    row![
-        ctx.look.glyph(icon, FILE_ICON, theme.accent),
+    let mut line = row![
+        ctx.look.glyph(
+            icon,
+            FILE_ICON,
+            if lost { theme.danger } else { theme.accent }
+        ),
         container(words).width(Length::Fill).clip(true),
-        ctx.look
-            .icon_button(
-                Icon::Download,
-                "Save",
-                Message::Image(crate::image_viewer::Event::Save(item.to_owned(), index))
-            )
-            .size(32.0, 20),
     ]
     .spacing(12)
-    .align_y(Alignment::Center)
-    .into()
+    .align_y(Alignment::Center);
+    // A removed attachment can't be saved, as Vencord blocks removing it.
+    if !lost {
+        line = line.push(
+            ctx.look
+                .icon_button(
+                    Icon::Download,
+                    "Save",
+                    Message::Image(crate::image_viewer::Event::Save(item.to_owned(), index)),
+                )
+                .size(32.0, 20),
+        );
+    }
+    line.into()
 }

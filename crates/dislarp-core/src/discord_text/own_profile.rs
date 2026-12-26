@@ -213,7 +213,13 @@ pub(super) fn command(
                         discord.save_server_profile(guild, &member, &profile).await
                     }
                     None => {
-                        let (user, profile) = main_bodies(&change);
+                        let premium = discord
+                            .snapshots()
+                            .borrow()
+                            .account
+                            .as_ref()
+                            .map_or(0, |account| account.premium_type);
+                        let (user, profile) = main_bodies_for(&change, premium);
                         let tag = change.primary_server.clone();
                         drop(change);
                         discord
@@ -372,7 +378,17 @@ fn server_bodies(change: &ProfileChange) -> (Value, Value) {
 /// /users/@me/profile`. An empty display name goes by the username. The
 /// server tag is neither's: Discord's editor sends it to `PUT
 /// /users/@me/clan`; see `Discord::save_main_profile`.
+#[cfg(test)]
 fn main_bodies(change: &ProfileChange) -> (Value, Value) {
+    main_bodies_for(change, 2)
+}
+
+/// The main-profile bodies for an account of `premium` (`premium_type`).
+/// Theme colours and name-style fields are Nitro-only and never sent for a
+/// non-Nitro account: upstream's FakeNitro and FakeProfileThemes keep them
+/// local instead of writing them to Discord.
+fn main_bodies_for(change: &ProfileChange, premium: u8) -> (Value, Value) {
+    let nitro = premium == 2;
     let (mut user, mut profile) = (Map::new(), Map::new());
     if let Some(name) = &change.name {
         user.insert("global_name".into(), name.as_str().into());
@@ -392,10 +408,10 @@ fn main_bodies(change: &ProfileChange) -> (Value, Value) {
     if let Some(accent) = change.accent {
         profile.insert("accent_color".into(), accent.into());
     }
-    if let Some(theme) = change.theme {
+    if nitro && let Some(theme) = change.theme {
         profile.insert("theme_colors".into(), serde_json::json!(theme));
     }
-    if let Some(style) = &change.name_style {
+    if nitro && let Some(style) = &change.name_style {
         user.insert(
             "display_name_font_id".into(),
             serde_json::json!(style.map(|style| style.font)),
@@ -668,6 +684,22 @@ mod tests {
             assert_eq!(user, serde_json::json!({}));
             assert_eq!(profile, serde_json::json!({}));
         }
+    }
+
+    #[test]
+    fn main_profile_omits_nitro_only_fields_without_nitro() {
+        let change = ProfileChange {
+            theme: Some(Some([0x112233, 0x445566])),
+            name_style: Some(Some(crate::chat::NameStyle::new(4, 2, &[0xff0000]))),
+            ..Default::default()
+        };
+        let (user, profile) = main_bodies_for(&change, 0);
+        assert_eq!(user, serde_json::json!({}));
+        assert_eq!(profile, serde_json::json!({}));
+        // FakeNitro never makes the account Nitro, so nothing is sent.
+        let (user, profile) = main_bodies_for(&change, 2);
+        assert!(profile.get("theme_colors").is_some());
+        assert!(user.get("display_name_font_id").is_some());
     }
 
     #[test]

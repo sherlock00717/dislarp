@@ -2,8 +2,7 @@
 
 Settings → Appearance offers the themes Dislarp comes with and the person's
 own as quick choices. The built-in tiles are grouped under Dislarp, Catppuccin
-and Classic palettes. Custom themes have their own group. Each group is
-sorted by name, with Yap pinned first.
+and Classic palettes. Custom themes have their own group, sorted by name.
 All, Dark and Light filter the groups and hide any that are empty. The current
 theme is named beside the filter and has an outline and a check in its
 preview. The Import menu opens a
@@ -26,9 +25,12 @@ resolved with `Package::resolve_with`, and converted at that same boundary;
 see [the client's theme](client/window.md#theme). The
 choice is kept in `layout.json` as `theme`, the theme's id, and applied
 before the window's first frame, and again to a window made anew. With none
-kept, the window shows Bonfire. An id Dislarp doesn't know, or a deleted
-theme's, shows Yap. The window-control command `theme ID` chooses and keeps
-one as Appearance and Themes do.
+kept, the window shows Catppuccin Macchiato. An id Dislarp doesn't know, or a
+deleted theme's, shows Catppuccin Macchiato too. The retired `yap` id is not
+offered and resolves to Catppuccin Macchiato; a custom theme or package whose
+`base` is `yap` keeps the old Yap palette internally (see Custom themes). The
+window-control command `theme ID` chooses and keeps one as Appearance and
+Themes do.
 
 ## Installed themes
 
@@ -48,7 +50,7 @@ seconds without changing `layout.json`; its banner offers **Keep** and
 **Revert**, and expiry reverts automatically. A reviewed remote package can be
 tried from checked files in a private temporary folder and is installed only
 if Keep is chosen. The applied row offers **Turn off theme**, which keeps
-`theme: null` and returns to Bonfire immediately and on
+`theme: null` and returns to Catppuccin Macchiato immediately and on
 the next start. Each actual change also keeps the replaced id as
 `previous_theme`; Settings → Themes offers **Back to _name_** while that
 theme still exists. Re-choosing the current theme leaves the existing Back
@@ -366,7 +368,7 @@ keeps the earlier palette-only workflow: each colour's swatch opens a
 `ColourPad` card under it (keeping any alpha on `#rrggbbaa` tokens), and its
 hex field accepts `#rgb`, `#rrggbb` or `#rrggbbaa` and marks anything else. A saved theme's card has a
 pencil that opens it again to rename, change or delete it; deleting the chosen
-one shows Yap. Closing the window to the
+one shows Catppuccin Macchiato. Closing the window to the
 [tray](tray.md) closes Settings, so it drops the unsaved edit too.
 
 `layout.json` keeps them in `custom_themes`, in the order Appearance shows
@@ -376,7 +378,7 @@ them after the built-in ones and Themes shows them under Your themes:
 {
   "id": "custom:1",
   "name": "Plum",
-  "base": "yap",
+  "base": "catppuccin-macchiato",
   "dark": true,
   "colours": { "rail": "#111215", "chat": "#2a1a3a", "row-hover": "#1a1b20" },
   "creator": { "accent": 16760647, "messages": "cards", "corners": 80 },
@@ -403,7 +405,9 @@ folder, they're written by those package names, over any the folder gives.
 theme takes its base). Dislarp writes every colour, but a colour that's missing,
 such as one added in a later version, or that isn't a colour, takes the
 base's value, and a name Dislarp doesn't know is ignored, so themes survive new
-colours. Guided themes additionally keep their `creator` recipe and a relative
+colours. A missing or unknown `base` is Catppuccin Macchiato; the retired `yap`
+base is still accepted for older custom themes and package variants and keeps
+the old Yap palette. Guided themes additionally keep their `creator` recipe and a relative
 `folder` containing their package assets. Ids are `custom:` and a number, and no built-in id has a colon, so
 they can't collide; on reading, Dislarp gives a fresh one to any custom theme
 whose id isn't of that form or repeats another's. The editor's temporary fields
@@ -416,27 +420,33 @@ and recipes whose imported font or picture bytes are gone, are never rewritten.
 
 | Theme | Id | Dark | Accent | From |
 | --- | --- | --- | --- | --- |
-| Yap | `yap` | yes | marigold | Dislarp's own |
-| Bonfire | `bonfire` | yes | blurple | Discord's Dark theme, the default |
+| Aurora Green | `aurora-green` | yes | aurora green | Dislarp's own |
+| Bonfire | `bonfire` | yes | blurple | Discord's Dark theme |
 | Catppuccin Frappé | `catppuccin-frappe` | yes | mauve | [Catppuccin](https://catppuccin.com/palette/) |
-| Catppuccin Macchiato | `catppuccin-macchiato` | yes | mauve | [Catppuccin](https://catppuccin.com/palette/) |
+| Catppuccin Latte | `catppuccin-latte` | no | mauve | [Catppuccin](https://github.com/catppuccin/catppuccin) |
+| Catppuccin Macchiato | `catppuccin-macchiato` | yes | mauve | [Catppuccin](https://catppuccin.com/palette/), the default |
 | Catppuccin Mocha | `catppuccin-mocha` | yes | mauve | [Catppuccin](https://github.com/catppuccin/catppuccin) |
 | Dracula | `dracula` | yes | purple | [Dracula](https://draculatheme.com/contribute) |
-| Nord | `nord` | yes | frost nord8 | [Nord](https://www.nordtheme.com/docs/colors-and-palettes) |
+| Graphite | `graphite` | yes | blurple | Inspired by Discord's classic charcoal appearance |
 | Gruvbox Dark | `gruvbox-dark` | yes | orange | [Gruvbox](https://github.com/morhetz/gruvbox) |
 | Gruvbox Light | `gruvbox-light` | no | orange | [Gruvbox](https://github.com/morhetz/gruvbox) |
-| Tokyo Day | `tokyo-day` | no | blue | [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), Light style |
-| Tokyo Night | `tokyo-night` | yes | blue | [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), Night style |
-| Solarized Dark | `solarized-dark` | yes | cyan | [Solarized](https://ethanschoonover.com/solarized/) |
+| Lavender | `lavender` | no | blurple | Inspired by Discord's white and light-grey appearance |
+| Mocha | `mocha` | yes | warm tan | Dislarp's own |
+| Monochrome | `monochrome` | yes | white | Dislarp's own |
+| Neon Synthwave | `neon-synthwave` | yes | neon pink | Dislarp's own |
+| Nord | `nord` | yes | frost nord8 | [Nord](https://www.nordtheme.com/docs/colors-and-palettes) |
+| Ocean | `ocean` | yes | teal | Dislarp's own |
 | One Dark | `one-dark` | yes | blue | [Atom One Dark](https://github.com/atom/one-dark-syntax) |
-| Graphite | `graphite` | yes | blurple | Inspired by Discord's classic charcoal appearance |
-| Void | `void` | yes | blurple | Inspired by Discord's near-black Onyx theme |
-| Catppuccin Latte | `catppuccin-latte` | no | mauve | [Catppuccin](https://github.com/catppuccin/catppuccin) |
+| One Light | `one-light` | no | blue | [Atom One Light](https://github.com/atom/one-light-syntax) |
 | Rosé Pine Dawn | `rose-pine-dawn` | no | rose | [Rosé Pine](https://rosepinetheme.com/palette/) |
 | Sakura | `sakura` | no | blossom pink | Dislarp's own |
+| Sakura Pink | `sakura-pink` | no | vivid pink | Dislarp's own |
+| Solarized Dark | `solarized-dark` | yes | cyan | [Solarized](https://ethanschoonover.com/solarized/) |
 | Solarized Light | `solarized-light` | no | cyan | [Solarized](https://ethanschoonover.com/solarized/) |
-| One Light | `one-light` | no | blue | [Atom One Light](https://github.com/atom/one-light-syntax) |
-| Lavender | `lavender` | no | blurple | Inspired by Discord's white and light-grey appearance |
+| Sunset | `sunset` | yes | orange | Dislarp's own |
+| Tokyo Day | `tokyo-day` | no | blue | [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), Light style |
+| Tokyo Night | `tokyo-night` | yes | blue | [Tokyo Night](https://github.com/tokyo-night/tokyo-night-vscode-theme), Night style |
+| Void | `void` | yes | blurple | Inspired by Discord's near-black Onyx theme |
 
 The palettes of Catppuccin, Dracula, Gruvbox, Nord, One Dark, One Light,
 Rosé Pine, Solarized and Tokyo Night are published under the MIT licence.
@@ -455,7 +465,7 @@ alongside the MIT notice. Dislarp assigns the palette colours to its own UI:
   colours.
 - Text, secondary, muted and faint follow the palette's text ramp, with
   adjusted shades for readability on the surfaces they appear on. Faint
-  keeps at least 2.5:1 against the sidebar, near Yap's 2.8:1.
+  keeps at least 2.5:1 against the sidebar.
 - Button labels (on-accent, on-danger) use dark or light ink for contrast
   against both the normal and hovered button fill.
 - Light palettes separate panel backgrounds from dividers, control outlines
@@ -516,7 +526,7 @@ picker lists every `.json` file, so a renamed file loads as well.
   "format": "dislarp-theme",
   "version": 1,
   "name": "Plum",
-  "base": "yap",
+  "base": "catppuccin-macchiato",
   "dark": true,
   "colours": { "rail": "#111215", "chat": "#2a1a3a", "row-hover": "#1a1b20" }
 }

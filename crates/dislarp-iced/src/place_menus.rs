@@ -214,6 +214,22 @@ fn place_menu(
     } else if !server && !folder && !category {
         rows.extend(local_place_rows(app, id));
     }
+    // The Message Logger's Clear Message Log, on a conversation (channel,
+    // thread, DM or group DM) whose messages have logged history.
+    if !server
+        && !folder
+        && !category
+        && dislarp_core::discord::parse_room(id)
+            .map(|(_, channel)| dislarp_core::message_logger::channel_has_history(channel))
+            .unwrap_or(false)
+    {
+        rows.push(MenuRow {
+            icon: Some(Icon::History),
+            danger: true,
+            separated: true,
+            ..MenuRow::plain(MenuAct::ClearChannelLog, "Clear Message Log")
+        });
+    }
     if rows.is_empty() {
         return Task::none();
     }
@@ -290,16 +306,22 @@ fn local_folder_menu(app: &mut App, folder: &str, place: &str, at: Point) -> Tas
 /// A server's local folder rows: create one, add it to one, remove it.
 fn local_server_rows(app: &App, server: &str) -> Vec<MenuRow> {
     let org = &app.layout.organization;
+    let current = org.folder_of_server(server);
     let folders: Vec<MenuRow> = org
-        .folder_order
-        .iter()
-        .filter(|id| org.folders.contains_key(*id))
+        .ordered_folder_ids()
+        .into_iter()
+        .filter(|id| org.folders.contains_key(id))
         .map(|id| MenuRow {
+            check: if current.as_deref() == Some(id.as_str()) {
+                Check::Current
+            } else {
+                Check::None
+            },
             ..MenuRow::plain(
                 MenuAct::Local(LocalAct::AddToFolder),
-                org.folders[id].name.clone(),
+                org.folders[&id].name.clone(),
             )
-            .key(id.clone())
+            .key(id)
         })
         .collect();
     let mut rows = vec![MenuRow {
@@ -455,7 +477,9 @@ pub fn choose_local(app: &mut App, action: LocalAct, place: &str, key: &str) -> 
             }
         }
         LocalAct::AddToFolder => {
-            if state.servers.iter().any(|server| server.id == place) {
+            if state.servers.iter().any(|server| server.id == place)
+                && app.layout.organization.folder_of_server(place).as_deref() != Some(key)
+            {
                 drop(
                     app.layout
                         .organization
@@ -490,8 +514,14 @@ pub fn choose_local(app: &mut App, action: LocalAct, place: &str, key: &str) -> 
             let pinned = app.layout.effective_pinned();
             app.client.dispatch(Action::SetPinned(pinned));
         }
-        LocalAct::MoveDmPinUp => app.layout.organization.move_dm_pin(place, -1),
-        LocalAct::MoveDmPinDown => app.layout.organization.move_dm_pin(place, 1),
+        LocalAct::MoveDmPinUp => {
+            app.layout.organization.move_dm_pin(place, -1);
+            app.layout.organization.dm_sort = dislarp_core::organization::SortMode::Manual;
+        }
+        LocalAct::MoveDmPinDown => {
+            app.layout.organization.move_dm_pin(place, 1);
+            app.layout.organization.dm_sort = dislarp_core::organization::SortMode::Manual;
+        }
     }
     crate::layout::store(app.client.root(), "organization", &app.layout.organization);
     if refresh_rail {

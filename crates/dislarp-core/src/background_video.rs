@@ -46,6 +46,29 @@ impl Default for BackgroundVideo {
 /// The largest background video file.
 pub const MAX_BACKGROUND_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The largest side a background video is prepared at, and its pixel budget.
+/// A background is softened by opacity (and often blur), so preparing a huge
+/// window's 4K video at 1080p costs far less memory and decode time while
+/// looking the same.
+pub const MAX_PREPARE_SIDE: u32 = 1920;
+/// About 1080p; a portrait window keeps its shape within this budget.
+pub const MAX_PREPARE_PIXELS: u32 = 1920 * 1080;
+
+/// The size a background video should be prepared at for a `width` by
+/// `height` window, scaled down (never up) to [`MAX_PREPARE_SIDE`] and
+/// [`MAX_PREPARE_PIXELS`] while keeping its aspect ratio.
+pub fn prepare_size(width: u32, height: u32) -> (u32, u32) {
+    let width = width.max(1);
+    let height = height.max(1);
+    let side = f64::from(MAX_PREPARE_SIDE) / f64::from(width.max(height));
+    let pixels = (f64::from(MAX_PREPARE_PIXELS) / (f64::from(width) * f64::from(height))).sqrt();
+    let scale = side.min(pixels).min(1.0);
+    (
+        ((f64::from(width) * scale).round() as u32).max(1),
+        ((f64::from(height) * scale).round() as u32).max(1),
+    )
+}
+
 /// Checks a background video's source: a local file that exists and looks
 /// like a video.
 pub fn check_source(source: &str) -> Result<(), String> {
@@ -329,5 +352,18 @@ mod tests {
         assert!(!plays(false, false));
         assert!(!plays(true, true));
         assert!(!plays(false, true));
+    }
+
+    #[test]
+    fn prepare_size_caps_large_windows_and_keeps_small_ones() {
+        assert_eq!(prepare_size(1280, 720), (1280, 720));
+        assert_eq!(prepare_size(3840, 2160), (1920, 1080));
+        let (w, h) = prepare_size(2160, 3840);
+        assert!(w <= MAX_PREPARE_SIDE && h <= MAX_PREPARE_SIDE, "{w}x{h}");
+        assert!(u64::from(w) * u64::from(h) <= u64::from(MAX_PREPARE_PIXELS) + 2048);
+        // Portrait shape kept.
+        assert!(h > w);
+        // Zero never produces a zero-sized picture.
+        assert_eq!(prepare_size(0, 0), (1, 1));
     }
 }

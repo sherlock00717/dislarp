@@ -770,8 +770,8 @@ The window follows Discord's arrangement:
 
 DM Sans (SIL Open Font License, embedded in the binary; see
 `docs/third-party/fonts.md`) sets all text in four weights and
-an italic. The default theme is Bonfire; Yap uses layered graphite with a
-marigold accent for selection and primary actions. See [themes](themes.md)
+an italic. The default theme is Catppuccin Macchiato, with mauve for
+selection and primary actions. See [themes](themes.md)
 for the built-in palettes and custom themes. Avatars get one of eight
 tints from the person's name.
 

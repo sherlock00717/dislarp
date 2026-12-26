@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 use dislarp_core::{
     application::Action,
+    better_animations::{
+        self, Accordion, AnimationConfig, AnimationRef, BezierMode, Easing, EasingStyle, Phase,
+        Settings as BetterAnimationsSettings, Surface,
+    },
     theme::{self as palette, Custom},
     themes::Performance,
 };
@@ -16,7 +20,9 @@ use iced::{
     widget::{Id, Space, button, column, container, operation, row, stack, text},
 };
 
-use super::{Drop, Event as SettingsEvent, Page, Section, Settings, theme_marketplace};
+use super::{
+    BackgroundKind, Drop, Event as SettingsEvent, Page, Section, Settings, theme_marketplace,
+};
 use crate::{
     app::Message,
     controls::{self, Item, Kind, Light, action, choices, lights, placed},
@@ -34,6 +40,33 @@ use crate::{
 const TILE: f32 = 150.0;
 const TILE_HEIGHT: f32 = 118.0;
 const TILE_GAP: f32 = 12.0;
+/// The default-duration choices offered for BetterAnimations, up to
+/// upstream's 5000 ms cap.
+const BETTER_ANIMATION_DURATIONS: [u16; 14] = [
+    100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000,
+];
+const BETTER_ANIMATION_DURATION_LABELS: [&str; 14] = [
+    "100 ms", "150 ms", "200 ms", "250 ms", "300 ms", "400 ms", "500 ms", "600 ms", "800 ms",
+    "1000 ms", "1500 ms", "2000 ms", "3000 ms", "5000 ms",
+];
+/// Per-surface and accordion easing choices; `Default` keeps the preset's
+/// own easing (or the accordion's in-out quad default).
+const BETTER_ANIMATION_EASINGS: [&str; 8] = [
+    "Default",
+    "Linear",
+    "Ease out",
+    "Ease in",
+    "Ease in-out",
+    "Back",
+    "Elastic",
+    "Steps",
+];
+/// Shown under BetterAnimations general controls that exist only for
+/// upstream BetterAnimations/Discord UI parity: they persist but are inert.
+const BETTER_ANIMATIONS_COMPAT: &str = "Upstream/Discord UI compatibility only: saved with the plugin settings, but it does not change Dislarp's motion.";
+/// Shown under an animated surface switch that reaches a native Dislarp
+/// transition; every surface has one.
+const BETTER_ANIMATIONS_SURFACE: &str = "Applies this surface's BetterAnimations pacing to Dislarp's own transitions while the plugin is enabled.";
 /// The open colour picker's code field.
 pub(crate) const COLOUR_CODE: &str = "theme-colour-code";
 
@@ -201,6 +234,26 @@ pub enum Event {
     Performance(i32),
     AnimationSpeed(i32),
     ReduceMotion(bool),
+    /// BetterAnimations' general switches and controls.
+    BetterAnimationsQuickPreview(bool),
+    BetterAnimationsHints(bool),
+    BetterAnimationsSmoothness(bool),
+    BetterAnimationsPreload(bool),
+    BetterAnimationsSuppress(usize),
+    BetterAnimationsCooldown(i32),
+    BetterAnimationsDuration(i32),
+    BetterAnimationsSurface(usize, bool),
+    /// A surface phase's preinstalled animation choice (0 = None, 1..=15
+    /// index `PREINSTALLED`).
+    BetterAnimationsAnimation(usize, Phase, usize),
+    /// A surface phase's duration slider (`0` is the 100 ms minimum).
+    BetterAnimationsPhaseDuration(usize, Phase, i32),
+    /// A surface phase's easing choice, by index in `BETTER_ANIMATION_EASINGS`.
+    BetterAnimationsPhaseEasing(usize, Phase, usize),
+    /// An accordion's duration slider (`0` is the 100 ms minimum).
+    BetterAnimationsAccordionDuration(usize, i32),
+    /// An accordion's easing choice, by index in `BETTER_ANIMATION_EASINGS`.
+    BetterAnimationsAccordionEasing(usize, usize),
     ReadableText(bool),
     ThemeOption(String, String, serde_json::Value),
     ThemeContent(String, bool),
@@ -254,6 +307,29 @@ pub enum Event {
     BackgroundVideoVolume(f32),
     BackgroundVideoMuted(bool),
     BackgroundVideoLooping(bool),
+    /// The background fit mode changed.
+    BackgroundImageFitChanged(dislarp_core::background_image::BackgroundImageFit),
+    BackgroundVideoFitChanged(dislarp_core::background_video::BackgroundVideoFit),
+    /// The single background source chosen: none, image or video.
+    BackgroundType(dislarp_core::background_image::BackgroundType),
+    /// A background file finished decoding off the UI thread.
+    BackgroundImagePrepared {
+        generation: u64,
+        source: String,
+        width: u32,
+        height: u32,
+        picture: Option<std::sync::Arc<dislarp_core::chat::Picture>>,
+    },
+    BackgroundVideoPrepared {
+        generation: u64,
+        source: String,
+        width: u32,
+        height: u32,
+        loops: bool,
+        picture: Option<std::sync::Arc<dislarp_core::chat::Picture>>,
+    },
+    /// The short wait before the progress popup shows has passed.
+    BackgroundProgress(u64),
     /// Lists people's connections on the floating profile card, or leaves
     /// them to the full profile.
     CardConnections(bool),
@@ -298,6 +374,244 @@ pub enum Cosmetic {
 
 pub(super) fn theme_message(event: Event) -> Message {
     crate::app::settings(SettingsEvent::Theme(event))
+}
+
+/// Keeps both background keys in `layout.json` whenever one changes, so a
+/// cleared image or video is persisted too.
+fn persist_background(cx: &mut Cx<'_>) {
+    cx.keep("background_image", &cx.layout.prefs.background_image);
+    cx.keep("background_video", &cx.layout.prefs.background_video);
+}
+
+/// Cancels a background preparation in flight by advancing its generation.
+fn cancel_background_prep(settings: &mut Settings) {
+    settings.background_prep_gen = settings.background_prep_gen.wrapping_add(1);
+    settings.background_prep = None;
+    settings.background_progress = None;
+}
+
+/// The window's pixel size, capped to the safe preparation budget for a
+/// background video.
+fn background_video_pixels(cx: &Cx<'_>) -> (u32, u32) {
+    let px_w = crate::pictures::window_pixels(cx.window.width.max(1.0).round() as u32, cx.scale);
+    let px_h = crate::pictures::window_pixels(cx.window.height.max(1.0).round() as u32, cx.scale);
+    dislarp_core::background_video::prepare_size(px_w, px_h)
+}
+
+/// Applies a BetterAnimations settings change, keeps it in `layout.json`
+/// (`better_animations`) and redraws.
+fn better_animations_update(cx: &mut Cx<'_>, change: impl FnOnce(&mut BetterAnimationsSettings)) {
+    let mut settings = better_animations::settings();
+    change(&mut settings);
+    better_animations::set(settings.clone());
+    cx.layout.better_animations = Some(settings.clone());
+    cx.keep("better_animations", &settings);
+    cx.touch();
+}
+
+/// The animation picker's options: `None`, then the 15 preinstalled presets
+/// in upstream order.
+fn better_animation_choices() -> Vec<&'static str> {
+    std::iter::once("None")
+        .chain(
+            better_animations::PREINSTALLED
+                .iter()
+                .map(|animation| animation.name),
+        )
+        .collect()
+}
+
+/// The picker index of a module phase's animation reference; `usize::MAX`
+/// when it points at a custom pack animation.
+fn better_animation_choice(reference: Option<&AnimationRef>) -> usize {
+    let Some(reference) = reference else {
+        return 0;
+    };
+    if reference.pack_slug != better_animations::PREINSTALLED_SLUG {
+        return usize::MAX;
+    }
+    better_animations::PREINSTALLED
+        .iter()
+        .position(|animation| animation.key == reference.animation_key)
+        .map_or(usize::MAX, |index| index + 1)
+}
+
+/// Picks a preinstalled preset (or none) for a surface phase and clears that
+/// phase's override so the chosen preset's defaults apply.
+fn set_better_animation_choice(
+    settings: &mut BetterAnimationsSettings,
+    surface: Surface,
+    phase: Phase,
+    choice: usize,
+) {
+    let reference = choice
+        .checked_sub(1)
+        .and_then(|index| better_animations::PREINSTALLED.get(index))
+        .map(|animation| AnimationRef::preinstalled(animation.key));
+    let module = settings
+        .modules
+        .entry(surface)
+        .or_insert_with(|| better_animations::default_module(surface));
+    match phase {
+        Phase::Enter => module.enter = reference,
+        Phase::Exit => module.exit = reference,
+    }
+    settings
+        .configs
+        .remove(&BetterAnimationsSettings::config_key(surface, phase));
+}
+
+/// The resolved config for a surface phase with its module forced on, so
+/// the controls show what the resolver uses even while the module is off.
+fn better_animation_config(
+    settings: &BetterAnimationsSettings,
+    surface: Surface,
+    phase: Phase,
+) -> Option<AnimationConfig> {
+    let mut probe = settings.clone();
+    probe
+        .modules
+        .entry(surface)
+        .or_insert_with(|| better_animations::default_module(surface))
+        .enabled = true;
+    better_animations::resolve(&probe, surface, phase).map(|resolved| resolved.config)
+}
+
+fn set_better_animation_duration(
+    settings: &mut BetterAnimationsSettings,
+    surface: Surface,
+    phase: Phase,
+    duration: u16,
+) {
+    let mut config = better_animation_config(settings, surface, phase)
+        .unwrap_or_else(|| AnimationConfig::with_default_duration(settings.default_duration()));
+    config.duration = duration.clamp(
+        better_animations::MIN_ANIMATION_DURATION,
+        better_animations::MAX_ANIMATION_DURATION,
+    );
+    settings.set_config(surface, phase, config);
+}
+
+fn better_animation_easing(choice: usize) -> Easing {
+    match choice {
+        1 => Easing::Linear,
+        2 => Easing::Bezier {
+            mode: BezierMode::Out,
+            style: EasingStyle::Quart,
+        },
+        3 => Easing::Bezier {
+            mode: BezierMode::In,
+            style: EasingStyle::Quart,
+        },
+        4 => Easing::Bezier {
+            mode: BezierMode::InOut,
+            style: EasingStyle::Quart,
+        },
+        5 => Easing::Back { overshoot: 1.7 },
+        6 => Easing::Elastic {
+            amplitude: 1.0,
+            period: 0.5,
+        },
+        7 => Easing::Steps { amount: 10 },
+        _ => Easing::Ease,
+    }
+}
+
+fn better_animation_easing_choice(easing: &Easing) -> usize {
+    match easing {
+        Easing::Linear => 1,
+        Easing::Bezier {
+            mode: BezierMode::Out,
+            style: EasingStyle::Quart,
+        } => 2,
+        Easing::Bezier {
+            mode: BezierMode::In,
+            style: EasingStyle::Quart,
+        } => 3,
+        Easing::Bezier {
+            mode: BezierMode::InOut,
+            style: EasingStyle::Quart,
+        } => 4,
+        Easing::Back { .. } => 5,
+        Easing::Elastic { .. } => 6,
+        Easing::Steps { .. } => 7,
+        _ => 0,
+    }
+}
+
+fn set_better_animation_easing(
+    settings: &mut BetterAnimationsSettings,
+    surface: Surface,
+    phase: Phase,
+    choice: usize,
+) {
+    let mut config = better_animation_config(settings, surface, phase)
+        .unwrap_or_else(|| AnimationConfig::with_default_duration(settings.default_duration()));
+    config.easing = better_animation_easing(choice);
+    settings.set_config(surface, phase, config);
+}
+
+fn better_accordion_easing(choice: usize) -> Easing {
+    match choice {
+        0 => Accordion::default().easing,
+        other => better_animation_easing(other),
+    }
+}
+
+fn better_accordion_easing_choice(easing: &Easing) -> usize {
+    match easing {
+        Easing::Bezier {
+            mode: BezierMode::InOut,
+            style: EasingStyle::Quad,
+        } => 0,
+        other => better_animation_easing_choice(other),
+    }
+}
+
+fn set_better_accordion_duration(
+    settings: &mut BetterAnimationsSettings,
+    surface: Surface,
+    duration: u16,
+) {
+    let duration = duration.clamp(
+        better_animations::MIN_ANIMATION_DURATION,
+        better_animations::MAX_ACCORDION_DURATION,
+    );
+    let module = settings
+        .modules
+        .entry(surface)
+        .or_insert_with(|| better_animations::default_module(surface));
+    if let Some(accordion) = module.accordion.as_mut() {
+        accordion.duration = duration;
+        *accordion = accordion.clone().clamped();
+    }
+}
+
+fn set_better_accordion_easing(
+    settings: &mut BetterAnimationsSettings,
+    surface: Surface,
+    choice: usize,
+) {
+    let module = settings
+        .modules
+        .entry(surface)
+        .or_insert_with(|| better_animations::default_module(surface));
+    if let Some(accordion) = module.accordion.as_mut() {
+        accordion.easing = better_accordion_easing(choice);
+    }
+}
+
+/// What a surface's switch says about its native effect.
+fn better_animations_surface_note(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Tooltips => {
+            "Applies this surface's enter duration to Dislarp's tooltip show delay while the plugin is enabled; its easing and exit are saved only."
+        }
+        Surface::Switch => {
+            "Dislarp enforces BetterAnimations' switch cooldown on room and theme switches and uses this surface's fade pacing as the fallback chat reveal while the plugin is enabled."
+        }
+        _ => BETTER_ANIMATIONS_SURFACE,
+    }
 }
 
 pub(super) fn marketplace_message(event: theme_marketplace::Event) -> Message {
@@ -362,6 +676,97 @@ impl Settings {
                 cx.touch();
             }
             Event::ReduceMotion(on) => super::pages::choose_reduced_motion(cx, on),
+            Event::BetterAnimationsQuickPreview(on) => {
+                better_animations_update(cx, |settings| settings.general.quick_preview = on);
+            }
+            Event::BetterAnimationsHints(on) => {
+                better_animations_update(cx, |settings| settings.general.disable_hints = on);
+            }
+            Event::BetterAnimationsSmoothness(on) => {
+                better_animations_update(cx, |settings| {
+                    settings.general.prioritize_animation_smoothness = on
+                });
+            }
+            Event::BetterAnimationsPreload(on) => {
+                better_animations_update(cx, |settings| settings.general.preload_layers = on);
+            }
+            Event::BetterAnimationsSuppress(index) => {
+                if let Some(suppress) = dislarp_core::better_animations::SuppressErrors::ALL
+                    .get(index)
+                    .copied()
+                {
+                    better_animations_update(cx, |settings| {
+                        settings.general.suppress_errors = suppress
+                    });
+                }
+            }
+            Event::BetterAnimationsCooldown(value) => {
+                let ms = value.clamp(100, 2000) as u16;
+                better_animations_update(cx, |settings| {
+                    settings.general.switch_cooldown_duration = ms
+                });
+            }
+            Event::BetterAnimationsDuration(index) => {
+                let ms = BETTER_ANIMATION_DURATIONS
+                    .get(index.max(0) as usize)
+                    .copied()
+                    .unwrap_or(200);
+                better_animations_update(cx, |settings| settings.general.default_duration = ms);
+            }
+            Event::BetterAnimationsSurface(index, on) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    better_animations_update(cx, |settings| {
+                        settings
+                            .modules
+                            .entry(surface)
+                            .or_insert_with(|| better_animations::default_module(surface))
+                            .enabled = on;
+                    });
+                }
+            }
+            Event::BetterAnimationsAnimation(index, phase, choice) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    better_animations_update(cx, |settings| {
+                        set_better_animation_choice(settings, surface, phase, choice);
+                    });
+                }
+            }
+            Event::BetterAnimationsPhaseDuration(index, phase, value) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    let duration = value.clamp(
+                        i32::from(better_animations::MIN_ANIMATION_DURATION),
+                        i32::from(better_animations::MAX_ANIMATION_DURATION),
+                    ) as u16;
+                    better_animations_update(cx, |settings| {
+                        set_better_animation_duration(settings, surface, phase, duration);
+                    });
+                }
+            }
+            Event::BetterAnimationsPhaseEasing(index, phase, choice) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    better_animations_update(cx, |settings| {
+                        set_better_animation_easing(settings, surface, phase, choice);
+                    });
+                }
+            }
+            Event::BetterAnimationsAccordionDuration(index, value) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    let duration = value.clamp(
+                        i32::from(better_animations::MIN_ANIMATION_DURATION),
+                        i32::from(better_animations::MAX_ACCORDION_DURATION),
+                    ) as u16;
+                    better_animations_update(cx, |settings| {
+                        set_better_accordion_duration(settings, surface, duration);
+                    });
+                }
+            }
+            Event::BetterAnimationsAccordionEasing(index, choice) => {
+                if let Some(surface) = better_animations::Surface::ALL.get(index).copied() {
+                    better_animations_update(cx, |settings| {
+                        set_better_accordion_easing(settings, surface, choice);
+                    });
+                }
+            }
             Event::ReadableText(on) => {
                 cx.layout.readable_text = on;
                 cx.keep("readable_text", on);
@@ -398,12 +803,54 @@ impl Settings {
                 // a path that silently paints nothing at the next start.
                 match dislarp_core::background_image::check_source(&source) {
                     Ok(()) => {
-                        let mut img = dislarp_core::background_image::BackgroundImage::new(source);
-                        img.normalize();
-                        cx.layout.prefs.background_image = Some(img);
-                        cx.keep("background_image", &cx.layout.prefs.background_image);
+                        let px_w = crate::pictures::window_pixels(
+                            cx.window.width.max(1.0).round() as u32,
+                            cx.scale,
+                        );
+                        let px_h = crate::pictures::window_pixels(
+                            cx.window.height.max(1.0).round() as u32,
+                            cx.scale,
+                        );
+                        self.background_prep_gen = self.background_prep_gen.wrapping_add(1);
+                        let generation = self.background_prep_gen;
+                        self.background_prep = Some(BackgroundKind::Image);
+                        self.background_progress = None;
                         self.background_error = None;
-                        cx.request(Request::Changed(Shown::Theme));
+                        let async_source = source.clone();
+                        let task = iced::Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    dislarp_core::chat::decode_picture_at(
+                                        std::path::Path::new(&async_source),
+                                        px_w,
+                                        px_h,
+                                    )
+                                    .map(std::sync::Arc::new)
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            },
+                            move |picture| {
+                                crate::app::settings(SettingsEvent::Theme(
+                                    Event::BackgroundImagePrepared {
+                                        generation,
+                                        source: source.clone(),
+                                        width: px_w,
+                                        height: px_h,
+                                        picture,
+                                    },
+                                ))
+                            },
+                        );
+                        let show = crate::after(
+                            std::time::Duration::from_millis(350),
+                            crate::app::settings(SettingsEvent::Theme(Event::BackgroundProgress(
+                                generation,
+                            ))),
+                        );
+                        cx.touch();
+                        return iced::Task::batch([task, show]);
                     }
                     Err(e) => {
                         tracing::warn!(%e, "background image refused");
@@ -413,17 +860,114 @@ impl Settings {
                 }
             }
             Event::BackgroundImageClear => {
-                cx.layout.prefs.background_image = None;
-                cx.keep("background_image", &cx.layout.prefs.background_image);
+                let cleared = self.background_prep == Some(BackgroundKind::Image);
+                cx.layout.prefs.set_background_image(None);
+                persist_background(cx);
                 self.background_error = None;
+                if cleared {
+                    cancel_background_prep(self);
+                }
                 cx.request(Request::Changed(Shown::Theme));
             }
-            Event::BackgroundImageEnabled(on) => {
+            Event::BackgroundImageFitChanged(fit) => {
                 if let Some(img) = &mut cx.layout.prefs.background_image {
-                    img.enabled = on;
+                    img.fit = fit;
                     img.normalize();
                 }
-                cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
+                cx.request(Request::Changed(Shown::Theme));
+                cx.touch();
+            }
+            Event::BackgroundVideoFitChanged(fit) => {
+                if let Some(video) = &mut cx.layout.prefs.background_video {
+                    video.fit = fit;
+                    video.normalize();
+                }
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
+                cx.request(Request::Changed(Shown::Theme));
+                cx.touch();
+            }
+            Event::BackgroundProgress(generation) => {
+                if self.background_prep.is_some()
+                    && generation == self.background_prep_gen
+                    && self.background_progress.is_none()
+                {
+                    self.background_progress = self.background_prep;
+                    cx.request(Request::Changed(Shown::Theme));
+                    cx.touch();
+                }
+            }
+            Event::BackgroundImagePrepared {
+                generation,
+                source,
+                picture,
+                ..
+            } => {
+                if generation == self.background_prep_gen
+                    && self.background_prep == Some(BackgroundKind::Image)
+                {
+                    self.background_prep = None;
+                    self.background_progress = None;
+                    if picture.is_some() {
+                        let mut img = dislarp_core::background_image::BackgroundImage::new(source);
+                        img.normalize();
+                        cx.layout.prefs.set_background_image(Some(img));
+                        persist_background(cx);
+                        self.background_error = None;
+                        cx.request(Request::Changed(Shown::Theme));
+                    } else {
+                        self.background_error =
+                            Some(format!("Could not decode {source} as an image."));
+                    }
+                    cx.touch();
+                }
+            }
+            Event::BackgroundVideoPrepared {
+                generation,
+                source,
+                loops,
+                picture,
+                ..
+            } => {
+                if generation == self.background_prep_gen
+                    && self.background_prep == Some(BackgroundKind::Video)
+                {
+                    self.background_prep = None;
+                    self.background_progress = None;
+                    if picture.is_some() {
+                        let mut video =
+                            dislarp_core::background_video::BackgroundVideo::new(source);
+                        video.looping = loops;
+                        video.normalize();
+                        cx.layout.prefs.set_background_video(Some(video));
+                        persist_background(cx);
+                        self.background_video_error = None;
+                        cx.request(Request::Changed(Shown::Theme));
+                    } else {
+                        self.background_video_error =
+                            Some(format!("Could not decode {source} as a video."));
+                    }
+                    cx.touch();
+                }
+            }
+            Event::BackgroundImageEnabled(on) => {
+                let usable = if let Some(img) = &mut cx.layout.prefs.background_image {
+                    img.enabled = on;
+                    img.normalize();
+                    img.is_usable()
+                } else {
+                    false
+                };
+                if usable {
+                    cx.layout.prefs.background_video = None;
+                    if self.background_prep == Some(BackgroundKind::Video) {
+                        cancel_background_prep(self);
+                    }
+                }
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundImageOpacity(value) => {
@@ -431,7 +975,8 @@ impl Settings {
                     img.opacity = value;
                     img.normalize();
                 }
-                cx.keep("background_image", &cx.layout.prefs.background_image);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoChoose => {
@@ -459,12 +1004,56 @@ impl Settings {
                 match dislarp_core::background_video::check_source(&source) {
                     Ok(()) => {
                         let mut video =
-                            dislarp_core::background_video::BackgroundVideo::new(source);
+                            dislarp_core::background_video::BackgroundVideo::new(source.clone());
                         video.normalize();
-                        cx.layout.prefs.background_video = Some(video);
-                        cx.keep("background_video", &cx.layout.prefs.background_video);
+                        let loops = video.looping;
+                        let (px_w, px_h) = background_video_pixels(cx);
+                        self.background_prep_gen = self.background_prep_gen.wrapping_add(1);
+                        let generation = self.background_prep_gen;
+                        self.background_prep = Some(BackgroundKind::Video);
+                        self.background_progress = None;
                         self.background_video_error = None;
-                        cx.request(Request::Changed(Shown::Theme));
+                        let async_source = source.clone();
+                        let task = iced::Task::perform(
+                            async move {
+                                tokio::task::spawn_blocking(move || {
+                                    dislarp_core::video::decode_background_at(
+                                        std::path::Path::new(&async_source),
+                                        px_w,
+                                        px_h,
+                                    )
+                                    .map(|mut picture| {
+                                        if let Some(animation) = picture.animation.as_mut() {
+                                            animation.plays = if loops { 0 } else { 1 };
+                                        }
+                                        std::sync::Arc::new(picture)
+                                    })
+                                })
+                                .await
+                                .ok()
+                                .flatten()
+                            },
+                            move |picture| {
+                                crate::app::settings(SettingsEvent::Theme(
+                                    Event::BackgroundVideoPrepared {
+                                        generation,
+                                        source: source.clone(),
+                                        width: px_w,
+                                        height: px_h,
+                                        loops,
+                                        picture,
+                                    },
+                                ))
+                            },
+                        );
+                        let show = crate::after(
+                            std::time::Duration::from_millis(350),
+                            crate::app::settings(SettingsEvent::Theme(Event::BackgroundProgress(
+                                generation,
+                            ))),
+                        );
+                        cx.touch();
+                        return iced::Task::batch([task, show]);
                     }
                     Err(e) => {
                         tracing::warn!(%e, "background video refused");
@@ -474,17 +1063,31 @@ impl Settings {
                 }
             }
             Event::BackgroundVideoClear => {
-                cx.layout.prefs.background_video = None;
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                let cleared = self.background_prep == Some(BackgroundKind::Video);
+                cx.layout.prefs.set_background_video(None);
+                persist_background(cx);
                 self.background_video_error = None;
+                if cleared {
+                    cancel_background_prep(self);
+                }
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoEnabled(on) => {
-                if let Some(video) = &mut cx.layout.prefs.background_video {
+                let usable = if let Some(video) = &mut cx.layout.prefs.background_video {
                     video.enabled = on;
                     video.normalize();
+                    video.is_usable()
+                } else {
+                    false
+                };
+                if usable {
+                    cx.layout.prefs.background_image = None;
+                    if self.background_prep == Some(BackgroundKind::Image) {
+                        cancel_background_prep(self);
+                    }
                 }
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoOpacity(value) => {
@@ -492,7 +1095,8 @@ impl Settings {
                     video.opacity = value;
                     video.normalize();
                 }
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoVolume(value) => {
@@ -500,7 +1104,8 @@ impl Settings {
                     video.volume = value;
                     video.normalize();
                 }
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoMuted(muted) => {
@@ -508,7 +1113,8 @@ impl Settings {
                     video.muted = muted;
                     video.normalize();
                 }
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
             Event::BackgroundVideoLooping(looping) => {
@@ -516,9 +1122,69 @@ impl Settings {
                     video.looping = looping;
                     video.normalize();
                 }
-                cx.keep("background_video", &cx.layout.prefs.background_video);
+                cx.layout.prefs.normalize_background();
+                persist_background(cx);
                 cx.request(Request::Changed(Shown::Theme));
             }
+            Event::BackgroundType(background_type) => match background_type {
+                dislarp_core::background_image::BackgroundType::None => {
+                    cx.layout.prefs.set_background_image(None);
+                    cx.layout.prefs.set_background_video(None);
+                    persist_background(cx);
+                    self.background_error = None;
+                    self.background_video_error = None;
+                    cancel_background_prep(self);
+                    cx.request(Request::Changed(Shown::Theme));
+                }
+                dislarp_core::background_image::BackgroundType::Image => {
+                    if cx.layout.prefs.background_image.is_none() {
+                        return self.theme_event(Event::BackgroundImageChoose, cx);
+                    }
+                    let usable = {
+                        if let Some(img) = &mut cx.layout.prefs.background_image {
+                            img.enabled = true;
+                            img.normalize();
+                            img.is_usable()
+                        } else {
+                            false
+                        }
+                    };
+                    if usable {
+                        cx.layout.prefs.background_video = None;
+                        if self.background_prep == Some(BackgroundKind::Video) {
+                            cancel_background_prep(self);
+                        }
+                    }
+                    cx.layout.prefs.normalize_background();
+                    persist_background(cx);
+                    self.background_error = None;
+                    cx.request(Request::Changed(Shown::Theme));
+                }
+                dislarp_core::background_image::BackgroundType::Video => {
+                    if cx.layout.prefs.background_video.is_none() {
+                        return self.theme_event(Event::BackgroundVideoChoose, cx);
+                    }
+                    let usable = {
+                        if let Some(video) = &mut cx.layout.prefs.background_video {
+                            video.enabled = true;
+                            video.normalize();
+                            video.is_usable()
+                        } else {
+                            false
+                        }
+                    };
+                    if usable {
+                        cx.layout.prefs.background_image = None;
+                        if self.background_prep == Some(BackgroundKind::Image) {
+                            cancel_background_prep(self);
+                        }
+                    }
+                    cx.layout.prefs.normalize_background();
+                    persist_background(cx);
+                    self.background_video_error = None;
+                    cx.request(Request::Changed(Shown::Theme));
+                }
+            },
             // The window's alone: the card reads it as it's drawn, and the
             // core is told nothing.
             Event::CardConnections(on) => {
@@ -1204,6 +1870,7 @@ impl<'a> Page<'a> {
         ]);
         let mut head = vec![form::title(theme, "Appearance")];
         head.extend(self.theme_note());
+        head.extend(self.better_animations_section());
         head.extend([
             animations,
             form::group([
@@ -1325,6 +1992,237 @@ impl<'a> Page<'a> {
             .into(),
         ]);
         form::page(head)
+    }
+
+    /// BetterAnimations' controls, shown only while the plugin is enabled
+    /// in the Plugins registry.
+    fn better_animations_section(self) -> Option<Element<'a, Message>> {
+        if !self.cx.plugins.is_enabled(better_animations::PLUGIN_ID) {
+            return None;
+        }
+        let theme = self.cx.look.theme;
+        let settings = better_animations::settings();
+        let general = &settings.general;
+        let suppress = better_animations::SuppressErrors::ALL
+            .iter()
+            .position(|&value| value == general.suppress_errors)
+            .unwrap_or(0);
+        let duration = BETTER_ANIMATION_DURATIONS
+            .iter()
+            .position(|&value| value == general.default_duration)
+            .unwrap_or(2);
+        let duration_labels: &[&str] = &BETTER_ANIMATION_DURATION_LABELS;
+        let suppress_names: Vec<&str> = better_animations::SuppressErrors::ALL
+            .iter()
+            .map(|value| value.name())
+            .collect();
+        let cooldown = general.switch_cooldown_duration;
+        let cooldown_min = better_animations::MIN_SWITCH_COOLDOWN_MS;
+        let cooldown_value = u32::from(cooldown.saturating_sub(cooldown_min));
+        let cooldown_max = u32::from(better_animations::MAX_SWITCH_COOLDOWN_MS - cooldown_min);
+        let switch =
+            |label: String, description: String, on: bool, event: Event| -> Element<'a, Message> {
+                form::switch(label, on, Some(theme_message(event)))
+                    .description(description)
+                    .view(self.cx.look)
+            };
+        let general_rows: Vec<Element<'a, Message>> = vec![
+            form::heading(theme, "BETTER ANIMATIONS"),
+            form::note(
+                theme,
+                "BetterAnimations by arg0NNY (MIT), re-implemented natively: general controls and per-surface presets, durations and easing resolve through Dislarp's own transitions while the plugin is enabled. With the plugin off, Dislarp keeps its native pacing and these saved values wait.",
+            ),
+            switch(
+                "Quick preview on hover".to_owned(),
+                BETTER_ANIMATIONS_COMPAT.to_owned(),
+                general.quick_preview,
+                Event::BetterAnimationsQuickPreview(!general.quick_preview),
+            ),
+            switch(
+                "Hide hint links".to_owned(),
+                BETTER_ANIMATIONS_COMPAT.to_owned(),
+                general.disable_hints,
+                Event::BetterAnimationsHints(!general.disable_hints),
+            ),
+            switch(
+                "Prioritise animation smoothness".to_owned(),
+                "The core switch controller uses this to delay heavy work until a switch animation finishes; Dislarp's iced transitions do not defer work for it yet.".to_owned(),
+                general.prioritize_animation_smoothness,
+                Event::BetterAnimationsSmoothness(!general.prioritize_animation_smoothness),
+            ),
+            switch(
+                "Preload layers".to_owned(),
+                BETTER_ANIMATIONS_COMPAT.to_owned(),
+                general.preload_layers,
+                Event::BetterAnimationsPreload(!general.preload_layers),
+            ),
+            form::heading(theme, "SUPPRESS ERRORS"),
+            form::note(
+                theme,
+                "Upstream/Discord UI compatibility only: saved with the plugin settings, but Dislarp has no BetterAnimations runtime errors to suppress.",
+            ),
+            choices(theme, &suppress_names, suppress, |index| {
+                theme_message(Event::BetterAnimationsSuppress(index))
+            }),
+            form::heading(theme, "DEFAULT DURATION"),
+            form::note(
+                theme,
+                "Starting duration for animations without a preset duration (custom or unknown keys). The 15 preinstalled presets keep their own starting durations; override any surface's duration below.",
+            ),
+            choices(theme, duration_labels, duration, |index| {
+                theme_message(Event::BetterAnimationsDuration(index as i32))
+            }),
+            controls::slider("Switch cooldown", cooldown_value, cooldown_max, |value| {
+                theme_message(Event::BetterAnimationsCooldown(
+                    (value + u32::from(better_animations::MIN_SWITCH_COOLDOWN_MS)) as i32,
+                ))
+            })
+            .step(50)
+            .shown(format!("{cooldown} ms"))
+            .view(theme),
+            form::note(
+                theme,
+                "Applied to Dislarp's own switch transitions while the plugin is enabled.",
+            ),
+        ];
+        let mut groups: Vec<Element<'a, Message>> = vec![form::group(general_rows)];
+        let mut surface_rows: Vec<Element<'a, Message>> = vec![
+            form::heading(theme, "ANIMATED SURFACES"),
+            form::note(
+                theme,
+                "Turn a surface off to keep Dislarp's native pacing there. Enter and Exit choose from the 15 preinstalled BetterAnimations presets; a chosen preset's duration and easing can be overridden per surface (Default keeps the preset's curve). Only surfaces wired to a native Dislarp transition apply their pacing; the rest save for parity until their transition is wired.",
+            ),
+        ];
+        let animation_labels = better_animation_choices();
+        let easing_labels: &[&str] = &BETTER_ANIMATION_EASINGS;
+        for (index, &surface) in better_animations::Surface::ALL.iter().enumerate() {
+            let module = settings.module(surface);
+            let mut parts: Vec<Element<'a, Message>> = vec![
+                form::heading(theme, surface.label().to_uppercase()),
+                switch(
+                    surface.label().to_owned(),
+                    better_animations_surface_note(surface).to_owned(),
+                    module.enabled,
+                    Event::BetterAnimationsSurface(index, !module.enabled),
+                ),
+            ];
+            for phase in [Phase::Enter, Phase::Exit] {
+                let phase_label = match phase {
+                    Phase::Enter => "Enter",
+                    Phase::Exit => "Exit",
+                };
+                let reference = match phase {
+                    Phase::Enter => module.enter.as_ref(),
+                    Phase::Exit => module.exit.as_ref(),
+                };
+                let current = better_animation_choice(reference);
+                parts.push(form::heading(
+                    theme,
+                    format!("{} ANIMATION", phase_label.to_uppercase()),
+                ));
+                parts.push(controls::choices_within(
+                    theme,
+                    &animation_labels,
+                    current,
+                    640.0,
+                    move |choice| {
+                        theme_message(Event::BetterAnimationsAnimation(index, phase, choice))
+                    },
+                ));
+                if current == usize::MAX
+                    && let Some(reference) = reference
+                {
+                    parts.push(form::note(
+                        theme,
+                        format!(
+                            "Uses custom animation \"{}\" from pack \"{}\"; choose a preinstalled preset to replace it.",
+                            reference.animation_key, reference.pack_slug
+                        ),
+                    ));
+                }
+                if let Some(config) = better_animation_config(&settings, surface, phase) {
+                    let duration = config
+                        .duration
+                        .max(better_animations::MIN_ANIMATION_DURATION);
+                    let value = u32::from(
+                        duration.saturating_sub(better_animations::MIN_ANIMATION_DURATION),
+                    );
+                    let maximum = u32::from(
+                        better_animations::MAX_ANIMATION_DURATION
+                            - better_animations::MIN_ANIMATION_DURATION,
+                    );
+                    parts.push(
+                        controls::slider(
+                            format!("{phase_label} duration"),
+                            value,
+                            maximum,
+                            move |value| {
+                                theme_message(Event::BetterAnimationsPhaseDuration(
+                                    index,
+                                    phase,
+                                    (value + u32::from(better_animations::MIN_ANIMATION_DURATION))
+                                        as i32,
+                                ))
+                            },
+                        )
+                        .step(25)
+                        .shown(format!("{duration} ms"))
+                        .view(theme),
+                    );
+                    parts.push(form::heading(
+                        theme,
+                        format!("{} EASING", phase_label.to_uppercase()),
+                    ));
+                    parts.push(controls::choices_within(
+                        theme,
+                        easing_labels,
+                        better_animation_easing_choice(&config.easing),
+                        640.0,
+                        move |choice| {
+                            theme_message(Event::BetterAnimationsPhaseEasing(index, phase, choice))
+                        },
+                    ));
+                }
+            }
+            if let Some(accordion) = module.accordion.clone().map(Accordion::clamped) {
+                parts.push(form::heading(theme, "ACCORDION"));
+                parts.push(form::note(
+                    theme,
+                    "Messages and Channel List fold this accordion into their reveals, and both sidebars reveal with it; presets that opt out skip it on enter.",
+                ));
+                let duration = accordion.duration;
+                let value =
+                    u32::from(duration.saturating_sub(better_animations::MIN_ANIMATION_DURATION));
+                let maximum = u32::from(
+                    better_animations::MAX_ACCORDION_DURATION
+                        - better_animations::MIN_ANIMATION_DURATION,
+                );
+                parts.push(
+                    controls::slider("Accordion duration", value, maximum, move |value| {
+                        theme_message(Event::BetterAnimationsAccordionDuration(
+                            index,
+                            (value + u32::from(better_animations::MIN_ANIMATION_DURATION)) as i32,
+                        ))
+                    })
+                    .step(25)
+                    .shown(format!("{duration} ms"))
+                    .view(theme),
+                );
+                parts.push(form::heading(theme, "ACCORDION EASING"));
+                parts.push(controls::choices_within(
+                    theme,
+                    easing_labels,
+                    better_accordion_easing_choice(&accordion.easing),
+                    640.0,
+                    move |choice| {
+                        theme_message(Event::BetterAnimationsAccordionEasing(index, choice))
+                    },
+                ));
+            }
+            surface_rows.push(form::group(parts));
+        }
+        groups.push(form::group(surface_rows));
+        Some(column(groups).spacing(form::GAP).into())
     }
 
     /// How the last theme import or export went, under the title, in the
@@ -1906,136 +2804,237 @@ impl<'a> Page<'a> {
     }
 
     pub(super) fn background_page(self) -> Element<'a, Message> {
-        let theme = self.cx.look.theme;
-        let rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
-        // Reuse the image section by delegating to the existing helper.
-        // We render the image section content inline by calling it.
-        let section = self.background_image_section();
-        // background_image_section returns a grouped element; just return it.
-        let _ = rows;
-        section
-    }
+        use dislarp_core::background_image::{BackgroundImageFit, BackgroundType};
+        use dislarp_core::background_video::BackgroundVideoFit;
 
-    fn background_image_section(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let img = &self.cx.layout.prefs.background_image;
-        let mut rows: Vec<Element<'a, Message>> = vec![form::heading(theme, "WINDOW BACKGROUND")];
-        if let Some(img) = img {
-            if img.is_usable() {
-                rows.push(form::note(theme, format!("Using: {}", img.source)));
-            } else {
-                rows.push(form::note(theme, "No image chosen, or disabled."));
-            }
-            rows.push(
-                switch(
-                    "Enable",
-                    img.enabled,
-                    Some(theme_message(Event::BackgroundImageEnabled(!img.enabled))),
-                )
-                .view(self.cx.look),
-            );
-            rows.push(
-                controls::slider("Opacity", (img.opacity * 100.0) as u32, 100, |at| {
-                    theme_message(Event::BackgroundImageOpacity(at as f32 / 100.0))
-                })
-                .shown(format!("{}%", (img.opacity * 100.0) as u32))
-                .view(theme),
-            );
-            rows.push(
-                action(
-                    theme,
-                    "Clear",
-                    Kind::Danger,
-                    Some(theme_message(Event::BackgroundImageClear)),
-                )
-                .into(),
-            );
-        } else {
-            rows.push(form::note(theme, "No background image chosen."));
-        }
-        if let Some(error) = &self.s.background_error {
-            rows.push(text(error.clone()).size(12).color(theme.danger_text).into());
-        }
-        rows.push(
-            action(
+        let active = self.cx.layout.prefs.background_type();
+        let active_index = match active {
+            BackgroundType::None => 0,
+            BackgroundType::Image => 1,
+            BackgroundType::Video => 2,
+        };
+        let mut rows: Vec<Element<'a, Message>> = vec![
+            form::heading(theme, "WINDOW BACKGROUND"),
+            form::note(
                 theme,
-                "Choose image…",
-                Kind::Plain,
-                Some(theme_message(Event::BackgroundImageChoose)),
-            )
-            .into(),
-        );
-        // Background video (Phase 9).
-        let video = &self.cx.layout.prefs.background_video;
-        if let Some(video) = video {
-            if video.is_usable() {
-                rows.push(form::note(theme, format!("Using: {}", video.source)));
-            } else {
-                rows.push(form::note(theme, "No video chosen, or disabled."));
+                "One background source at a time. Choosing an image or a video replaces the other.",
+            ),
+            choices(theme, &["None", "Image", "Video"], active_index, |index| {
+                theme_message(Event::BackgroundType(match index {
+                    1 => BackgroundType::Image,
+                    2 => BackgroundType::Video,
+                    _ => BackgroundType::None,
+                }))
+            }),
+        ];
+        match active {
+            BackgroundType::Image => {
+                let img = self.cx.layout.prefs.background_image.clone();
+                if let Some(img) = &img {
+                    rows.push(form::note(
+                        theme,
+                        if img.is_usable() {
+                            format!("Using: {}", img.source)
+                        } else {
+                            "No image chosen, or disabled.".to_string()
+                        },
+                    ));
+                    rows.push(
+                        switch(
+                            "Enable",
+                            img.enabled,
+                            Some(theme_message(Event::BackgroundImageEnabled(!img.enabled))),
+                        )
+                        .description("Draw the chosen image behind the chat.")
+                        .view(self.cx.look),
+                    );
+                    let fit_index = match img.fit {
+                        BackgroundImageFit::Cover => 0,
+                        BackgroundImageFit::Contain => 1,
+                        BackgroundImageFit::Stretch => 2,
+                        BackgroundImageFit::Tile => 3,
+                        BackgroundImageFit::Center => 4,
+                    };
+                    rows.push(form::note(
+                        theme,
+                        "Fill screen crops the picture to cover the window. Fit inside shows all of it. Stretch fills the window even if it distorts. Tile repeats it. Center shows it at its own size.",
+                    ));
+                    rows.push(choices(
+                        theme,
+                        &["Fill screen", "Fit inside", "Stretch", "Tile", "Center"],
+                        fit_index,
+                        |index| {
+                            theme_message(Event::BackgroundImageFitChanged(match index {
+                                1 => BackgroundImageFit::Contain,
+                                2 => BackgroundImageFit::Stretch,
+                                3 => BackgroundImageFit::Tile,
+                                4 => BackgroundImageFit::Center,
+                                _ => BackgroundImageFit::Cover,
+                            }))
+                        },
+                    ));
+                    rows.push(
+                        controls::slider("Opacity", (img.opacity * 100.0) as u32, 100, |at| {
+                            theme_message(Event::BackgroundImageOpacity(at as f32 / 100.0))
+                        })
+                        .shown(format!("{}%", (img.opacity * 100.0) as u32))
+                        .view(theme),
+                    );
+                    rows.push(
+                        action(
+                            theme,
+                            "Clear",
+                            Kind::Danger,
+                            Some(theme_message(Event::BackgroundImageClear)),
+                        )
+                        .into(),
+                    );
+                } else {
+                    rows.push(form::note(theme, "No background image chosen."));
+                }
+                if let Some(error) = &self.s.background_error {
+                    rows.push(form::note_in(error.clone(), theme.danger_text));
+                }
+                rows.push(
+                    action(
+                        theme,
+                        "Choose image…",
+                        Kind::Plain,
+                        Some(theme_message(Event::BackgroundImageChoose)),
+                    )
+                    .into(),
+                );
             }
-            rows.push(
-                switch(
-                    "Enable",
-                    video.enabled,
-                    Some(theme_message(Event::BackgroundVideoEnabled(!video.enabled))),
-                )
-                .view(self.cx.look),
-            );
-            rows.push(
-                controls::slider("Opacity", (video.opacity * 100.0) as u32, 100, |at| {
-                    theme_message(Event::BackgroundVideoOpacity(at as f32 / 100.0))
-                })
-                .shown(format!("{}%", (video.opacity * 100.0) as u32))
-                .view(theme),
-            );
-            rows.push(
-                switch(
-                    "Mute",
-                    video.muted,
-                    Some(theme_message(Event::BackgroundVideoMuted(!video.muted))),
-                )
-                .view(self.cx.look),
-            );
-            let volume = if video.muted { 0.0 } else { video.volume };
-            rows.push(
-                controls::slider("Volume", (volume * 100.0) as u32, 100, |at| {
-                    theme_message(Event::BackgroundVideoVolume(at as f32 / 100.0))
-                })
-                .shown(format!("{}%", (volume * 100.0) as u32))
-                .view(theme),
-            );
-            rows.push(
-                switch(
-                    "Loop",
-                    video.looping,
-                    Some(theme_message(Event::BackgroundVideoLooping(!video.looping))),
-                )
-                .view(self.cx.look),
-            );
-            rows.push(
-                action(
+            BackgroundType::Video => {
+                let video = self.cx.layout.prefs.background_video.clone();
+                if let Some(video) = &video {
+                    rows.push(form::note(
+                        theme,
+                        if video.is_usable() {
+                            format!("Using: {}", video.source)
+                        } else {
+                            "No video chosen, or disabled.".to_string()
+                        },
+                    ));
+                    rows.push(
+                        switch(
+                            "Enable",
+                            video.enabled,
+                            Some(theme_message(Event::BackgroundVideoEnabled(!video.enabled))),
+                        )
+                        .description(
+                            "Play the chosen video behind the chat while the window is focused.",
+                        )
+                        .view(self.cx.look),
+                    );
+                    let fit_index = match video.fit {
+                        BackgroundVideoFit::Cover => 0,
+                        BackgroundVideoFit::Contain => 1,
+                        BackgroundVideoFit::Stretch => 2,
+                    };
+                    rows.push(form::note(
+                        theme,
+                        "Fill screen crops the video to cover the window. Fit inside shows all of it. Stretch fills the window even if it distorts.",
+                    ));
+                    rows.push(choices(
+                        theme,
+                        &["Fill screen", "Fit inside", "Stretch"],
+                        fit_index,
+                        |index| {
+                            theme_message(Event::BackgroundVideoFitChanged(match index {
+                                1 => BackgroundVideoFit::Contain,
+                                2 => BackgroundVideoFit::Stretch,
+                                _ => BackgroundVideoFit::Cover,
+                            }))
+                        },
+                    ));
+                    rows.push(
+                        controls::slider("Opacity", (video.opacity * 100.0) as u32, 100, |at| {
+                            theme_message(Event::BackgroundVideoOpacity(at as f32 / 100.0))
+                        })
+                        .shown(format!("{}%", (video.opacity * 100.0) as u32))
+                        .view(theme),
+                    );
+                    rows.push(
+                        switch(
+                            "Mute",
+                            video.muted,
+                            Some(theme_message(Event::BackgroundVideoMuted(!video.muted))),
+                        )
+                        .view(self.cx.look),
+                    );
+                    let volume = if video.muted { 0.0 } else { video.volume };
+                    rows.push(
+                        controls::slider("Volume", (volume * 100.0) as u32, 100, |at| {
+                            theme_message(Event::BackgroundVideoVolume(at as f32 / 100.0))
+                        })
+                        .shown(format!("{}%", (volume * 100.0) as u32))
+                        .view(theme),
+                    );
+                    rows.push(
+                        switch(
+                            "Loop",
+                            video.looping,
+                            Some(theme_message(Event::BackgroundVideoLooping(!video.looping))),
+                        )
+                        .view(self.cx.look),
+                    );
+                    rows.push(
+                        action(
+                            theme,
+                            "Clear",
+                            Kind::Danger,
+                            Some(theme_message(Event::BackgroundVideoClear)),
+                        )
+                        .into(),
+                    );
+                } else {
+                    rows.push(form::note(theme, "No background video chosen."));
+                }
+                if let Some(error) = &self.s.background_video_error {
+                    rows.push(form::note_in(error.clone(), theme.danger_text));
+                }
+                rows.push(
+                    action(
+                        theme,
+                        "Choose video…",
+                        Kind::Plain,
+                        Some(theme_message(Event::BackgroundVideoChoose)),
+                    )
+                    .into(),
+                );
+            }
+            BackgroundType::None => {
+                rows.push(form::note(
                     theme,
-                    "Clear",
-                    Kind::Danger,
-                    Some(theme_message(Event::BackgroundVideoClear)),
-                )
-                .into(),
-            );
-        } else {
-            rows.push(form::note(theme, "No background video chosen."));
+                    "No background chosen. Choose an image or a video below.",
+                ));
+                if let Some(error) = &self.s.background_error {
+                    rows.push(form::note_in(error.clone(), theme.danger_text));
+                }
+                if let Some(error) = &self.s.background_video_error {
+                    rows.push(form::note_in(error.clone(), theme.danger_text));
+                }
+                let actions: Vec<Element<'a, Message>> = vec![
+                    action(
+                        theme,
+                        "Choose image…",
+                        Kind::Plain,
+                        Some(theme_message(Event::BackgroundImageChoose)),
+                    )
+                    .into(),
+                    action(
+                        theme,
+                        "Choose video…",
+                        Kind::Plain,
+                        Some(theme_message(Event::BackgroundVideoChoose)),
+                    )
+                    .into(),
+                ];
+                rows.push(form::buttons(actions));
+            }
         }
-        if let Some(error) = &self.s.background_video_error {
-            rows.push(text(error.clone()).size(12).color(theme.danger_text).into());
-        }
-        rows.push(
-            action(
-                theme,
-                "Choose video…",
-                Kind::Plain,
-                Some(theme_message(Event::BackgroundVideoChoose)),
-            )
-            .into(),
-        );
         form::group(rows)
     }
 }
@@ -2098,4 +3097,176 @@ fn picker_colour_rows<'a>(
     })
     .height(Length::Shrink)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dislarp_core::better_animations::{
+        self, AnimationRef, AnimationStyle, BezierMode, Easing, EasingStyle, Phase, Settings,
+        Surface,
+    };
+
+    #[test]
+    fn better_animations_ui_selects_presets_and_resets_overrides() {
+        let mut settings = Settings::default();
+        for (index, animation) in better_animations::PREINSTALLED.iter().enumerate() {
+            let choice = index + 1;
+            set_better_animation_choice(&mut settings, Surface::Servers, Phase::Enter, choice);
+            let module = settings.module(Surface::Servers);
+            assert_eq!(
+                module.enter,
+                Some(AnimationRef::preinstalled(animation.key))
+            );
+            assert_eq!(better_animation_choice(module.enter.as_ref()), choice);
+            let resolved = better_animations::resolve(&settings, Surface::Servers, Phase::Enter)
+                .expect("every preinstalled preset resolves");
+            assert_eq!(resolved.animation_key, animation.key);
+            assert_eq!(
+                resolved.style,
+                AnimationStyle::from_key(animation.key).expect("known preset")
+            );
+        }
+
+        // Duration and easing overrides reach the resolved config.
+        set_better_animation_choice(&mut settings, Surface::Servers, Phase::Enter, 1);
+        set_better_animation_duration(&mut settings, Surface::Servers, Phase::Enter, 750);
+        set_better_animation_easing(&mut settings, Surface::Servers, Phase::Enter, 2);
+        let resolved = better_animations::resolve(&settings, Surface::Servers, Phase::Enter)
+            .expect("fade resolves");
+        assert_eq!(resolved.config.duration, 750);
+        assert_eq!(
+            resolved.config.easing,
+            Easing::Bezier {
+                mode: BezierMode::Out,
+                style: EasingStyle::Quart
+            }
+        );
+        assert_eq!(better_animation_easing_choice(&resolved.config.easing), 2);
+        assert_eq!(
+            better_animation_config(&settings, Surface::Servers, Phase::Enter)
+                .expect("config")
+                .duration,
+            750
+        );
+
+        // Choosing another preset drops the old preset's override.
+        set_better_animation_choice(&mut settings, Surface::Servers, Phase::Enter, 2);
+        assert!(settings.config(Surface::Servers, Phase::Enter).is_none());
+        let resolved = better_animations::resolve(&settings, Surface::Servers, Phase::Enter)
+            .expect("slip resolves");
+        assert_eq!(resolved.animation_key, "slip");
+        assert_eq!(
+            resolved.config.duration,
+            better_animations::base_config(Surface::Servers, Phase::Enter, "slip").duration
+        );
+
+        // None clears the phase animation.
+        set_better_animation_choice(&mut settings, Surface::Servers, Phase::Enter, 0);
+        assert_eq!(settings.module(Surface::Servers).enter, None);
+        assert!(better_animations::resolve(&settings, Surface::Servers, Phase::Enter).is_none());
+
+        // Duration overrides clamp to upstream's 100..=5000 ms range.
+        set_better_animation_duration(&mut settings, Surface::Servers, Phase::Exit, 10);
+        assert_eq!(
+            settings
+                .config(Surface::Servers, Phase::Exit)
+                .expect("exit override")
+                .duration,
+            100
+        );
+        set_better_animation_duration(&mut settings, Surface::Servers, Phase::Exit, 9999);
+        assert_eq!(
+            settings
+                .config(Surface::Servers, Phase::Exit)
+                .expect("exit override")
+                .duration,
+            better_animations::MAX_ANIMATION_DURATION
+        );
+
+        // Accordion pacing round-trips and clamps at 2000 ms.
+        set_better_accordion_duration(&mut settings, Surface::Messages, 900);
+        set_better_accordion_easing(&mut settings, Surface::Messages, 2);
+        let accordion =
+            better_animations::accordion(&settings, Surface::Messages).expect("messages accordion");
+        assert_eq!(accordion.duration, 900);
+        assert_eq!(
+            accordion.easing,
+            Easing::Bezier {
+                mode: BezierMode::Out,
+                style: EasingStyle::Quart
+            }
+        );
+        assert_eq!(better_accordion_easing_choice(&accordion.easing), 2);
+        set_better_accordion_duration(&mut settings, Surface::Messages, 9999);
+        assert_eq!(
+            better_animations::accordion(&settings, Surface::Messages)
+                .expect("messages accordion")
+                .duration,
+            better_animations::MAX_ACCORDION_DURATION
+        );
+
+        // The whole settings document survives the layout.json round-trip.
+        let json = serde_json::to_string(&settings).expect("serialize settings");
+        let restored: Settings = serde_json::from_str(&json).expect("deserialize settings");
+        assert_eq!(restored, settings);
+        let restored_resolved =
+            better_animations::resolve(&restored, Surface::Servers, Phase::Exit).expect("resolves");
+        assert_eq!(
+            restored_resolved.config.duration,
+            better_animations::MAX_ANIMATION_DURATION
+        );
+        assert_eq!(
+            better_animations::accordion(&restored, Surface::Messages)
+                .expect("accordion")
+                .duration,
+            better_animations::MAX_ACCORDION_DURATION
+        );
+    }
+
+    #[test]
+    fn better_animations_ui_choices_and_surface_notes_are_honest() {
+        let labels = better_animation_choices();
+        assert_eq!(labels.len(), 16);
+        assert_eq!(labels[0], "None");
+        for (label, animation) in labels
+            .iter()
+            .skip(1)
+            .zip(better_animations::PREINSTALLED.iter())
+        {
+            assert_eq!(*label, animation.name);
+        }
+        let custom = AnimationRef {
+            pack_slug: "custom".to_owned(),
+            animation_key: "fade".to_owned(),
+        };
+        assert_eq!(better_animation_choice(Some(&custom)), usize::MAX);
+        for choice in 0..BETTER_ANIMATION_EASINGS.len() {
+            assert_eq!(
+                better_animation_easing_choice(&better_animation_easing(choice)),
+                choice
+            );
+            assert_eq!(
+                better_accordion_easing_choice(&better_accordion_easing(choice)),
+                choice
+            );
+        }
+        assert!(BETTER_ANIMATION_DURATIONS.contains(&better_animations::MAX_ANIMATION_DURATION));
+        assert_eq!(
+            better_animations_surface_note(Surface::Layers),
+            BETTER_ANIMATIONS_SURFACE
+        );
+        assert_eq!(
+            better_animations_surface_note(Surface::Servers),
+            BETTER_ANIMATIONS_SURFACE
+        );
+        for surface in Surface::ALL {
+            assert!(
+                !better_animations_surface_note(surface).is_empty(),
+                "{surface:?}"
+            );
+        }
+        assert!(better_animations_surface_note(Surface::Tooltips).contains("tooltip"));
+        assert!(better_animations_surface_note(Surface::Switch).contains("cooldown"));
+    }
 }

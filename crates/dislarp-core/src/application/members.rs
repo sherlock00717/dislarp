@@ -61,6 +61,17 @@ impl Application {
     /// invites them to a server, as Discord's do, and offers the open room's
     /// apps' user commands.
     pub fn person_choices(&self, user: &str) -> Vec<MenuChoice> {
+        if self.state.preview
+            && self
+                .preview_person_profile(user, self.state.selected.as_deref())
+                .is_some()
+        {
+            let mut choices = self.state.person_choices(user);
+            if !choices.contains(&MenuChoice::Profile) {
+                choices.insert(0, MenuChoice::Profile);
+            }
+            return choices;
+        }
         #[cfg(feature = "discord")]
         let mut choices = match self.member_place(user) {
             Some(place) => self.member_choices(place, user),

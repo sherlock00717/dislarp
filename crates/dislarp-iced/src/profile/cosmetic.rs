@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use dislarp_core::{
     application::AppState,
+    better_animations::{self, Phase, Surface, Timing},
     chat::{EffectLayer, ProfileEffect},
 };
 use iced::{
@@ -123,18 +124,38 @@ const LAYER_WAIT: Duration = Duration::from_secs(3);
 const FADE: Duration = Duration::from_millis(600);
 const HOVERED: f32 = 0.35;
 
+/// The fade's pacing for one direction: BetterAnimations' Popouts module
+/// when the plugin is on (`Enter` as it fades to [`HOVERED`], `Exit` back
+/// to whole), [`FADE`] and no easing otherwise. Duration and easing come
+/// from one settings snapshot so a frame cannot mix two configs.
+fn fade_timing(pointed: bool) -> Timing {
+    let phase = if pointed { Phase::Enter } else { Phase::Exit };
+    better_animations::timing_or(FADE, Surface::Popouts, phase)
+}
+
+/// The fade's duration for one direction.
+fn fade_duration(pointed: bool) -> Duration {
+    fade_timing(pointed).duration
+}
+
 /// The effect's opacity: easing to [`HOVERED`] since the pointer came
 /// onto the card, and back to whole since it left.
 pub(super) fn effect_opacity(pointed: bool, turned: Option<Instant>, now: Instant) -> f32 {
     let Some(turned) = turned else {
         return 1.0;
     };
-    let t = (now.duration_since(turned).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0);
-    // CSS's ease-in-out, closely enough.
-    let eased = if t < 0.5 {
-        2.0 * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(2) / 2.0
+    let timing = fade_timing(pointed);
+    let duration = timing.duration;
+    if duration.is_zero() {
+        return if pointed { HOVERED } else { 1.0 };
+    }
+    let t = (now.duration_since(turned).as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
+    // CSS's ease-in-out, closely enough; BetterAnimations' Popouts easing
+    // when the plugin is on.
+    let eased = match timing.easing.as_ref() {
+        Some(easing) => easing.sample(t).clamp(0.0, 1.0),
+        None if t < 0.5 => 2.0 * t * t,
+        None => 1.0 - (-2.0 * t + 2.0).powi(2) / 2.0,
     };
     let (from, to) = if pointed {
         (1.0, HOVERED)
@@ -240,14 +261,17 @@ impl Profiles {
                 Message::Profile(Event::EffectTick(generation)),
             );
         }
-        // A fade under way is drawn frame by frame, for its 0.6 s only, on
-        // a card that wears an effect.
+        // A fade under way is drawn frame by frame, until its own duration
+        // has run, on a card that wears an effect.
         let fading = [self.shown.as_ref(), self.panel.as_ref()]
             .into_iter()
             .zip(self.effect.turned)
-            .any(|(shown, turned)| {
+            .zip([false, true])
+            .any(|((shown, turned), panel)| {
+                let pointed = self.effect.pointed[usize::from(panel)].is_some();
+                let duration = fade_duration(pointed);
                 shown.and_then(|shown| worn_effect(state, shown)).is_some()
-                    && turned.is_some_and(|turned| now.duration_since(turned) < FADE)
+                    && turned.is_some_and(|turned| now.duration_since(turned) < duration)
             });
         if fading {
             return crate::after(
@@ -507,6 +531,9 @@ mod tests {
     /// as Discord's `.profileEffects` transition does.
     #[test]
     fn an_effect_fades_under_the_pointer_and_back() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let at = Instant::now();
         let after = |ms: u64| at + Duration::from_millis(ms);
         assert_eq!(effect_opacity(false, None, at), 1.0, "at rest");
@@ -515,6 +542,33 @@ mod tests {
         assert!((effect_opacity(true, Some(at), after(600)) - HOVERED).abs() < 1e-5);
         assert_eq!(effect_opacity(false, Some(at), after(1000)), 1.0);
         assert!(effect_opacity(false, Some(at), after(100)) < 0.5);
+    }
+
+    #[test]
+    fn the_effect_fade_uses_popouts_pacing_only_while_the_plugin_is_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        better_animations::set(better_animations::Settings::default());
+        better_animations::set_enabled(false);
+        let off = fade_timing(true);
+        assert_eq!(off.duration, FADE);
+        assert!(off.easing.is_none());
+        assert_eq!(fade_duration(false), FADE);
+
+        better_animations::set_enabled(true);
+        for (pointed, phase) in [(true, Phase::Enter), (false, Phase::Exit)] {
+            let resolved =
+                better_animations::resolve(&better_animations::settings(), Surface::Popouts, phase)
+                    .expect("the default Popouts module has a pack animation");
+            let timing = fade_timing(pointed);
+            assert_eq!(
+                timing.duration,
+                Duration::from_millis(u64::from(resolved.config.duration))
+            );
+            assert_eq!(timing.easing, Some(resolved.config.easing));
+        }
+        better_animations::set_enabled(false);
     }
 
     #[test]

@@ -308,6 +308,7 @@ fn a_picture_shown(app: &mut App) -> Arc<dislarp_core::chat::Picture> {
                 audio: false,
                 url: None,
                 description: None,
+                fake: false,
             }],
             ..Default::default()
         })]);
@@ -435,7 +436,10 @@ mod menus;
 mod navigation;
 mod people;
 mod pickers;
+mod plugins_visual;
 mod polls;
+mod preview_demo;
+mod preview_profiles;
 mod rows;
 mod server;
 mod server_dialogs;

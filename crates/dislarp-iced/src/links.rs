@@ -58,7 +58,10 @@ pub fn follow_link(app: &mut App, link: &str, at: iced::Point) -> Task<Message> 
     if let Some(dislarp_core::mention::Target::Role(role)) = dislarp_core::mention::target(link) {
         return app.show_role(role, at);
     }
-    if let Some(dislarp_core::mention::Target::Channel(room)) = dislarp_core::mention::target(link)
+    if let Some(
+        dislarp_core::mention::Target::Channel(room)
+        | dislarp_core::mention::Target::ChannelRestricted(room),
+    ) = dislarp_core::mention::target(link)
     {
         // Its server or thread opens, and a voice channel isn't joined.
         app.client.dispatch(Action::Open(room));

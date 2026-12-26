@@ -1,6 +1,8 @@
 //! Sign-in: the screen without an account, linking Discord by code or
 //! token, two-factor prompts and a saved account restoring.
 
+use std::time::{Duration, Instant};
+
 use dislarp_core::chat::{Event, MfaMethod};
 use iced::{
     keyboard::{self, key},
@@ -8,9 +10,7 @@ use iced::{
 };
 
 use super::{a_picture_shown, change, interact, local, preview, shows, start};
-#[cfg(not(feature = "matrix"))]
-use crate::app::Message;
-use crate::{mfa, signin};
+use crate::{app::Message, mfa, signin};
 
 #[test]
 fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
@@ -21,7 +21,7 @@ fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     if signin::MATRIX {
         assert!(shows(&app, "Use your existing Matrix account."));
     } else {
-        assert!(shows(&app, "Show the code"));
+        assert!(shows(&app, "Show QR code"));
         interact(&mut app, |ui| {
             ui.click("Use a token").expect("Use a token");
         });
@@ -41,6 +41,130 @@ fn without_an_account_the_sign_in_screen_shows_and_the_preview_leaves_it() {
     });
     assert!(crate::signin::workspace(&app));
     assert!(shows(&app, "general"));
+}
+
+#[test]
+fn the_greeting_welcomes_and_welcomes_back_only_with_a_saved_login() {
+    assert_eq!(signin::greeting(false), "Welcome");
+    assert_eq!(signin::greeting(true), "Welcome back");
+
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    assert!(!app.sign_in.restore_available, "nothing saved yet");
+    // Both forms share the welcome eyebrow.
+    assert!(shows(&app, "Welcome"));
+    assert!(!shows(&app, "Welcome back"));
+
+    app.sign_in.restore_available = true;
+    assert!(shows(&app, "Welcome back"));
+    assert!(!shows(&app, "Welcome"));
+}
+
+#[test]
+fn the_welcome_portal_frames_the_form_and_the_live_preview() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let app = start(&folder, false);
+    assert!(shows(&app, "Sign in to Dislarp"));
+    assert!(shows(&app, "Welcome"));
+    assert!(shows(&app, "Live preview"));
+    assert!(shows(&app, "No account needed"));
+    assert!(shows(&app, "Explore local preview"));
+}
+
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn a_returning_login_is_the_sole_primary_and_keeps_the_other_ways_secondary() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    app.sign_in.restore_available = true;
+    assert!(shows(&app, "Welcome back"));
+    assert!(!shows(&app, "Welcome"));
+    assert!(shows(&app, "Continue with saved login"));
+    assert!(shows(&app, "Pick up where you left off, or link again."));
+    assert!(!shows(&app, "Link your Discord account with your phone."));
+    assert!(shows(&app, "Account risk"));
+    assert!(shows(
+        &app,
+        "Discord may suspend accounts that use third-party apps like Dislarp. \
+         Link at your own risk."
+    ));
+    assert!(shows(&app, "Show QR code"));
+    assert!(shows(&app, "Use a token"));
+}
+
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn a_returning_login_with_the_token_field_open_keeps_saved_login_sole() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    app.sign_in.restore_available = true;
+    app.sign_in.token_open = true;
+    assert!(shows(&app, "Continue with saved login"));
+    assert!(shows(&app, "Show QR code"));
+    assert!(shows(&app, "TOKEN"));
+    assert!(shows(&app, "Link"));
+}
+
+#[test]
+fn the_discord_link_panel_offers_one_primary_in_every_state() {
+    use crate::signin::link_layout;
+    // Fresh: the QR action is the panel's primary, the token is a fallback.
+    let fresh = link_layout(false, false);
+    assert!(fresh.code_primary && !fresh.code_fallback);
+    assert!(fresh.token_fallback && !fresh.link_primary);
+    // Returning: the saved login above the panel is the sole primary.
+    let returning = link_layout(true, false);
+    assert!(!returning.code_primary && returning.code_fallback);
+    assert!(returning.token_fallback && !returning.link_primary);
+    // Fresh with the token field open: the field's Link is the primary.
+    let token = link_layout(false, true);
+    assert!(!token.code_primary && token.code_fallback);
+    assert!(!token.token_fallback && token.link_primary);
+    // Returning with the token field open: the saved login stays sole.
+    let both = link_layout(true, true);
+    assert!(!both.code_primary && both.code_fallback);
+    assert!(!both.token_fallback && !both.link_primary);
+}
+
+#[test]
+#[cfg(not(feature = "matrix"))]
+fn a_fresh_login_welcomes_with_the_phone_subtitle_and_one_qr_action() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let app = start(&folder, false);
+    assert!(shows(&app, "Welcome"));
+    assert!(shows(&app, "Link your Discord account with your phone."));
+    assert!(!shows(&app, "Continue with saved login"));
+    assert!(shows(&app, "Show QR code"));
+    assert!(shows(&app, "Use a token"));
+}
+
+#[test]
+#[cfg(feature = "matrix")]
+fn the_matrix_form_shares_the_welcome_eyebrow_and_helper_note() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    assert!(shows(&app, "Welcome"));
+    assert!(!shows(&app, "Welcome back"));
+    assert!(shows(&app, "Sign in to Dislarp"));
+    assert!(shows(&app, "Use your existing Matrix account."));
+    assert!(shows(&app, "Sign in"));
+    assert!(!shows(&app, "Continue with saved login"));
+    assert!(!shows(&app, "or use your password"));
+    assert!(shows(
+        &app,
+        "Sign in with your Matrix password. Single sign-on isn't available yet."
+    ));
+    app.sign_in.restore_available = true;
+    assert!(shows(&app, "Welcome back"));
+    assert!(!shows(&app, "Welcome"));
+    assert!(shows(&app, "Continue with saved login"));
+    assert!(shows(&app, "or use your password"));
+    assert!(shows(&app, "Sign in"));
+    assert!(!shows(&app, "Retry saved session"));
+    assert!(shows(
+        &app,
+        "Sign in with your Matrix password. Single sign-on isn't available yet."
+    ));
 }
 
 #[test]
@@ -84,7 +208,7 @@ fn linking_shows_the_code_then_who_scanned_it() {
     use dislarp_core::{application::DiscordLink, discord_link::Progress};
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start(&folder, false);
-    // As "Show the code" starts it, without reaching Discord.
+    // As "Show QR code" starts it, without reaching Discord.
     app.client.app.state.discord_link = Some(DiscordLink::Starting);
     let _ = app.sync();
     assert!(shows(&app, "Getting a code..."));
@@ -226,4 +350,135 @@ fn the_sign_in_screen_shows_the_stock_look_whatever_the_theme() {
     });
     assert!(crate::signin::workspace(&app));
     assert_eq!(app.theme.id, "nord");
+}
+
+#[test]
+fn the_portal_fits_the_window_at_each_reviewed_size() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    for (width, height) in [(1440.0, 900.0), (1120.0, 760.0), (941.0, 1066.0)] {
+        app.shell.frame = iced::Size::new(width, height);
+        app.window = iced::Size::new(width, height);
+        for label in [
+            "Welcome",
+            "Sign in to Dislarp",
+            "Explore local preview",
+            "Built for the community",
+        ] {
+            assert!(
+                shows(&app, label),
+                "{label:?} not in view at {width}x{height}"
+            );
+        }
+        if signin::MATRIX {
+            assert!(shows(&app, "Sign in"), "Sign in at {width}x{height}");
+        } else {
+            assert!(
+                shows(&app, "Show QR code"),
+                "Show QR code at {width}x{height}"
+            );
+            assert!(
+                shows(&app, "Account risk"),
+                "Account risk at {width}x{height}"
+            );
+        }
+    }
+    // Returning adds the saved-login action above the panel: still fits.
+    app.sign_in.restore_available = true;
+    for (width, height) in [(1440.0, 900.0), (1120.0, 760.0), (941.0, 1066.0)] {
+        app.shell.frame = iced::Size::new(width, height);
+        app.window = iced::Size::new(width, height);
+        for label in [
+            "Continue with saved login",
+            "Explore local preview",
+            "Built for the community",
+        ] {
+            assert!(
+                shows(&app, label),
+                "{label:?} not in view at {width}x{height}"
+            );
+        }
+    }
+}
+
+#[test]
+fn drawing_the_screen_and_changing_state_keep_the_scene_clock() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let first = Instant::now();
+    let _ = app.update(Message::SignIn(signin::Event::Tick(first)));
+    let _ = app.update(Message::SignIn(signin::Event::Tick(
+        first + Duration::from_millis(250),
+    )));
+    let phase = app.sign_in.elapsed;
+    close(phase, 0.25);
+    // A redraw, a state change and its sync all leave the clock alone.
+    drop(app.view());
+    assert_eq!(app.sign_in.elapsed, phase);
+    app.sign_in.restore_available = true;
+    drop(app.view());
+    let _ = app.sync();
+    assert_eq!(app.sign_in.elapsed, phase);
+}
+
+fn close(actual: f32, expected: f32) {
+    assert!(
+        (actual - expected).abs() < 1e-4,
+        "{actual} is not close to {expected}"
+    );
+}
+
+/// The first tick only starts the sign-in clock; later ticks move it by
+/// the real gap, capped so a sleep or hidden window cannot jump the scene.
+#[test]
+fn the_first_tick_starts_the_sign_in_clock_and_a_long_gap_is_clamped() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    assert_eq!(app.sign_in.elapsed, 0.0);
+    assert!(app.sign_in.last_tick.is_none());
+
+    let first = Instant::now();
+    let _ = app.update(Message::SignIn(signin::Event::Tick(first)));
+    assert_eq!(app.sign_in.last_tick, Some(first));
+    assert_eq!(app.sign_in.elapsed, 0.0, "the first tick sets the clock");
+
+    let next = first + Duration::from_millis(100);
+    let _ = app.update(Message::SignIn(signin::Event::Tick(next)));
+    assert_eq!(app.sign_in.last_tick, Some(next));
+    close(app.sign_in.elapsed, 0.1);
+
+    let after_a_pause = next + Duration::from_secs(5);
+    let _ = app.update(Message::SignIn(signin::Event::Tick(after_a_pause)));
+    assert_eq!(app.sign_in.last_tick, Some(after_a_pause));
+    close(app.sign_in.elapsed, 0.1 + 0.25);
+}
+
+#[test]
+fn repeated_ticks_move_the_sign_in_scene_forward_monotonically() {
+    let folder = tempfile::tempdir_in(local()).expect("test folder");
+    let mut app = start(&folder, false);
+    let mut now = Instant::now();
+    let _ = app.update(Message::SignIn(signin::Event::Tick(now)));
+    let mut previous = app.sign_in.elapsed;
+    assert_eq!(previous, 0.0);
+
+    for _ in 0..40 {
+        now += Duration::from_millis(33);
+        let _ = app.update(Message::SignIn(signin::Event::Tick(now)));
+        assert!(
+            app.sign_in.elapsed > previous,
+            "elapsed went backwards from {previous} to {}",
+            app.sign_in.elapsed
+        );
+        previous = app.sign_in.elapsed;
+    }
+    close(previous, 40.0 * 0.033);
+}
+
+#[test]
+fn a_sign_in_tick_debugs_without_leaking_anything() {
+    let tick = signin::Event::Tick(Instant::now());
+    let printed = format!("{tick:?}");
+    assert_eq!(printed, "Tick");
+    assert!(!printed.contains("Instant"));
 }

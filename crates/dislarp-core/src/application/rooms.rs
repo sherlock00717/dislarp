@@ -486,10 +486,23 @@ impl Application {
             return vec![];
         }
         self.state.navigation = navigation;
+        // The preview has no account to restore a DM conversation from: its
+        // DM home shows the sample friends screen instead.
+        let preview_friends =
+            self.state.preview && self.state.navigation == Navigation::DirectMessages;
         // A room restored records the screen it replaces in the history, so
         // they go once it has.
-        let mut effects = self.restore_selection();
-        self.state.dm_screen = None;
+        let mut effects = if preview_friends {
+            if !self.state.nav_walking {
+                let previous = self.state.place();
+                self.state
+                    .record_visit(previous, &HistoryPlace::Dm(DmScreen::Friends));
+            }
+            self.deselect()
+        } else {
+            self.restore_selection()
+        };
+        self.state.dm_screen = preview_friends.then_some(DmScreen::Friends);
         self.state.add_friend = None;
         self.state.browse = None;
         self.state.onboarding = None;

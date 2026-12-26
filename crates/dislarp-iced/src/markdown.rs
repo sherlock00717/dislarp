@@ -1090,6 +1090,7 @@ mod tests {
             animated: false,
             usable: true,
             picture: "https://cdn.discordapp.com/emojis/42.png".into(),
+            fake: false,
         }];
         let mut body = parse(
             "so 😭 :sob: `😭` [😭](https://example.com) :pog: :nope:",
@@ -1248,6 +1249,7 @@ mod tests {
                 animated: false,
                 usable: true,
                 picture: "https://cdn/emojis/1.png".into(),
+                fake: false,
             },
             dislarp_core::chat::CustomEmoji {
                 text: ":party:".into(),
@@ -1255,6 +1257,7 @@ mod tests {
                 animated: true,
                 usable: true,
                 picture: "https://cdn/emojis/2.gif".into(),
+                fake: false,
             },
         ];
         assert_eq!(

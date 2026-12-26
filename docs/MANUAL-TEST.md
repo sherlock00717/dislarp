@@ -163,13 +163,13 @@ listed in `docs/PLUGINS-AUDIT.md`:
    link in a message and confirm the Save dialog opens and saves the file
    instead of opening the browser; also test a file attachment's **Open
    Link** action. Toggle off and compare (the link opens in the browser).
-7. **Embed More Images**: toggle on; check that BMP, ICO and CUR attachments
-   show as pictures; toggle off and confirm they do not decode. AVIF is not
-   supported yet.
+7. **Embed More Images**: toggle on; check that BMP, ICO, CUR and AVIF
+   attachments show as pictures; toggle off and confirm the extra formats do
+   not decode.
 8. **Better Chat Names**: toggle on; confirm channel names in the sidebar,
-   header, search, and channel mentions show capitalized words with spaces
-   instead of dashes/underscores; names sent to Discord stay unchanged.
-   Toggle off and compare.
+   header, search, channel mentions and the window title in a guild show
+   capitalized words with spaces instead of dashes/underscores; names sent to
+   Discord stay unchanged. Toggle off and compare.
 9. **Message Logger**: enable with consent. Send a test message, edit it,
    delete it; change each switch (`Keep deleted messages`, `Keep edit
    history`, `Collapse kept deleted messages`, `Ignore bots`, `Ignore your

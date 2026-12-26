@@ -3,7 +3,7 @@
 Work branch: `wip/all-features`.
 
 ## Working rules
-- Work in `~/dislarp`, branch `dislarp-on-0.5`. No push, no credentials, no remote touches.
+- Work in `~/dislarp`, branch `wip/all-features` (older notes mention `dislarp-on-0.5`). No push, no credentials, no remote touches.
 - Never edit `nix/flake.lock` or Skia/WebRTC pins. Keep LICENSE/copyright.
 - Icons need visual approval before install.
 - Extend existing code; keep changes to upstream (Yapfast) sidebar minimal.
@@ -17,13 +17,21 @@ Work branch: `wip/all-features`.
 - Local-only org state in `OrganizationState`.
 
 ## Current state
-- Slices 1-5,6,7-step1 done. Slice 7 batches A/B/C pending; Batch A not started.
+- Slices 1-10 and all 14 built-in plugins are in the tree; Wave A (2026-12-25) changed the default theme, background model, plugins page/settings windows, keybinds and folder sorting (see below). Older 2026-12-08 Batch A notes are historical.
 - App-wide plugin registry: `App.plugins` + `Cx.plugins`; Startup in `App::new`; Shutdown in `App::quit` (best-effort).
 - corrupt plugins.json -> defaults + .bad rename + warning.
 - Baseline cleanup done: `chore: cargo fmt` (54ebfaa2), `chore: clippy` (732520b6). fmt and clippy now pass.
-- Last full checks (2026-12-08): `scripts/check` fmt 0, doc-links 0, clippy 0, test 101 (only the known failure), build 0, smoke 0. Same with `--fast`.
+- Last full checks (2026-12-08): `scripts/check` fmt 0, doc-links 0, clippy 0, test 101 (only the known failure), build 0, smoke 0. Same with `--fast`. Newer recorded plugin counts are under Plugin status; neither set was re-run by the 2026-12-25 docs pass.
 
-## Batch A hook map (updated 2026-12-08)
+## Wave A (2026-12-25; other agents still edit source)
+
+- Themes: Catppuccin Macchiato is `theme::DEFAULT`; `yap` is out of `BUILT_IN` (27 entries) and `lookup("yap")`/an unknown id falls back to Macchiato. `find("yap")` still returns the retired Yap palette so layouts, custom themes and package variants with `base: "yap"` keep working. Appearance groups Dislarp, Catppuccin and Classic palettes; custom themes are sorted by name.
+- Background: `Prefs` keeps one source. `BackgroundType` is None/Image/Video; `background_image::exclusive` and `Prefs::normalize_background` clear the other slot (a usable video wins over an image; a disabled video is dropped for an image). Settings > Appearance chooses the type. Background video is prepared at `background_video::prepare_size` (at most 1920 px on a side and 1920×1080 pixels, aspect kept) before decode.
+- Plugins: Settings > Plugins lists built-in cards; clicking one opens its own settings window (`plugin_open`) with the Enabled switch and all its settings (BetterAnimations' per-surface switches live in Appearance); destructive actions use a confirm dialog. All 14 built-ins ship. FakeNitro now has the APNG sticker upload path (download, convert to GIF, stage as attachment; Attach Files and upload room required) and an embed-permission gate that holds the send and shows the composer notice, with a second send confirming; Translator has the engine chooser, advanced endpoint/key fields only for engines that need them, and composer/message translate buttons; GIF tiles use provider previews and provider changes invalidate cached lists/pictures; BetterAnimations has native consumers for all 14 surfaces (rail tiles, channel/chat, messages, tooltips, popouts, context menus, channel list, theme crossfade, settings, modals/backdrop, members/thread sidebars, switch cooldown).
+- Keybinds: one Default Shortcuts list over `Shortcut::ALL` with effective keys (override → legacy row → built-in default), Record/Stop, and Reset; the old separate default/shortcut lists are gone. Push-to-talk stays on Voice. Recording an override also folds/clears legacy rows and unbinds conflicts.
+- Folders: `OrganizationState::normalize` repairs order lists/dedupes on load; folder membership follows `server_order` on server moves; Sort by name (all) and per-list folders/servers/DMs buttons exist; moving a server in a folder also updates the global manual order.
+
+## Batch A hook map (updated 2026-12-08 — historical, superseded by shipped state)
 - Message row frame: `timeline/view.rs::timeline_row`. No Batch A plugin needs this.
 - Author name and tags: `message/mod.rs::author_line`. BetterChatNames (name) and StaffTag (chip after bot/OP). StaffTag DEFERRED until role data is in the app state (ChatMessage has no role ids; AppState.members has role ids but the timeline has no role->permission map).
 - Attachments: `message/mod.rs::message_content` -> `message/attachments.rs::gallery`/`file_card`/`stickers`. No Batch A plugin.
@@ -31,10 +39,41 @@ Work branch: `wip/all-features`.
 - ClearURLs (done): one helper `crates/dislarp-iced/src/plugins.rs::outgoing_text(plugins, text)`, gated on `plugins.is_enabled("clear-urls")` (off by default), applies `dislarp_core::plugins::clean_text`. Applied at: main composer send (`composer.rs::send`, before the `Action::SetDraft` dispatch), thread/aside send (`thread.rs::send_aside`, before the `Action::SetAsideDraft` dispatch), edit save (`edit.rs::save_edit`, before the `Action::SetEditText` dispatch). Replies and new-thread post bodies route through those drafts.
 - Display plugins need render-time hooks: `PluginEvent` (Startup/Shutdown/SettingsChanged) only reports lifecycle, it cannot change what is drawn.
 - GifProviderSwitcher DEFERRED to the PRIVACY slice (needs api.tenor.com / api.giphy.com search endpoints; dislarp does not use them).
-- DirectFileDownload: DEFERRED as redundant (Save button covers attachments; clicking a CDN link already opens the browser). Plugin entry marked "Not implemented" in Settings > Plugins (Plugin::implemented() returns false; UI shows a disabled label, no toggle). No downloader code written. Awaiting owner OK before any revival.
+- DirectFileDownload: DEFERRED as redundant (historical; now shipped — see Plugin status).
 
 ## Shutdown dispatch
 - Location: `App::quit()` in `crates/dislarp-iced/src/shell.rs`. Best-effort.
+
+## Plugin status (current, 2026-12-25)
+
+All 14 researched plugins are shipped, implemented and opt-in; `register_builtins`
+registers 14. Last recorded results (branch `wip/all-features`, working tree;
+reported by the implementation agents, not re-run by the docs pass, with other
+agents still editing source at the time):
+
+- `cargo test -p dislarp-core --lib`: 1216 passed, 0 failed (36 ignored).
+- `cargo test --profile fast -p dislarp-iced --lib`: 782 passed, 0 failed.
+- Workspace tests: green at last check (the earlier "2698+" total was not
+  re-recorded; re-run to confirm).
+- `cargo test -p dislarp-core --lib plugin_parity::`: 16/16 passed.
+- Manifest metadata/permissions covered by
+  `plugins::manifests_match_upstream_metadata` (SendStickers 2.3.6, Embed More
+  Images 1.14 with `Ui` only, BetterChatNames 1.9.3, StaffTag 1.7.4, ClearURLs
+  no permissions, ReadAll/BetterAnimations off by default).
+- Wave A wired FakeNitro's APNG upload conversion and the embed-permission
+  hold/notice, Translator's engine/endpoint UI and GIF preview/invalidation;
+  BetterAnimations has native consumers for all 14 surfaces. MessageLogger's unused
+  `pick`/`pick_message` helpers remain; `general.default_duration` and some
+  BetterAnimations compatibility flags are still inert.
+- `docs/PLUGINS-AUDIT.md` / `docs/PLUGIN-PARITY.md` carry the per-plugin status
+  and remaining UI/integration gaps; `NOTICE` records attribution and the
+  bundled ClearURLs Rules database.
+
+Re-run the test commands below before quoting these counts as current.
+
+The 2026-12-08 entries below (DirectFileDownload "deferred", "other 13 built-ins
+are data-only", "8 non-implemented built-ins", "dropped ReadAll/...") are
+historical and superseded by the shipped state above.
 
 ## Test commands
 ```
@@ -66,7 +105,7 @@ nix develop path:./nix --command cargo test --workspace
 ## Batch A follow-up 3 (2026-12-08)
 - Dropped ReadAllNotificationsButton and DirectFileDownload; deferred BetterChatNames and Embed More Images.
 - Startup mapping moved to pure functions `strip_tracking_from_clear_urls` / `strip_tracking_from_plugins` in crates/dislarp-iced/src/plugins.rs; App::new calls them.
-- Settings > Plugins: "Available" (toggles) then "Planned" (names only); DirectFileDownload hidden; ClearURLs in one section.
+- Settings > Plugins: "Available" (toggles) then "Planned" (names only); DirectFileDownload hidden; ClearURLs in one section. (Historical; current page uses cards and settings windows.)
 - Old Strip tracking preference ignored; plugin state decides.
 - Removed outgoing_text helper + tests; added 4 new iced plugins tests.
 
@@ -165,7 +204,7 @@ nix develop path:./nix --command cargo test --workspace
 - The `direct-file-download` plugin is now implemented (not data-only).
   `DirectFileDownloadPlugin`'s manifest has `implemented: true`;
   Settings > Plugins lists it under "Available" with a toggle
-  (`enabled_by_default: false`).
+  (`enabled_by_default: false`). (Historical; current page uses cards.)
 - New `dislarp_core::direct_file_download` module decides which links
   the plugin intercepts: the allowed hosts
   (`cdn.discordapp.com`, `media.discordapp.net`) and only openable

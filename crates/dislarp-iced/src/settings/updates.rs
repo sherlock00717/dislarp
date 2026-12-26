@@ -30,7 +30,7 @@ impl<'a> Page<'a> {
         if shown.status != UpdateStatus::Available {
             return None;
         }
-        Some(notice(self.cx.look.theme.accent, &shown.latest))
+        Some(notice(self.cx.look.theme, &shown.latest))
     }
 
     /// About's UPDATES: what the last look found, the update's progress,
@@ -205,24 +205,16 @@ impl<'a> Page<'a> {
     }
 }
 
-/// The notice's button, in the accent. Its words wrap and it grows to fit
-/// them, so a nightly's long version stays inside the sidebar.
-fn notice<'a>(accent: iced::Color, latest: &str) -> Element<'a, Message> {
-    let (rest, lit) = (
-        iced::Color { a: 0.14, ..accent },
-        iced::Color { a: 0.22, ..accent },
-    );
-    let face = iced::widget::button(
-        text(format!("Update available · {latest}"))
-            .size(13)
-            .font(crate::fonts::BOLD)
-            .color(accent)
-            .wrapping(text::Wrapping::WordOrGlyph),
+/// The notice's button: the shared primary action, with the release's tag
+/// on its own line so a long nightly version stays inside the sidebar.
+fn notice<'a>(theme: &crate::theme::Theme, latest: &str) -> Element<'a, Message> {
+    let face = action(
+        theme,
+        format!("Update available\n{latest}"),
+        Kind::Primary,
+        Some(crate::app::settings(SettingsEvent::Open(Section::About))),
     )
-    .padding([6, 12])
-    .width(Length::Fill)
-    .on_press(crate::app::settings(SettingsEvent::Open(Section::About)))
-    .style(crate::controls::lit_style(Some(rest), lit, 4.0));
+    .wide(36.0);
     container(face).padding([4, 16]).into()
 }
 
@@ -235,10 +227,11 @@ mod tests {
     use iced_test::{Simulator, selector::Candidate};
 
     /// A nightly's version is too long for the sidebar on one line: the
-    /// notice wraps it onto another and grows, rather than running off.
+    /// notice puts it on its own line, rather than running off.
     #[test]
     fn a_long_version_wraps_inside_the_sidebar() {
-        let shown = super::notice(iced::Color::WHITE, "v0.5.0-nightly.20261124.21");
+        let theme = crate::theme::Theme::new("test", true);
+        let shown = super::notice(&theme, "v0.5.0-nightly.20261124.21");
         let mut ui = Simulator::with_size(
             iced::Settings::default(),
             iced::Size::new(super::super::NAV, 400.0),

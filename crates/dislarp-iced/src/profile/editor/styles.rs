@@ -132,14 +132,22 @@ pub(super) fn customize<'a>(
         theme_cell = theme_cell.push(
             container(
                 column![
-                    crate::profile::editor::colour::theme_handle(ctx, editor, core, Pop::Top, top),
+                    crate::profile::editor::colour::theme_handle(
+                        ctx,
+                        editor,
+                        core,
+                        Pop::Top,
+                        top,
+                        ready
+                    ),
                     Space::new().height(Length::Fill),
                     crate::profile::editor::colour::theme_handle(
                         ctx,
                         editor,
                         core,
                         Pop::Bottom,
-                        bottom
+                        bottom,
+                        ready
                     ),
                 ]
                 .align_x(Alignment::Center),
@@ -205,7 +213,7 @@ pub(super) fn customize<'a>(
     })
     .height(50)
     .align_y(Alignment::Center);
-    let list = column![
+    let mut list = column![
         group("Nameplate", nameplate),
         group(
             "Avatar & Decoration",
@@ -213,13 +221,46 @@ pub(super) fn customize<'a>(
         ),
         group("Display Name Style", style),
         group("Theme & Banner", row![theme_cell, banner].spacing(8).into()),
-        group(
+    ];
+    if core.fake_theme_editable() {
+        // FakeProfileThemes: only a non-Nitro main profile sees these two
+        // colours; they are encoded into the bio with Copy 3y3, never saved
+        // as Discord theme_colors.
+        let [top, bottom] = profile
+            .theme
+            .map_or([Color::TRANSPARENT; 2], |colours| colours.map(hex));
+        let preview = cell(ctx, Space::new().into(), 64.0, Some((top, bottom)), None);
+        let handles = row![
+            crate::profile::editor::colour::theme_handle(ctx, editor, core, Pop::Top, top, ready),
+            crate::profile::editor::colour::theme_handle(
+                ctx,
+                editor,
+                core,
+                Pop::Bottom,
+                bottom,
+                ready
+            ),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let copy = controls::action(
+            theme,
+            "Copy 3y3",
+            controls::Kind::Plain,
+            Some(message(Event::Copy3y3)),
+        );
+        list = list.push(group(
+            "Fake Profile Theme",
+            column![preview, handles, copy].spacing(8).into(),
+        ));
+    }
+    let list = list
+        .push(group(
             "Profile Effect & Frame",
-            row![effect, frame].spacing(8).into()
-        ),
-    ]
-    .spacing(16)
-    .padding(16);
+            row![effect, frame].spacing(8).into(),
+        ))
+        .spacing(16)
+        .padding(16);
     let panel = theme.panel;
     container(column![
         head,

@@ -99,7 +99,10 @@ impl Grid {
 }
 
 fn thumbnail(root: &Path, target: IconTarget, icon: &IconChoice) -> Option<image::Handle> {
-    let (mut pixels, width, height) = desktop::desktop().icon_preview(root, target, icon)?;
+    // Twice the 48 px tile, for crisp drawing on 2x displays without
+    // rasterising the artwork at full preview size for every grid tile.
+    let (mut pixels, width, height) =
+        desktop::desktop().icon_preview(root, target, icon, PREVIEW * 2)?;
     crate::paint::to_native(&mut pixels);
     Some(image::Handle::from_rgba(width, height, pixels))
 }
@@ -236,7 +239,7 @@ impl<'a> Page<'a> {
             ));
         }
         parts.push(form::rule(theme));
-        column(parts).spacing(16).width(Length::Fill).into()
+        column(parts).spacing(form::GAP).width(Length::Fill).into()
     }
 
     fn icon_picker(

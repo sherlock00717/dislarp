@@ -183,6 +183,20 @@ impl App {
         }
         // With the window closed to the tray, nothing shows.
         let shown = self.shell.window.is_some();
+        // The sign-in artwork animates while the sign-in screen shows and
+        // motion is allowed; the pace freezes it under reduced motion.
+        if shown && !crate::signin::workspace(self) && !self.sign_in.starting {
+            let pace = self.ctx().pace;
+            if pace.runs() {
+                // 60 fps keeps the slow drift and sheen fluid on the CPU
+                // renderer now that the sign-in artwork's frame cost is
+                // under the 16.7 ms budget; Slow caps it to 15 fps.
+                let every = Duration::from_micros(1_000_000 / pace.cap_fps(60).max(1));
+                subscriptions.push(iced::time::every(every).map(|_| {
+                    Message::SignIn(crate::signin::Event::Tick(std::time::Instant::now()))
+                }));
+            }
+        }
         // Settings: the push-to-talk key while it's recorded.
         if self.recording_keybind() {
             subscriptions.push(crate::settings::keybinds::record_keys());

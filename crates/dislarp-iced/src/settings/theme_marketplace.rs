@@ -192,7 +192,7 @@ pub enum Event {
 }
 
 impl Marketplace {
-    /// The stock Bonfire look while the protected install review is open.
+    /// The stock default look while the protected install review is open.
     /// Settings exposes this as its preview so the whole window, not merely
     /// the review card, gives up the untrusted theme's styling.
     pub fn protected_theme(&self) -> Option<&crate::theme::Theme> {

@@ -315,7 +315,13 @@ fn detail_line<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let state = ctx.state;
     let voice = &state.voice;
-    let name = dislarp_core::chat_names::display(&voice.name);
+    let name = state
+        .voice
+        .room
+        .as_ref()
+        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
+        .map(|room| dislarp_core::chat_names::display_for_room(room, &voice.name))
+        .unwrap_or(std::borrow::Cow::Borrowed(voice.name.as_str()));
     let detail = if state.preview {
         format!("{name} · Sample")
     } else if voice.end_to_end {
@@ -382,7 +388,14 @@ fn sharing_line<'a>(
             .into()
     };
     let watchers = sharing.viewers.len();
-    let name = dislarp_core::chat_names::display(&voice.name);
+    let name = ctx
+        .state
+        .voice
+        .room
+        .as_ref()
+        .and_then(|id| ctx.state.rooms.iter().find(|room| &room.id == id))
+        .map(|room| dislarp_core::chat_names::display_for_room(room, &voice.name))
+        .unwrap_or(std::borrow::Cow::Borrowed(voice.name.as_str()));
     let words = if !live {
         super::stage::share_status(voice).to_owned()
     } else if watchers > 0 {

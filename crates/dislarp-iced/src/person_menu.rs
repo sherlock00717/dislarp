@@ -8,7 +8,10 @@
 //! them to, how long to mute their DM, and the apps' user commands to run
 //! on them.
 
-use std::borrow::Cow;
+use std::{
+    borrow::Cow,
+    time::{Duration, Instant},
+};
 
 use dislarp_core::application::{
     Action, AppState, BAN_HISTORY, CommandTarget, MenuChoice, OwnershipInput, PersonAsk,
@@ -46,6 +49,8 @@ pub enum Event {
     Tick,
     Answer,
     Close,
+    /// The closing reveal finished; the core's dialog can go.
+    FinishClose,
 }
 
 /// The dialog's own state: what's typed, and Don't ask again.
@@ -55,6 +60,9 @@ pub struct Dialog {
     pub ticked: bool,
     /// The core's text it was filled from, so it fills once it comes.
     pub filled: bool,
+    /// When the dialog began its closing reveal and how long it takes,
+    /// while it is still drawn.
+    pub closing: Option<(Instant, Duration)>,
 }
 
 /// Opens `user`'s menu at `at`, said to come from `location`.
@@ -112,6 +120,23 @@ pub fn open_person_menu(
             row
         })
         .collect();
+    let mut rows = rows;
+    // The Message Logger's Clear Message Log, in the DM with them.
+    if let Some(room) = state
+        .rooms
+        .iter()
+        .find(|room| room.direct && room.person.as_deref() == Some(user))
+        && dislarp_core::discord::parse_room(&room.id)
+            .map(|(_, channel)| dislarp_core::message_logger::channel_has_history(channel))
+            .unwrap_or(false)
+    {
+        rows.push(MenuRow {
+            icon: Some(Icon::History),
+            danger: true,
+            separated: true,
+            ..MenuRow::plain(MenuAct::ClearUserLog, "Clear Message Log")
+        });
+    }
     if rows.is_empty() {
         return Task::none();
     }
@@ -286,6 +311,7 @@ impl Dialog {
         let Some(dialog) = &state.person_dialog else {
             return Task::none();
         };
+        self.closing = None;
         self.filled = dialog.text.is_some();
         self.text = dialog.text.clone().unwrap_or_default();
         self.ticked = false;
@@ -298,6 +324,23 @@ impl Dialog {
 
     /// What's done in the person dialog.
     pub fn update(&mut self, event: Event, cx: &mut Cx<'_>) -> Task<Message> {
+        if matches!(event, Event::FinishClose) {
+            let Some((started, duration)) = self.closing else {
+                return Task::none();
+            };
+            if started.elapsed() < duration.saturating_sub(Duration::from_millis(8)) {
+                return Task::none();
+            }
+            self.closing = None;
+            if cx.state().person_dialog.is_some() {
+                cx.dispatch(Action::ClosePersonDialog);
+            }
+            cx.request(Request::Focus(Focus::Default));
+            return Task::none();
+        }
+        if self.closing.is_some() {
+            return Task::none();
+        }
         match event {
             Event::Text(text) => self.text = text,
             Event::Choose(index) => cx.dispatch(Action::ChoosePersonOption(index)),
@@ -316,7 +359,20 @@ impl Dialog {
                 let text = std::mem::take(&mut self.text);
                 cx.dispatch(Action::AnswerPerson(text));
             }
-            Event::Close => cx.dispatch(Action::ClosePersonDialog),
+            Event::Close => {
+                if let Some(spec) =
+                    crate::app::layers::dialog_spec(cx.layout.reduced_motion(), cx.theme.chat)
+                    && cx.state().person_dialog.is_some()
+                {
+                    self.closing = Some((Instant::now(), spec.exit_duration));
+                    return crate::after(
+                        spec.exit_duration.saturating_add(Duration::from_millis(20)),
+                        Message::Person(Event::FinishClose),
+                    );
+                }
+                cx.dispatch(Action::ClosePersonDialog);
+            }
+            Event::FinishClose => {}
         }
         if cx.state().person_dialog.is_none() {
             cx.request(Request::Focus(Focus::Default));
@@ -347,6 +403,9 @@ impl Dialog {
         cx: &mut Cx<'_>,
     ) -> Task<Message> {
         use iced::keyboard::key::Named;
+        if self.closing.is_some() {
+            return Task::none();
+        }
         match named {
             Some(Named::Escape) => self.update(Event::Close, cx),
             Some(Named::Enter) => self.update(Event::Answer, cx),
@@ -449,7 +508,20 @@ impl<'a> View<'a> {
             ]
             .spacing(8),
         );
-        Some(dialog_frame(theme, body.into(), close))
+        let closing = self.s.closing.is_some();
+        let view: Element<'a, Message> = dialog_frame(theme, body.into(), close).into();
+        match crate::app::layers::dialog_spec(
+            self.cx.layout.reduced_motion(),
+            self.cx.look.theme.chat,
+        ) {
+            Some(spec) => Some(crate::widgets::reveal_gone(
+                view,
+                !closing,
+                spec,
+                Message::Person(Event::FinishClose),
+            )),
+            None => Some(view),
+        }
     }
 
     /// One of a timeout's or a ban's choices, ticked when chosen.

@@ -6,18 +6,46 @@
 //! step before install, and are limited to theme/keybind content (Ui
 //! permission) only.
 
-use dislarp_core::plugins::{MAX_PACK_BYTES, PluginClass, register_builtins, sanitize_field};
+mod better_animations;
+mod better_chat_names;
+mod clear_urls;
+mod direct_file_download;
+mod embed_more_images;
+mod fake_nitro;
+mod fake_profile_themes;
+mod gif_provider;
+mod message_logger;
+mod read_all_notifications;
+mod send_stickers;
+mod staff_tag;
+mod translator;
+mod voice_messages;
+
+use dislarp_core::plugins::{
+    MAX_PACK_BYTES, PluginClass, PluginManifest, PluginPermission, register_builtins,
+    sanitize_field,
+};
 use iced::{
-    Element, Task,
-    widget::{button, column, row, text, text_input},
+    Alignment, Element, Length, Task,
+    widget::{Space, button, column, container, row, text, text_input},
 };
 
-use super::{Event as SettingsEvent, Page, Settings};
+use super::{Event as SettingsEvent, Page, PluginConfirm, Settings};
 use crate::{
     app::Message,
+    controls,
     ctx::Cx,
+    fonts::BOLD,
     form::{self, switch},
+    theme::Theme,
 };
+
+/// Discord's media proxy sizes, labelled as the FakeNitro size pickers show
+/// them. Order matches `fake_nitro::MEDIA_SIZES`.
+const FAKE_NITRO_SIZE_LABELS: [&str; 11] = [
+    "16 px", "32 px", "48 px", "56 px", "64 px", "96 px", "128 px", "160 px", "256 px", "512 px",
+    "1024 px",
+];
 
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -32,10 +60,18 @@ pub enum Event {
     MessageLoggerList(String, String),
     /// Clear the Message Logger's kept messages.
     ClearMessageLogger,
+    /// Clear one channel's log entries, by channel id.
+    ClearLoggerChannel(String),
+    /// Clear one message's history, by message id.
+    ClearLoggerMessage(String),
+    /// The id typed into the Message Logger's clear draft.
+    LoggerClearDraft(String, String),
     /// A Translator settings field changed.
     TranslatorField(String, String),
     /// The text typed into Translator's explicit translate box.
     TranslatorInput(String),
+    /// Copy the last translation to the clipboard.
+    TranslatorCopyResult,
     /// Translate the typed text now (the person pressed Translate).
     TranslateSubmit,
     /// The result of a translation request.
@@ -49,14 +85,20 @@ pub enum Event {
     AddTranslatorChannel,
     /// Remove a channel's saved languages, by channel id.
     RemoveTranslatorChannel(String),
+    /// Remove a server's saved languages, by guild id.
+    RemoveTranslatorServer(String),
     ToggleTranslatorAuto(String, bool),
-    /// Choose the GIF Provider Switcher's provider ("discord", "tenor" or
-    /// "giphy").
+    /// Open/close a plugin's advanced settings disclosure.
+    TogglePluginAdvanced(String),
+    /// Choose the GIF Provider Switcher's provider ("discord"/"klipy",
+    /// "tenor" or "giphy").
     GifProviderUse(String),
     /// A GIF Provider Switcher settings field changed.
     GifProviderField(String, String),
     /// Clear the saved GIF Provider Switcher key, choice and timeout.
     ClearGifProvider,
+    /// A Voice Messages microphone setting changed.
+    VoiceMessagesSetting(String, bool),
     /// Voice Messages maximum length field changed.
     VoiceMessageMaxDuration(String),
     /// Clear the saved Voice Messages settings.
@@ -64,6 +106,25 @@ pub enum Event {
     MessageLoggerSetting(String, bool),
     SendStickersAsLinksSetting(String, bool),
     SendStickersAsLinksStickerSize(u32),
+    /// A plugin sub-setting changed: (plugin id, field, value). Values are
+    /// "true"/"false", a number, or text, depending on the field.
+    PluginSetting(String, String, String),
+    /// The answer to a destructive action's confirmation dialog.
+    ConfirmPlugin(PluginConfirm),
+    CancelPluginConfirm,
+    /// Open a plugin's own settings window, by plugin id.
+    OpenPlugin(String),
+    /// Close the plugin settings window.
+    ClosePlugin,
+    /// A Fake Profile Themes color field changed ("primary" or "accent").
+    FakeThemeColour(String, String),
+    /// Open or close a Fake Profile Themes color's picker ("primary",
+    /// "accent", or none to close).
+    FakeThemePicker(Option<String>),
+    /// A color chosen on the open Fake Profile Themes picker's pad.
+    FakeThemeHsv(crate::widgets::Hsv),
+    /// Copy the local Fake Profile Themes colors as 3y3 text.
+    FakeThemeCopy,
     ImportFile,
     FileChosen(Option<String>),
     ImportPath(String),
@@ -85,6 +146,18 @@ pub enum Event {
     RemovePack(String),
 }
 
+/// Tell every core module that reads plugin state what the registry now
+/// says, so a toggle (and its consent answer) applies immediately rather
+/// than only after a restart.
+fn sync_plugin_hooks(cx: &mut Cx<'_>) {
+    crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
+    crate::plugins::fake_nitro_from_plugins(cx.plugins);
+    crate::plugins::translator_from_plugins(cx.plugins);
+    crate::plugins::gif_provider_from_plugins(cx.plugins);
+    crate::plugins::voice_messages_from_plugins(cx.plugins);
+    crate::plugins::display_plugins_from_registry(cx.plugins);
+}
+
 /// A Message Logger switch's new value, as the settings to set.
 fn message_logger_setting(
     setting: &str,
@@ -97,9 +170,56 @@ fn message_logger_setting(
         "collapse" => settings.collapse = on,
         "ignore_bots" => settings.ignore_bots = on,
         "ignore_own" => settings.ignore_own = on,
+        "delete_style" => {
+            settings.delete_style = if on {
+                dislarp_core::message_logger::DeleteStyle::Overlay
+            } else {
+                dislarp_core::message_logger::DeleteStyle::Text
+            }
+        }
+        "inline_edits" => settings.inline_edits = on,
+        "log_deleted_attachments" => settings.log_deleted_attachments = on,
         _ => return None,
     }
     Some(settings)
+}
+
+/// Apply one Better Animations general setting. Per-surface animation packs
+/// are managed by the animation packs and Settings → Appearance.
+fn set_better_animations_field(
+    settings: &mut dislarp_core::better_animations::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    let on = bool_value(value).unwrap_or(false);
+    match field {
+        "quick_preview" => settings.general.quick_preview = on,
+        "disable_hints" => settings.general.disable_hints = on,
+        "prioritize_animation_smoothness" => settings.general.prioritize_animation_smoothness = on,
+        "cache_user_settings_sections" => settings.general.cache_user_settings_sections = on,
+        "preload_layers" => settings.general.preload_layers = on,
+        "suppress_errors" => {
+            settings.general.suppress_errors = match value.trim() {
+                "animation" => dislarp_core::better_animations::SuppressErrors::Animation,
+                "all" => dislarp_core::better_animations::SuppressErrors::All,
+                _ => dislarp_core::better_animations::SuppressErrors::Nothing,
+            }
+        }
+        "switch_cooldown_duration" => {
+            settings.general.switch_cooldown_duration = value
+                .trim()
+                .parse::<u16>()
+                .unwrap_or(dislarp_core::better_animations::DEFAULT_SWITCH_COOLDOWN_MS)
+        }
+        "default_duration" => {
+            settings.general.default_duration = value
+                .trim()
+                .parse::<u16>()
+                .unwrap_or(dislarp_core::better_animations::DEFAULT_DURATION)
+        }
+        _ => return false,
+    }
+    true
 }
 
 /// A Send Stickers As Links switch's new value, as the settings to set.
@@ -118,6 +238,218 @@ fn send_stickers_as_links_setting(
     Some(settings)
 }
 
+/// A Voice Messages microphone setting, as the settings to set.
+fn voice_messages_setting(
+    setting: &str,
+    on: bool,
+) -> Option<dislarp_core::voice_messages::Settings> {
+    let mut settings = dislarp_core::voice_messages::settings();
+    match setting {
+        "noise_suppression" => settings.noise_suppression = on,
+        "echo_cancellation" => settings.echo_cancellation = on,
+        _ => return None,
+    }
+    Some(settings)
+}
+
+fn bool_value(value: &str) -> Option<bool> {
+    match value.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn set_fake_nitro_field(
+    settings: &mut dislarp_core::plugins::fake_nitro::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    match field {
+        "enable_emoji_bypass" => match bool_value(value) {
+            Some(on) => settings.enable_emoji_bypass = on,
+            None => return false,
+        },
+        "emoji_size" => match value.trim().parse::<u32>() {
+            Ok(size) => settings.emoji_size = size,
+            Err(_) => return false,
+        },
+        "transform_emojis" => match bool_value(value) {
+            Some(on) => settings.transform_emojis = on,
+            None => return false,
+        },
+        "enable_sticker_bypass" => match bool_value(value) {
+            Some(on) => settings.enable_sticker_bypass = on,
+            None => return false,
+        },
+        "sticker_size" => match value.trim().parse::<u32>() {
+            Ok(size) => settings.sticker_size = size,
+            Err(_) => return false,
+        },
+        "transform_stickers" => match bool_value(value) {
+            Some(on) => settings.transform_stickers = on,
+            None => return false,
+        },
+        "transform_compound_sentence" => match bool_value(value) {
+            Some(on) => settings.transform_compound_sentence = on,
+            None => return false,
+        },
+        "enable_stream_quality_bypass" => match bool_value(value) {
+            Some(on) => settings.enable_stream_quality_bypass = on,
+            None => return false,
+        },
+        "use_hyper_links" => match bool_value(value) {
+            Some(on) => settings.use_hyper_links = on,
+            None => return false,
+        },
+        "hyper_link_text" => settings.hyper_link_text = value.to_string(),
+        "disable_embed_permission_check" => match bool_value(value) {
+            Some(on) => settings.disable_embed_permission_check = on,
+            None => return false,
+        },
+        _ => return false,
+    }
+    true
+}
+
+fn set_fake_profile_themes_field(
+    settings: &mut dislarp_core::plugins::fake_profile_themes::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    match field {
+        "nitro_first" => settings.nitro_first = bool_value(value).unwrap_or(false),
+        _ => return false,
+    }
+    true
+}
+
+fn set_chat_names_field(
+    settings: &mut dislarp_core::chat_names::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    match field {
+        "capitalise" => settings.capitalise = bool_value(value).unwrap_or(false),
+        "remove_dashes" => settings.remove_dashes = bool_value(value).unwrap_or(false),
+        "remove_emojis" => settings.remove_emojis = bool_value(value).unwrap_or(false),
+        "patch_unrestricted" => settings.patch_unrestricted = bool_value(value).unwrap_or(false),
+        "capital_overrides" => settings.capital_overrides = value.to_string(),
+        _ => return false,
+    }
+    true
+}
+
+fn set_staff_tag_field(
+    settings: &mut dislarp_core::staff_tag::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    let (section, rest) = field.split_once('.').unwrap_or((field, ""));
+    let on = bool_value(value).unwrap_or(false);
+    match (section, rest) {
+        ("general", "use_crown") => settings.general.use_crown = on,
+        ("general", "use_role_color") => settings.general.use_role_color = on,
+        ("general", "use_black_font") => settings.general.use_black_font = on,
+        ("general", "ignore_bots") => settings.general.ignore_bots = on,
+        ("general", "ignore_myself") => settings.general.ignore_myself = on,
+        ("tag_types", "owners") => settings.tag_types.owners = on,
+        ("tag_types", "group_owners") => settings.tag_types.group_owners = on,
+        ("tag_types", "thread_creators") => settings.tag_types.thread_creators = on,
+        ("tag_types", "forum_creators") => settings.tag_types.forum_creators = on,
+        ("tag_types", "admins") => settings.tag_types.admins = on,
+        ("tag_types", "management_g") => settings.tag_types.management_g = on,
+        ("tag_types", "management_c") => settings.tag_types.management_c = on,
+        ("tag_types", "management_t") => settings.tag_types.management_t = on,
+        ("tag_types", "management_e") => settings.tag_types.management_e = on,
+        ("tag_types", "management_r") => settings.tag_types.management_r = on,
+        ("tag_types", "management_u") => settings.tag_types.management_u = on,
+        ("tag_types", "management_v") => settings.tag_types.management_v = on,
+        ("tag_types", "management_m") => settings.tag_types.management_m = on,
+        ("tag_places", "chat") => settings.tag_places.chat = on,
+        ("tag_places", "member_list") => settings.tag_places.member_list = on,
+        ("tag_places", "voice_list") => settings.tag_places.voice_list = on,
+        ("tag_places", "user_popout") => settings.tag_places.user_popout = on,
+        ("tag_places", "user_profile") => settings.tag_places.user_profile = on,
+        ("custom_titles", "owner") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::Owner)
+                .unwrap() = value.to_string()
+        }
+        ("custom_titles", "group_owner") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::GroupOwner)
+                .unwrap() = value.to_string()
+        }
+        ("custom_titles", "forum_creator") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::ForumCreator)
+                .unwrap() = value.to_string()
+        }
+        ("custom_titles", "thread_creator") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::ThreadCreator)
+                .unwrap() = value.to_string()
+        }
+        ("custom_titles", "admin") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::Admin)
+                .unwrap() = value.to_string()
+        }
+        ("custom_titles", "management") => {
+            *settings
+                .custom_titles
+                .get_mut(dislarp_core::staff_tag::TagType::Management)
+                .unwrap() = value.to_string()
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn set_read_all_field(
+    settings: &mut dislarp_core::read_all_notifications::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    match field {
+        "add_clear_button" => settings.add_clear_button = bool_value(value).unwrap_or(false),
+        "confirm_clear" => settings.confirm_clear = bool_value(value).unwrap_or(false),
+        "batch_guilds" => settings.batch_guilds = bool_value(value).unwrap_or(false),
+        "batch_muted" => settings.batch_muted = bool_value(value).unwrap_or(false),
+        "batch_dms" => settings.batch_dms = bool_value(value).unwrap_or(false),
+        "blacklist" => {
+            settings.blacklist = value
+                .split(',')
+                .map(str::trim)
+                .filter(|entry| !entry.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn set_extra_images_field(
+    settings: &mut dislarp_core::extra_images::Settings,
+    field: &str,
+    value: &str,
+) -> bool {
+    match field {
+        "enable_format_extension" => {
+            settings.enable_format_extension = bool_value(value).unwrap_or(false)
+        }
+        _ => return false,
+    }
+    true
+}
+
 impl Settings {
     pub(in crate::settings) fn plugins_event(
         &mut self,
@@ -132,7 +464,19 @@ impl Settings {
         match event {
             Event::Toggle(id, on) => {
                 // A Risky plugin needs the warning dialog first: never enable
-                // it silently. Its answer acknowledges, then enables.
+                // it silently. Its answer acknowledges, then enables. A
+                // Privacy plugin asks what it keeps first; the answer applies
+                // the plugin and its action (ClearURLs turns tracking
+                // stripping on) together.
+                if id == "clear-urls" && !on {
+                    // Turning Clear URLs off must reach the app immediately;
+                    // the privacy guard below is only for enabling.
+                    let _ = cx.plugins.disable("clear-urls");
+                    cx.dispatch(dislarp_core::application::Action::StripTracking(false));
+                    sync_plugin_hooks(cx);
+                    cx.touch();
+                    return Task::none();
+                }
                 if on {
                     let class = cx
                         .plugins
@@ -151,42 +495,72 @@ impl Settings {
                         return Task::none();
                     }
                 }
-                if id == "clear-urls" {
-                    cx.dispatch(dislarp_core::application::Action::StripTracking(on));
-                }
-                if on {
-                    if let Err(e) = cx.plugins.enable(&id) {
-                        tracing::warn!(%e, plugin = %id, "plugin enable failed");
-                        self.plugin_import_error = Some(e);
+                let changed = if on {
+                    cx.plugins.enable(&id)
+                } else {
+                    cx.plugins.disable(&id)
+                };
+                match changed {
+                    Ok(()) => {
+                        if id == "clear-urls" {
+                            cx.dispatch(dislarp_core::application::Action::StripTracking(on));
+                        }
+                        sync_plugin_hooks(cx);
+                        if id == "message-logger" {
+                            let mut settings = dislarp_core::message_logger::settings();
+                            settings.on = on;
+                            dislarp_core::message_logger::set(settings.clone());
+                            cx.layout.message_logger = Some(settings.clone());
+                            cx.keep("message_logger", &settings);
+                        }
+                        if id == "voice-messages" {
+                            let settings = dislarp_core::voice_messages::settings();
+                            cx.layout.voice_messages = Some(settings.clone());
+                            cx.keep("voice_messages", &settings);
+                        }
+                        if id == "better-animations" {
+                            let settings = dislarp_core::better_animations::settings();
+                            cx.layout.better_animations = Some(settings.clone());
+                            cx.keep("better_animations", &settings);
+                        }
+                        if on {
+                            self.clear_plugin_note(&id);
+                        }
                     }
-                } else if let Err(e) = cx.plugins.disable(&id) {
-                    tracing::warn!(%e, plugin = %id, "plugin disable failed");
-                }
-                crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
-                crate::plugins::translator_from_plugins(cx.plugins);
-                crate::plugins::gif_provider_from_plugins(cx.plugins);
-                crate::plugins::voice_messages_from_plugins(cx.plugins);
-                crate::plugins::display_plugins_from_registry(cx.plugins);
-                if id == "message-logger" {
-                    let settings = dislarp_core::message_logger::settings();
-                    cx.layout.message_logger = Some(settings.clone());
-                    cx.keep("message_logger", &settings);
+                    Err(error) => {
+                        tracing::warn!(%error, plugin = %id, "plugin enable failed");
+                        self.plugin_import_error = Some(error);
+                    }
                 }
             }
             Event::PrivacyConfirm => {
                 if let Some(id) = self.plugin_privacy_pending.take() {
-                    if let Err(e) = cx.plugins.enable(&id) {
-                        tracing::warn!(%e, plugin = %id, "plugin enable failed");
-                        self.plugin_import_error = Some(e);
-                    } else {
-                        self.plugin_import_error = None;
-                        crate::plugins::translator_from_plugins(cx.plugins);
-                        crate::plugins::gif_provider_from_plugins(cx.plugins);
-                        crate::plugins::voice_messages_from_plugins(cx.plugins);
-                        if id == "message-logger" {
-                            let settings = dislarp_core::message_logger::settings();
-                            cx.layout.message_logger = Some(settings.clone());
-                            cx.keep("message_logger", &settings);
+                    match cx.plugins.enable(&id) {
+                        Ok(()) => {
+                            // Enabling a privacy plugin is consent to what it
+                            // does; ClearURLs' action must be applied now, not
+                            // only on the next restart.
+                            if id == "clear-urls" {
+                                cx.dispatch(dislarp_core::application::Action::StripTracking(true));
+                            }
+                            sync_plugin_hooks(cx);
+                            if id == "message-logger" {
+                                let mut settings = dislarp_core::message_logger::settings();
+                                settings.on = true;
+                                dislarp_core::message_logger::set(settings.clone());
+                                cx.layout.message_logger = Some(settings.clone());
+                                cx.keep("message_logger", &settings);
+                            }
+                            if id == "voice-messages" {
+                                let settings = dislarp_core::voice_messages::settings();
+                                cx.layout.voice_messages = Some(settings.clone());
+                                cx.keep("voice_messages", &settings);
+                            }
+                            self.plugin_import_error = None;
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, plugin = %id, "plugin enable failed");
+                            self.plugin_import_error = Some(error);
                         }
                     }
                 }
@@ -196,14 +570,18 @@ impl Settings {
             }
             Event::RiskyConfirm => {
                 if let Some(id) = self.plugin_risky_pending.take() {
-                    if let Err(e) = cx.plugins.acknowledge_risky(&id) {
-                        self.plugin_import_error = Some(e);
-                    } else if let Err(e) = cx.plugins.enable(&id) {
-                        tracing::warn!(%e, plugin = %id, "plugin enable failed");
-                        self.plugin_import_error = Some(e);
-                    } else {
-                        self.plugin_import_error = None;
-                        crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
+                    match cx.plugins.acknowledge_risky(&id) {
+                        Ok(()) => match cx.plugins.enable(&id) {
+                            Ok(()) => {
+                                sync_plugin_hooks(cx);
+                                self.plugin_import_error = None;
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, plugin = %id, "plugin enable failed");
+                                self.plugin_import_error = Some(error);
+                            }
+                        },
+                        Err(error) => self.plugin_import_error = Some(error),
                     }
                 }
             }
@@ -231,16 +609,101 @@ impl Settings {
                 cx.keep("message_logger", &settings);
             }
             Event::ClearMessageLogger => {
-                dislarp_core::message_logger::clear();
-                self.plugin_note = Some("Cleared the Message Logger's kept messages.".to_string());
+                self.plugin_confirm = Some(PluginConfirm::ClearMessageLogger);
+                self.set_plugin_note(
+                    "message-logger",
+                    "Clearing the Message Logger deletes the messages it keeps. This cannot be undone.",
+                );
+                cx.touch();
+            }
+            Event::ClearLoggerChannel(channel) => {
+                if channel.trim().is_empty() {
+                    self.set_plugin_note(
+                        "message-logger",
+                        "Type a channel ID first. Right-click a channel → Copy ID.",
+                    );
+                    cx.touch();
+                    return Task::none();
+                }
+                self.plugin_confirm = Some(PluginConfirm::ClearLoggerChannel(channel.clone()));
+                self.set_plugin_note(
+                    "message-logger",
+                    format!("Clearing the log for channel {channel} deletes its kept messages and edits. This cannot be undone."),
+                );
+                cx.touch();
+            }
+            Event::ClearLoggerMessage(item) => {
+                if item.trim().is_empty() {
+                    self.set_plugin_note(
+                        "message-logger",
+                        "Type a message ID first. Right-click a message → Copy ID.",
+                    );
+                    cx.touch();
+                    return Task::none();
+                }
+                self.plugin_confirm = Some(PluginConfirm::ClearLoggerMessage(item.clone()));
+                self.set_plugin_note(
+                    "message-logger",
+                    format!("Clearing message {item}'s history deletes its kept edits and deleted attachments. This cannot be undone."),
+                );
+                cx.touch();
+            }
+            Event::LoggerClearDraft(which, value) => {
+                match which.as_str() {
+                    "channel" => self.logger_clear_channel = value,
+                    "message" => self.logger_clear_message = value,
+                    _ => {}
+                }
+                cx.touch();
             }
             Event::TranslatorField(which, value) => {
                 let mut settings = dislarp_core::translator::settings();
                 match which.as_str() {
                     "endpoint" => settings.endpoint = value.trim().to_string(),
                     "api_key" => settings.api_key = value.trim().to_string(),
+                    "region" => settings.region = value.trim().to_string(),
+                    "deepl_paid" => settings.deepl_paid = value.trim() == "true",
+                    "openai_model" => settings.openai_model = value.trim().to_string(),
                     "source" => settings.source_language = value.trim().to_string(),
                     "target" => settings.target_language = value.trim().to_string(),
+                    "engine" => match dislarp_core::translator::Engine::from_id(&value) {
+                        Some(engine) => settings.engine = engine,
+                        None => return Task::none(),
+                    },
+                    "backup" => {
+                        settings.backup_engine =
+                            if value.trim() == "----" || value.trim().is_empty() {
+                                None
+                            } else {
+                                match dislarp_core::translator::Engine::from_id(&value) {
+                                    Some(engine) => Some(engine),
+                                    None => return Task::none(),
+                                }
+                            };
+                    }
+                    "prefixes" => {
+                        settings.prefixes = dislarp_core::translator::parse_prefix_list(&value);
+                    }
+                    "exceptions" => {
+                        settings.exceptions = value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|entry| !entry.is_empty())
+                            .map(str::to_owned)
+                            .collect();
+                    }
+                    "send_original" => settings.send_original = value.trim() == "true",
+                    "show_original" => settings.show_original = value.trim() == "true",
+                    "use_spoiler_in_original" => {
+                        settings.use_spoiler_in_original = value.trim() == "true";
+                    }
+                    "use_per_chat" => settings.use_per_chat = value.trim() == "true",
+                    "add_translate_button" => {
+                        settings.add_translate_button = value.trim() == "true"
+                    }
+                    "add_quick_translate_button" => {
+                        settings.add_quick_translate_button = value.trim() == "true"
+                    }
                     "timeout" => match value.trim().parse::<u64>() {
                         Ok(seconds)
                             if (dislarp_core::translator::MIN_TIMEOUT_SECS
@@ -250,11 +713,14 @@ impl Settings {
                             settings.timeout_secs = seconds;
                         }
                         _ => {
-                            self.plugin_note = Some(format!(
-                                "Timeout must be between {} and {} seconds.",
-                                dislarp_core::translator::MIN_TIMEOUT_SECS,
-                                dislarp_core::translator::MAX_TIMEOUT_SECS
-                            ));
+                            self.set_plugin_note(
+                                "translator",
+                                format!(
+                                    "Timeout must be between {} and {} seconds.",
+                                    dislarp_core::translator::MIN_TIMEOUT_SECS,
+                                    dislarp_core::translator::MAX_TIMEOUT_SECS
+                                ),
+                            );
                             cx.touch();
                             return Task::none();
                         }
@@ -268,11 +734,14 @@ impl Settings {
                             settings.max_chars = chars;
                         }
                         _ => {
-                            self.plugin_note = Some(format!(
-                                "Maximum text length must be between {} and {} characters.",
-                                dislarp_core::translator::MIN_MAX_CHARS,
-                                dislarp_core::translator::MAX_MAX_CHARS
-                            ));
+                            self.set_plugin_note(
+                                "translator",
+                                format!(
+                                    "Maximum text length must be between {} and {} characters.",
+                                    dislarp_core::translator::MIN_MAX_CHARS,
+                                    dislarp_core::translator::MAX_MAX_CHARS
+                                ),
+                            );
                             cx.touch();
                             return Task::none();
                         }
@@ -282,12 +751,17 @@ impl Settings {
                 dislarp_core::translator::set(settings.clone());
                 cx.layout.translator = Some(settings.clone());
                 cx.keep("translator", &settings);
-                self.plugin_note = None;
+                self.clear_plugin_note("translator");
             }
             Event::TranslatorInput(value) => {
                 self.plugin_translate_input = value;
             }
             Event::TranslateSubmit => {
+                if self.plugin_translate_input.trim().is_empty() {
+                    self.plugin_translate_error = Some("Type some text to translate.".to_string());
+                    cx.touch();
+                    return Task::none();
+                }
                 // Consent comes first: the translate box and the message
                 // menu's Translate row only show while the plugin is on,
                 // but a stale action must not send text either.
@@ -315,52 +789,81 @@ impl Settings {
                     },
                 );
             }
-            Event::TranslateDone(result) => match result {
-                Ok(translated) => {
-                    self.plugin_translate_result = Some(translated);
-                    self.plugin_translate_error = None;
+            Event::TranslatorCopyResult => {
+                if let Some(result) = &self.plugin_translate_result {
+                    return iced::clipboard::write(result.clone());
                 }
-                Err(error) => {
-                    self.plugin_translate_result = None;
-                    self.plugin_translate_error = Some(error);
+                cx.touch();
+            }
+            Event::TranslateDone(result) => {
+                match result {
+                    Ok(translated) => {
+                        self.plugin_translate_result = Some(translated);
+                        self.plugin_translate_error = None;
+                    }
+                    Err(error) => {
+                        self.plugin_translate_result = None;
+                        self.plugin_translate_error = Some(error);
+                    }
                 }
-            },
+                cx.touch();
+            }
             Event::ClearTranslatorCache => {
-                dislarp_core::translator::clear_cache();
-                self.plugin_translate_result = None;
-                self.plugin_note = Some("Cleared the translation cache.".to_string());
+                self.plugin_confirm = Some(PluginConfirm::ClearTranslatorCache);
+                self.set_plugin_note(
+                    "translator",
+                    "Clearing the translation cache deletes translations held in memory. This cannot be undone.",
+                );
+                cx.touch();
             }
             Event::TranslatorChannelField(which, value) => match which.as_str() {
                 "channel" => self.translator_channel_id = value,
                 "source" => self.translator_channel_source = value,
                 "target" => self.translator_channel_target = value,
+                "scope" => self.translator_language_scope = value,
                 _ => {}
             },
             Event::AddTranslatorChannel => {
-                let channel = self.translator_channel_id.trim().to_string();
+                let id = self.translator_channel_id.trim().to_string();
                 let target = self.translator_channel_target.trim().to_string();
                 let source = self.translator_channel_source.trim().to_string();
-                if channel.is_empty() || target.is_empty() {
-                    self.plugin_note =
-                        Some("Enter a channel id and a target language.".to_string());
-                } else {
-                    let mut settings = dislarp_core::translator::settings();
-                    settings.channel_languages.insert(
-                        channel,
-                        dislarp_core::translator::ChannelLanguage {
-                            source: if source.is_empty() {
-                                "auto".to_string()
-                            } else {
-                                source
-                            },
-                            target,
-                            auto: false,
+                let server = self.translator_language_scope == "server";
+                if id.is_empty() || target.is_empty() {
+                    self.set_plugin_note(
+                        "translator",
+                        if server {
+                            "Enter a server id and a target language."
+                        } else {
+                            "Enter a channel id and a target language."
                         },
                     );
+                } else {
+                    let mut settings = dislarp_core::translator::settings();
+                    let entry = dislarp_core::translator::ChannelLanguage {
+                        source: if source.is_empty() {
+                            "auto".to_string()
+                        } else {
+                            source
+                        },
+                        target,
+                        auto: false,
+                    };
+                    if server {
+                        settings.guild_languages.insert(id.clone(), entry);
+                    } else {
+                        settings.channel_languages.insert(id.clone(), entry);
+                    }
                     dislarp_core::translator::set(settings.clone());
                     cx.layout.translator = Some(settings.clone());
                     cx.keep("translator", &settings);
-                    self.plugin_note = Some("Saved the channel's languages.".to_string());
+                    self.set_plugin_note(
+                        "translator",
+                        if server {
+                            format!("Saved the server's languages for {id}.")
+                        } else {
+                            format!("Saved the channel's languages for {id}.")
+                        },
+                    );
                     self.translator_channel_id.clear();
                     self.translator_channel_target.clear();
                     self.translator_channel_source.clear();
@@ -369,29 +872,260 @@ impl Settings {
             }
             Event::ToggleTranslatorAuto(channel, on) => {
                 let mut settings = dislarp_core::translator::settings();
-                if let Some(entry) = settings.channel_languages.get_mut(&channel) {
+                let entry = settings
+                    .channel_languages
+                    .get_mut(&channel)
+                    .or_else(|| settings.guild_languages.get_mut(&channel));
+                if let Some(entry) = entry {
                     entry.auto = on;
+                    let server = !settings.channel_languages.contains_key(&channel);
                     dislarp_core::translator::set(settings.clone());
                     cx.layout.translator = Some(settings);
                     cx.keep("translator", &cx.layout.translator);
-                    self.plugin_note = Some(if on {
-                        format!(
-                            "Automatic translation is on for {channel}; new messages there are sent to your endpoint up to 10 per minute and 5000 characters per minute, and results or errors show under each message. Your provider may charge for these requests."
-                        )
-                    } else {
-                        format!("Automatic translation is off for {channel}.")
-                    });
+                    self.set_plugin_note(
+                        "translator",
+                        if on {
+                            format!(
+                                "Automatic translation is on for {} {channel}; new messages there and outgoing messages are sent to the selected engine (Google by default, no key needed), up to 10 incoming messages and 5000 characters per minute. Results or errors show under each message.",
+                                if server { "server" } else { "channel" }
+                            )
+                        } else {
+                            format!(
+                                "Automatic translation is off for {} {channel}.",
+                                if server { "server" } else { "channel" }
+                            )
+                        },
+                    );
                 }
                 cx.touch();
             }
             Event::RemoveTranslatorChannel(channel) => {
-                let mut settings = dislarp_core::translator::settings();
-                settings.channel_languages.remove(&channel);
-                dislarp_core::translator::set(settings.clone());
-                cx.layout.translator = Some(settings.clone());
-                cx.keep("translator", &settings);
-                self.plugin_note = Some("Removed the channel's languages.".to_string());
+                self.plugin_confirm = Some(PluginConfirm::RemoveTranslatorChannel(channel));
                 cx.touch();
+            }
+            Event::RemoveTranslatorServer(server) => {
+                self.plugin_confirm = Some(PluginConfirm::RemoveTranslatorServer(server));
+                cx.touch();
+            }
+            Event::PluginSetting(plugin, field, value) => {
+                let applied = match plugin.as_str() {
+                    "fake-nitro" => {
+                        let mut settings = dislarp_core::plugins::fake_nitro::settings();
+                        let ok = set_fake_nitro_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::plugins::fake_nitro::set(settings.clone());
+                            cx.layout.fake_nitro = Some(settings.clone());
+                            cx.keep("fake_nitro", &settings);
+                        }
+                        ok
+                    }
+                    "fake-profile-themes" => {
+                        let mut settings = dislarp_core::plugins::fake_profile_themes::settings();
+                        let ok = set_fake_profile_themes_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::plugins::fake_profile_themes::set(settings.clone());
+                            cx.layout.fake_profile_themes = Some(settings.clone());
+                            cx.keep("fake_profile_themes", &settings);
+                        }
+                        ok
+                    }
+                    "better-chat-names" => {
+                        let mut settings = dislarp_core::chat_names::settings();
+                        let ok = set_chat_names_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::chat_names::set(settings.clone());
+                            cx.layout.better_chat_names = Some(settings.clone());
+                            cx.keep("better_chat_names", &settings);
+                        }
+                        ok
+                    }
+                    "staff-tag" => {
+                        let mut settings = dislarp_core::staff_tag::settings();
+                        let ok = set_staff_tag_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::staff_tag::set(settings.clone());
+                            cx.layout.staff_tag = Some(settings.clone());
+                            cx.keep("staff_tag", &settings);
+                        }
+                        ok
+                    }
+                    "read-all-notifications-button" => {
+                        let mut settings = dislarp_core::read_all_notifications::settings();
+                        let ok = set_read_all_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::read_all_notifications::set(settings.clone());
+                            cx.layout.read_all_notifications = Some(settings.clone());
+                            cx.keep("read_all_notifications", &settings);
+                        }
+                        ok
+                    }
+                    "embed-more-images" => {
+                        let mut settings = dislarp_core::extra_images::settings();
+                        let ok = set_extra_images_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::extra_images::set(settings.clone());
+                            cx.layout.embed_more_images = Some(settings.clone());
+                            cx.keep("embed_more_images", &settings);
+                        }
+                        ok
+                    }
+                    "better-animations" => {
+                        let mut settings = dislarp_core::better_animations::settings();
+                        let ok = set_better_animations_field(&mut settings, &field, &value);
+                        if ok {
+                            dislarp_core::better_animations::set(settings.clone());
+                            cx.layout.better_animations = Some(settings.clone());
+                            cx.keep("better_animations", &settings);
+                        }
+                        ok
+                    }
+                    "gif-provider-switcher" => {
+                        let mut settings = dislarp_core::gif_provider::settings();
+                        let ok = match field.as_str() {
+                            "timeout_secs" => match value.trim().parse::<u64>() {
+                                Ok(seconds)
+                                    if (dislarp_core::gif_provider::MIN_TIMEOUT_SECS
+                                        ..=dislarp_core::gif_provider::MAX_TIMEOUT_SECS)
+                                        .contains(&seconds) =>
+                                {
+                                    settings.timeout_secs = seconds;
+                                    true
+                                }
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        if ok {
+                            dislarp_core::gif_provider::set(settings.clone());
+                            cx.layout.gif_provider = Some(settings.clone());
+                            cx.keep("gif_provider", &settings);
+                        }
+                        ok
+                    }
+                    _ => false,
+                };
+                if applied {
+                    self.clear_plugin_note(&plugin);
+                } else {
+                    self.set_plugin_note(
+                        &plugin,
+                        format!("Could not apply “{field}”. Check the value and try again."),
+                    );
+                }
+                cx.touch();
+            }
+            Event::TogglePluginAdvanced(plugin) => {
+                self.toggle_plugin_advanced(&plugin);
+                cx.touch();
+            }
+            Event::OpenPlugin(plugin) => {
+                if plugin == "fake-profile-themes" {
+                    // Upstream seeds its pickers from the account's bio 3y3
+                    // and fetches the profile when the window opens.
+                    let colors = cx
+                        .state()
+                        .account_profile
+                        .as_ref()
+                        .map(|profile| profile.bio.as_str())
+                        .and_then(dislarp_core::plugins::fake_profile_themes::decode)
+                        .unwrap_or([0, 0]);
+                    self.fake_theme_primary = format!("#{:06x}", colors[0]);
+                    self.fake_theme_accent = format!("#{:06x}", colors[1]);
+                    self.fake_theme_picker = None;
+                    self.fake_theme_hsv = [0.0; 3];
+                    cx.dispatch(dislarp_core::application::Action::LoadOwnProfile);
+                }
+                self.plugin_open = Some(plugin);
+                cx.touch();
+            }
+            Event::ClosePlugin => {
+                self.plugin_open = None;
+                self.plugin_confirm = None;
+                self.fake_theme_picker = None;
+                cx.touch();
+            }
+            Event::FakeThemeColour(which, value) => {
+                match which.as_str() {
+                    "primary" => {
+                        if self.fake_theme_picker.as_deref() == Some("primary")
+                            && let Some(colour) = dislarp_core::application::parse_colour(&value)
+                                .ok()
+                                .flatten()
+                        {
+                            self.fake_theme_hsv = crate::widgets::rgb_hsv(colour);
+                        }
+                        self.fake_theme_primary = value;
+                    }
+                    "accent" => {
+                        if self.fake_theme_picker.as_deref() == Some("accent")
+                            && let Some(colour) = dislarp_core::application::parse_colour(&value)
+                                .ok()
+                                .flatten()
+                        {
+                            self.fake_theme_hsv = crate::widgets::rgb_hsv(colour);
+                        }
+                        self.fake_theme_accent = value;
+                    }
+                    _ => return Task::none(),
+                }
+                self.clear_plugin_note("fake-profile-themes");
+                cx.touch();
+            }
+            Event::FakeThemePicker(which) => {
+                let opening = which
+                    .as_deref()
+                    .filter(|slot| matches!(*slot, "primary" | "accent"));
+                if let Some(slot) = opening
+                    && self.fake_theme_picker.as_deref() != Some(slot)
+                {
+                    self.fake_theme_picker = Some(slot.to_string());
+                    let text = if slot == "primary" {
+                        &self.fake_theme_primary
+                    } else {
+                        &self.fake_theme_accent
+                    };
+                    self.fake_theme_hsv = fake_profile_themes::picker_hsv(text);
+                    cx.touch();
+                    return iced::widget::operation::focus(iced::widget::Id::new(
+                        crate::settings::appearance::COLOUR_CODE,
+                    ));
+                }
+                if self.fake_theme_picker.take().is_some() {
+                    cx.touch();
+                }
+            }
+            Event::FakeThemeHsv(hsv) => {
+                let Some(slot) = self.fake_theme_picker.clone() else {
+                    return Task::none();
+                };
+                let hex = fake_profile_themes::picked_hex(hsv);
+                match slot.as_str() {
+                    "primary" => self.fake_theme_primary = hex,
+                    "accent" => self.fake_theme_accent = hex,
+                    _ => return Task::none(),
+                }
+                self.fake_theme_hsv = hsv;
+                self.clear_plugin_note("fake-profile-themes");
+                cx.touch();
+            }
+            Event::FakeThemeCopy => {
+                match fake_profile_themes::encode_fields(
+                    &self.fake_theme_primary,
+                    &self.fake_theme_accent,
+                ) {
+                    Ok(encoded) => {
+                        self.set_plugin_note(
+                            "fake-profile-themes",
+                            "Copied 3y3 to clipboard!",
+                        );
+                        cx.touch();
+                        return iced::clipboard::write(encoded);
+                    }
+                    Err(error) => {
+                        self.set_plugin_note("fake-profile-themes", error);
+                        cx.touch();
+                    }
+                }
             }
             Event::GifProviderUse(provider) => {
                 let Some(provider) = dislarp_core::gif_provider::Provider::from_id(&provider)
@@ -403,75 +1137,79 @@ impl Settings {
                 dislarp_core::gif_provider::set(settings.clone());
                 cx.layout.gif_provider = Some(settings.clone());
                 cx.keep("gif_provider", &settings);
-                self.plugin_note = dislarp_core::gif_provider::validate(&settings).err();
+                if let Some(error) = dislarp_core::gif_provider::validate(&settings).err() {
+                    self.set_plugin_note("gif-provider-switcher", error);
+                } else {
+                    self.clear_plugin_note("gif-provider-switcher");
+                }
                 cx.touch();
             }
             Event::GifProviderField(which, value) => {
                 let mut settings = dislarp_core::gif_provider::settings();
                 match which.as_str() {
-                    "api_key" => settings.api_key = value.trim().to_string(),
-                    "timeout" => match value.trim().parse::<u64>() {
-                        Ok(seconds)
-                            if (dislarp_core::gif_provider::MIN_TIMEOUT_SECS
-                                ..=dislarp_core::gif_provider::MAX_TIMEOUT_SECS)
-                                .contains(&seconds) =>
-                        {
-                            settings.timeout_secs = seconds;
-                        }
-                        _ => {
-                            self.plugin_note = Some(format!(
-                                "Timeout must be between {} and {} seconds.",
-                                dislarp_core::gif_provider::MIN_TIMEOUT_SECS,
-                                dislarp_core::gif_provider::MAX_TIMEOUT_SECS
-                            ));
-                            cx.touch();
-                            return Task::none();
-                        }
-                    },
+                    "tenor_api_key" => settings.tenor_api_key = value.trim().to_string(),
+                    "giphy_api_key" => settings.giphy_api_key = value.trim().to_string(),
                     _ => return Task::none(),
                 }
                 dislarp_core::gif_provider::set(settings.clone());
                 cx.layout.gif_provider = Some(settings.clone());
                 cx.keep("gif_provider", &settings);
-                self.plugin_note = dislarp_core::gif_provider::validate(&settings).err();
+                if let Some(error) = dislarp_core::gif_provider::validate(&settings).err() {
+                    self.set_plugin_note("gif-provider-switcher", error);
+                } else {
+                    self.clear_plugin_note("gif-provider-switcher");
+                }
                 cx.touch();
             }
             Event::ClearGifProvider => {
-                let settings = dislarp_core::gif_provider::Settings::default();
-                dislarp_core::gif_provider::set(settings.clone());
-                cx.layout.gif_provider = Some(settings.clone());
-                cx.keep("gif_provider", &settings);
-                self.plugin_note = Some("Cleared the saved GIF provider settings.".to_string());
+                self.plugin_confirm = Some(PluginConfirm::ClearGifProvider);
+                self.set_plugin_note(
+                    "gif-provider-switcher",
+                    "Clearing resets the provider to Tenor, clears custom keys, and resets the timeout to 15 seconds. Built-in keys are never removed.",
+                );
                 cx.touch();
+            }
+            Event::VoiceMessagesSetting(setting, on) => {
+                if let Some(settings) = voice_messages_setting(&setting, on) {
+                    if let Err(error) = dislarp_core::voice_messages::set(settings.clone()) {
+                        self.set_plugin_note("voice-messages", error);
+                        cx.touch();
+                        return Task::none();
+                    }
+                    cx.layout.voice_messages = Some(settings.clone());
+                    cx.keep("voice_messages", &settings);
+                    self.clear_plugin_note("voice-messages");
+                    cx.touch();
+                }
             }
             Event::VoiceMessageMaxDuration(value) => {
                 let mut settings = dislarp_core::voice_messages::settings();
                 match value.trim().parse::<u64>() {
                     Ok(seconds)
-                        if (dislarp_core::voice_messages::MIN_MAX_DURATION_SECS
-                            ..=dislarp_core::voice_messages::MAX_MAX_DURATION_SECS)
-                            .contains(&seconds) =>
+                        if seconds == 0
+                            || (dislarp_core::voice_messages::MIN_MAX_DURATION_SECS
+                                ..=dislarp_core::voice_messages::MAX_MAX_DURATION_SECS)
+                                .contains(&seconds) =>
                     {
                         settings.max_duration_secs = seconds;
                     }
                     _ => {
-                        self.plugin_note = Some(format!(
-                            "Maximum voice message length must be between {} and {} seconds.",
-                            dislarp_core::voice_messages::MIN_MAX_DURATION_SECS,
-                            dislarp_core::voice_messages::MAX_MAX_DURATION_SECS
-                        ));
+                        self.set_plugin_note(
+                            "voice-messages",
+                            "Maximum voice message length must be 0 (no limit) or between 5 and 600 seconds.",
+                        );
                         cx.touch();
                         return Task::none();
                     }
                 }
                 if let Err(error) = dislarp_core::voice_messages::set(settings) {
-                    self.plugin_note = Some(error);
+                    self.set_plugin_note("voice-messages", error);
                     cx.touch();
                     return Task::none();
                 }
                 cx.layout.voice_messages = Some(settings);
                 cx.keep("voice_messages", settings);
-                self.plugin_note = None;
+                self.clear_plugin_note("voice-messages");
                 cx.touch();
             }
             Event::ClearVoiceMessages => {
@@ -479,7 +1217,10 @@ impl Settings {
                 let settings = dislarp_core::voice_messages::settings();
                 cx.layout.voice_messages = Some(settings);
                 cx.keep("voice_messages", settings);
-                self.plugin_note = Some("Cleared the saved voice message settings.".to_string());
+                self.set_plugin_note(
+                    "voice-messages",
+                    "Cleared the saved voice message settings.",
+                );
                 cx.touch();
             }
             Event::SendStickersAsLinksSetting(setting, on) => {
@@ -491,7 +1232,8 @@ impl Settings {
             }
             Event::SendStickersAsLinksStickerSize(size) => {
                 let mut settings = dislarp_core::send_stickers_as_links::settings();
-                settings.sticker_size = size;
+                settings.sticker_size =
+                    dislarp_core::send_stickers_as_links::snap_sticker_size(size);
                 dislarp_core::send_stickers_as_links::set(settings.clone());
                 cx.layout.send_stickers_as_links = Some(settings.clone());
                 cx.keep("send_stickers_as_links", &settings);
@@ -750,35 +1492,125 @@ impl Settings {
                 self.plugin_import_error = None;
             }
             Event::RemovePack(id) => {
-                // Unapply side effects first.
-                if let Some(p) = cx.plugins.packs().iter().find(|p| p.id == id).cloned() {
-                    if let Some(tid) = &p.installed_theme_id {
-                        cx.themes.custom.retain(|c| c.id != *tid);
-                        cx.layout.custom_themes.clone_from(&cx.themes.custom);
-                        cx.keep("custom_themes", &cx.themes.custom);
+                self.plugin_confirm = Some(PluginConfirm::RemovePack(id));
+                cx.touch();
+            }
+            Event::ConfirmPlugin(confirm) => {
+                match confirm {
+                    PluginConfirm::ClearMessageLogger => {
+                        dislarp_core::message_logger::clear();
+                        self.clear_plugin_note("message-logger");
+                        self.set_plugin_note(
+                            "message-logger",
+                            "Cleared the Message Logger's kept messages.",
+                        );
+                        cx.dispatch(dislarp_core::application::Action::RefreshLogger);
                     }
-                    // Remove keybind overrides applied by this pack.
-                    for entry in &p.installed_keybinds {
-                        if let Some((action, _)) = entry.split_once('=')
-                            && let Some(sc) = crate::shortcuts::Shortcut::ALL.iter().find(|s| {
-                                s.label().eq_ignore_ascii_case(action)
-                                    || format!("{:?}", s).eq_ignore_ascii_case(action)
-                            })
-                        {
-                            cx.layout.prefs.default_shortcut_overrides.remove(sc);
+                    PluginConfirm::ClearLoggerChannel(channel) => {
+                        dislarp_core::message_logger::clear_channel(&channel);
+                        self.clear_plugin_note("message-logger");
+                        self.set_plugin_note(
+                            "message-logger",
+                            &format!("Cleared the log for channel {channel}."),
+                        );
+                        cx.dispatch(dislarp_core::application::Action::RefreshLogger);
+                    }
+                    PluginConfirm::ClearLoggerMessage(item) => {
+                        dislarp_core::message_logger::clear_message(&item);
+                        self.clear_plugin_note("message-logger");
+                        self.set_plugin_note(
+                            "message-logger",
+                            &format!("Cleared the history for message {item}."),
+                        );
+                        cx.dispatch(dislarp_core::application::Action::RefreshLogger);
+                    }
+                    PluginConfirm::ClearTranslatorCache => {
+                        dislarp_core::translator::clear_cache();
+                        self.clear_plugin_note("translator");
+                        self.plugin_translate_result = None;
+                        self.set_plugin_note("translator", "Cleared the translation cache.");
+                    }
+                    PluginConfirm::ClearGifProvider => {
+                        let settings = dislarp_core::gif_provider::Settings::default();
+                        dislarp_core::gif_provider::set(settings.clone());
+                        cx.layout.gif_provider = Some(settings.clone());
+                        cx.keep("gif_provider", &settings);
+                        self.clear_plugin_note("gif-provider-switcher");
+                        self.set_plugin_note(
+                            "gif-provider-switcher",
+                            "Cleared the saved GIF provider settings; Tenor returns with its built-in key.",
+                        );
+                    }
+                    PluginConfirm::RemoveTranslatorChannel(channel) => {
+                        let mut settings = dislarp_core::translator::settings();
+                        settings.channel_languages.remove(&channel);
+                        dislarp_core::translator::set(settings.clone());
+                        cx.layout.translator = Some(settings.clone());
+                        cx.keep("translator", &settings);
+                        self.clear_plugin_note("translator");
+                        self.set_plugin_note(
+                            "translator",
+                            &format!("Removed the saved languages for channel {channel}."),
+                        );
+                    }
+                    PluginConfirm::RemoveTranslatorServer(server) => {
+                        let mut settings = dislarp_core::translator::settings();
+                        settings.guild_languages.remove(&server);
+                        dislarp_core::translator::set(settings.clone());
+                        cx.layout.translator = Some(settings.clone());
+                        cx.keep("translator", &settings);
+                        self.clear_plugin_note("translator");
+                        self.set_plugin_note(
+                            "translator",
+                            &format!("Removed the saved languages for server {server}."),
+                        );
+                    }
+                    PluginConfirm::RemovePack(id) => {
+                        // Unapply side effects first.
+                        if let Some(p) = cx.plugins.packs().iter().find(|p| p.id == id).cloned() {
+                            if let Some(tid) = &p.installed_theme_id {
+                                cx.themes.custom.retain(|c| c.id != *tid);
+                                cx.layout.custom_themes.clone_from(&cx.themes.custom);
+                                cx.keep("custom_themes", &cx.themes.custom);
+                            }
+                            // Remove keybind overrides applied by this pack.
+                            for entry in &p.installed_keybinds {
+                                if let Some((action, _)) = entry.split_once('=')
+                                    && let Some(sc) =
+                                        crate::shortcuts::Shortcut::ALL.iter().find(|s| {
+                                            s.label().eq_ignore_ascii_case(action)
+                                                || format!("{s:?}").eq_ignore_ascii_case(action)
+                                        })
+                                {
+                                    cx.layout.prefs.default_shortcut_overrides.remove(sc);
+                                }
+                            }
+                            cx.keep(
+                                "default_shortcut_overrides",
+                                &cx.layout.prefs.default_shortcut_overrides,
+                            );
+                            crate::shortcuts::set_overrides(
+                                &cx.layout.prefs.default_shortcut_overrides,
+                            );
+                        }
+                        match cx.plugins.unregister_pack(&id) {
+                            Ok(()) => {
+                                self.plugin_import_error = None;
+                                self.set_plugin_note(
+                                    &id,
+                                    "Removed the imported pack and its applied content.",
+                                );
+                            }
+                            Err(error) => self.plugin_import_error = Some(error),
                         }
                     }
-                    cx.keep(
-                        "default_shortcut_overrides",
-                        &cx.layout.prefs.default_shortcut_overrides,
-                    );
-                    crate::shortcuts::set_overrides(&cx.layout.prefs.default_shortcut_overrides);
                 }
-                if let Err(e) = cx.plugins.unregister_pack(&id) {
-                    self.plugin_import_error = Some(e);
-                } else {
-                    self.plugin_import_error = None;
-                }
+                self.plugin_confirm = None;
+                cx.touch();
+            }
+            Event::CancelPluginConfirm => {
+                self.plugin_confirm = None;
+                cx.touch();
             }
         }
         cx.touch();
@@ -830,43 +1662,357 @@ impl Settings {
     }
 }
 
+/// A built-in plugin's own words: what it does, who wrote it and what to
+/// know about it. The registry deliberately has no description field, so
+/// this map is the UI's copy keyed by plugin id.
+struct PluginInfo {
+    description: &'static str,
+    author: &'static str,
+    help: &'static str,
+}
+
+fn plugin_info(id: &str) -> PluginInfo {
+    match id {
+        "direct-file-download" => PluginInfo {
+            description: "Saves Discord attachment files straight to disk instead of opening them in a browser.",
+            author: "I'm not playing in real life",
+            help: "Only Discord's own CDN hosts are accepted; downloads keep the file name and never run code.",
+        },
+        "message-logger" => PluginInfo {
+            description: "Keeps deleted messages and earlier edits visible in this client.",
+            author: "rushii, Ven, AutumnVN, Nickyux, Kyuuhachi, sadan, f3tch",
+            help: "Everything stays in memory on this device and is cleared when Dislarp closes or you clear the log.",
+        },
+        "translator" => PluginInfo {
+            description: "Translates messages on demand, or automatically in channels you choose.",
+            author: "DevilBro (Mirco Wittrien)",
+            help: "Google works with no key. DeepSeek and OpenAI-compatible need your own key; LibreTranslate needs its endpoint, and OpenAI-compatible takes an optional endpoint override.",
+        },
+        "gif-provider-switcher" => PluginInfo {
+            description: "Uses Tenor or Giphy for the GIF picker instead of Discord's default.",
+            author: "Lunascape, Ven",
+            help: "Built-in public keys mean no account or key setup; you can optionally use your own Tenor or Giphy key instead, and searches go straight to the provider you pick.",
+        },
+        "voice-messages" => PluginInfo {
+            description: "Records and sends voice messages from your microphone.",
+            author: "Ven, Vap, Nickyux",
+            help: "Recordings stay in memory until Send; the length limit and microphone settings are saved on this device.",
+        },
+        "clear-urls" => PluginInfo {
+            description: "Removes tracking parameters from links.",
+            author: "adryd, thororen",
+            help: "It only removes tracking parameters from links; it keeps no history and needs no account.",
+        },
+        "send-stickers-as-links" => PluginInfo {
+            description: "Sends stickers as image links so they work without permission.",
+            author: "Skamt",
+            help: "Risky because it can bypass sticker/embed checks; the options control when links are sent.",
+        },
+        "embed-more-images" => PluginInfo {
+            description: "Shows images in more places and formats.",
+            author: "Knew",
+            help: "Local extension matching; AVIF is recognized but this build has no AVIF decoder, so that preview falls back.",
+        },
+        "better-chat-names" => PluginInfo {
+            description: "Reads server nicknames more naturally (capitalisation, separators).",
+            author: "Break",
+            help: "Changes how names are shown; it never changes the underlying Discord name.",
+        },
+        "staff-tag" => PluginInfo {
+            description: "Shows a staff badge next to staff names.",
+            author: "DevilBro (Mirco Wittrien)",
+            help: "Shows a crown or role-coloured STAFF tag in chat, member list, voice list, profiles and popouts, per server permissions and your title settings.",
+        },
+        "fake-nitro" => PluginInfo {
+            description: "Sends fake emojis and stickers, and bypasses emoji, sticker and stream-quality limits locally.",
+            author: "ArjixWasTaken, D3SOX, Ven, fawn, Captain, Nuckyz, AutumnVN, sadan",
+            help: "Risky: it lets this client use emojis and stickers across servers and stream in Nitro quality; other people see no difference and enabling asks you to accept the Discord risk. It never spoofs your account's real subscription.",
+        },
+        "fake-profile-themes" => PluginInfo {
+            description: "Lets you set a profile theme without Nitro; visible only in this client.",
+            author: "Alyxia Sother, Remty",
+            help: "Reads the invisible 3y3 text; it does not change your bio.",
+        },
+        "read-all-notifications-button" => PluginInfo {
+            description: "Adds a Read all button to the server list and a Clear button to the Mentions tab.",
+            author: "DevilBro",
+            help: "Bulk read actions are optional per scope and can be confirmed; blacklisted servers are skipped.",
+        },
+        "better-animations" => PluginInfo {
+            description: "Smoother, configurable animations across the client.",
+            author: "okdevme, arg0NNY",
+            help: "General settings are here; per-surface packs are managed by the animation packs. This plugin must be on for them to apply.",
+        },
+        _ => PluginInfo {
+            description: "A built-in plugin that changes how Dislarp works when it is on.",
+            author: "Dislarp",
+            help: "It needs no account and keeps its settings on this device.",
+        },
+    }
+}
+
+/// Human permission wording, never the raw enum name.
+fn permission_words(permission: PluginPermission) -> &'static str {
+    match permission {
+        PluginPermission::Network => "uses the internet",
+        PluginPermission::Storage => "saves settings on this device",
+        PluginPermission::Ui => "changes the interface",
+        PluginPermission::Clipboard => "reads and writes the clipboard",
+    }
+}
+
+fn permission_summary(manifest: &PluginManifest) -> String {
+    if manifest.permissions.is_empty() {
+        return "no permissions".to_string();
+    }
+    manifest
+        .permissions
+        .iter()
+        .map(|permission| permission_words(*permission))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn class_label(class: PluginClass) -> &'static str {
+    match class {
+        PluginClass::Safe => "Safe",
+        PluginClass::Privacy => "Privacy",
+        PluginClass::Risky => "Risky (needs acknowledgement)",
+        PluginClass::Pack => "Pack",
+    }
+}
+
+fn advanced_plugin(id: &str) -> bool {
+    matches!(id, "translator")
+}
+
+/// A plugin window's note while the plugin is off.
+fn disabled_plugin_note(id: &str) -> Option<&'static str> {
+    match id {
+        "message-logger" => {
+            Some("Enable the Message Logger plugin to keep deleted messages and edits.")
+        }
+        "translator" => Some("Enable the Translator plugin to translate messages."),
+        "gif-provider-switcher" => {
+            Some("Enable the GIF Provider Switcher plugin to use another GIF provider.")
+        }
+        "voice-messages" => {
+            Some("Enable the Voice Messages plugin to record and send voice messages.")
+        }
+        "send-stickers-as-links" => {
+            Some("Enable the Send Stickers As Links plugin to use these options.")
+        }
+        "direct-file-download" => {
+            Some("Enable Direct File Download to accept Discord attachment downloads.")
+        }
+        "clear-urls" => {
+            Some("Enable Clear URLs to strip tracking parameters from links before they open.")
+        }
+        "embed-more-images" => {
+            Some("Enable Embed More Images to preview more image formats in chat.")
+        }
+        "better-chat-names" => Some("Enable Better Chat Names to tidy displayed names."),
+        "staff-tag" => Some("Enable Staff Tag to show owner/admin/moderator tags."),
+        "read-all-notifications-button" => {
+            Some("Enable Read All Notifications Button to add bulk read controls.")
+        }
+        "fake-nitro" => Some(
+            "Enable FakeNitro to send custom emojis and stickers without Nitro and stream in Nitro quality in this client. Other people see no difference.",
+        ),
+        "fake-profile-themes" => Some("Enable Fake Profile Themes to apply 3y3 theme colours."),
+        "better-animations" => Some("Enable Better Animations to use its motion settings."),
+        _ => None,
+    }
+}
+
+/// A form field inside a plugin window: 14 px text on the sunken ground.
+fn plugin_field<'a, M: Clone + 'a>(
+    theme: &Theme,
+    id: impl Into<iced::widget::Id>,
+    placeholder: &str,
+    value: &str,
+) -> text_input::TextInput<'a, M> {
+    controls::field(theme, id, placeholder, value, false, true)
+        .size(14)
+        .padding([8, 10])
+}
+
+/// The plugin settings window's header line for one plugin.
+fn plugin_meta(manifest: &PluginManifest) -> String {
+    let info = plugin_info(&manifest.id);
+    format!(
+        "By {} · {} · Permissions: {}",
+        info.author,
+        class_label(manifest.class),
+        permission_summary(manifest)
+    )
+}
+
 impl<'a> Page<'a> {
+    /// A plugin's card: its name, description, author and permissions in a
+    /// clickable card with its own enable switch beside them.
+    fn plugin_card(self, manifest: &PluginManifest, on: bool) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let info = plugin_info(&manifest.id);
+        let body = column![
+            row![
+                text(manifest.name.clone())
+                    .size(15)
+                    .font(BOLD)
+                    .color(theme.text)
+                    .width(Length::Fill),
+                text(class_label(manifest.class))
+                    .size(12)
+                    .color(theme.muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(info.description).size(13).color(theme.secondary),
+            row![
+                text(format!("By {}", info.author))
+                    .size(12)
+                    .color(theme.muted),
+                Space::new().width(Length::Fill),
+                text(permission_summary(manifest))
+                    .size(12)
+                    .color(theme.muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4)
+        .width(Length::Fill);
+        let open = crate::app::settings(SettingsEvent::Plugins(Event::OpenPlugin(
+            manifest.id.clone(),
+        )));
+        let face = button(body)
+            .padding(12)
+            .width(Length::Fill)
+            .on_press(open)
+            .style(controls::lit_style(None, theme.hover, 6.0));
+        let toggle = form::toggle(
+            theme,
+            on,
+            Some(crate::app::settings(SettingsEvent::Plugins(Event::Toggle(
+                manifest.id.clone(),
+                !on,
+            )))),
+        );
+        let rest = theme.raised;
+        let edge = theme.line;
+        container(
+            row![
+                face,
+                container(toggle).padding(iced::Padding {
+                    left: 12.0,
+                    right: 12.0,
+                    ..iced::Padding::ZERO
+                })
+            ]
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(rest.into()),
+            border: crate::style::edge(edge, 8.0),
+            ..Default::default()
+        })
+        .into()
+    }
+
     pub(in crate::settings) fn plugins_page(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
-        let mut parts: Vec<Element<'a, Message>> = vec![form::title(theme, "Plugins")];
-        parts.push(
-            text("Built-in plugins and imported data-only packs. Toggles are saved locally. Risky plugins require acknowledgement to enable.")
-                .size(13)
-                .color(theme.muted)
-                .into(),
-        );
+        let mut parts: Vec<Element<'a, Message>> = vec![
+            form::title(theme, "Plugins"),
+            form::note(
+                theme,
+                "Built-in plugins and imported data-only packs. Click a plugin to open its own settings; use the switch to turn it on or off. Privacy plugins ask what they keep before enabling, and risky ones ask you to accept the Discord risk.",
+            ),
+        ];
 
-        // Online packs: HTTPS only, hash checked before parsing, preview and
-        // explicit Install, never automatically updated.
-        parts.push(text("Online packs").size(14).color(theme.text).into());
-        parts.push(
-            text("Loads the pack index from the Dislarp repository over HTTPS. Nothing downloads until you press Fetch, the SHA-256 is verified before the pack is read, and each pack is shown for preview and explicit Install. Nothing updates by itself.")
-                .size(12)
-                .color(theme.muted)
-                .into(),
-        );
-        let load_label = if self.s.plugin_index_loading {
-            "Loading online packs…"
+        let reg = &self.cx.plugins;
+        let working: Vec<_> = reg
+            .list()
+            .into_iter()
+            .filter(|m| reg.is_implemented(&m.id))
+            .cloned()
+            .collect();
+        parts.push(form::heading(theme, "Built-in plugins"));
+        if working.is_empty() {
+            parts.push(form::note(
+                theme,
+                "No plugins are registered on this build. Built-in plugins should always appear here; reinstall or update Dislarp if this stays empty.",
+            ));
         } else {
-            "Load online packs"
-        };
-        let load = button(text(load_label).size(12));
-        let load = if self.s.plugin_index_loading {
-            load
-        } else {
-            load.on_press(crate::app::settings(SettingsEvent::Plugins(
-                Event::FetchIndex,
-            )))
-        };
-        parts.push(load.into());
-        if let Some(err) = &self.s.plugin_index_error {
-            parts.push(text(err.clone()).size(12).color(theme.danger_text).into());
+            let mut cards = column![].spacing(8).width(Length::Fill);
+            for m in &working {
+                let on = reg.is_enabled(&m.id);
+                cards = cards.push(self.plugin_card(m, on));
+            }
+            parts.push(cards.into());
         }
+
+        // Installed packs.
+        let packs = reg.packs();
+        if !packs.is_empty() {
+            parts.push(form::heading(theme, "Installed packs"));
+            let mut rows = column![].spacing(8).width(Length::Fill);
+            for p in packs {
+                rows = rows.push(form::card(
+                    theme,
+                    row![
+                        text(format!("{} v{} ({})", p.name, p.version, p.id))
+                            .size(13)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        controls::action(
+                            theme,
+                            "Remove",
+                            controls::Kind::Danger,
+                            Some(crate::app::settings(SettingsEvent::Plugins(
+                                Event::RemovePack(p.id.clone())
+                            ))),
+                        )
+                        .small(),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                ));
+            }
+            parts.push(rows.into());
+        }
+
+        parts.push(self.packs_section());
+        form::page(parts)
+    }
+
+    /// Packs: the online index, import from a file or JSON, and the preview
+    /// of a pack before it is installed.
+    fn packs_section(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let mut parts: Vec<Element<'a, Message>> = vec![form::heading(theme, "Online packs")];
+        parts.push(form::note(
+            theme,
+            "Loads the pack index from the Dislarp repository over HTTPS. Nothing downloads until you press Fetch, the SHA-256 is verified before the pack is read, and each pack is shown for preview and explicit Install. Nothing updates by itself.",
+        ));
+        parts.push(
+            controls::action(
+                theme,
+                if self.s.plugin_index_loading {
+                    "Loading online packs…"
+                } else {
+                    "Load online packs"
+                },
+                controls::Kind::Plain,
+                (!self.s.plugin_index_loading)
+                    .then(|| crate::app::settings(SettingsEvent::Plugins(Event::FetchIndex))),
+            )
+            .into(),
+        );
+        if let Some(err) = &self.s.plugin_index_error {
+            parts.push(form::note_in(err.clone(), theme.danger_text));
+        }
+        let mut entries = column![].spacing(8).width(Length::Fill);
         for entry in &self.s.plugin_index_entries {
             let name = sanitize_field(&entry.name, 128);
             let version = sanitize_field(&entry.version, 32);
@@ -876,107 +2022,105 @@ impl<'a> Page<'a> {
                 .as_deref()
                 .map(|sha| sanitize_field(sha, 64))
                 .unwrap_or_else(|| "none (fetch refused)".to_string());
-            parts.push(
-                text(format!("{} v{} · {:?} · {}", name, version, entry.kind, id))
-                    .size(13)
-                    .color(theme.text)
-                    .into(),
-            );
-            parts.push(
-                text(format!("SHA-256: {sha}"))
-                    .size(11)
-                    .color(theme.muted)
-                    .into(),
-            );
-            parts.push(
-                button(text("Fetch").size(12))
-                    .on_press(crate::app::settings(SettingsEvent::Plugins(
-                        Event::FetchEntry(entry.clone()),
-                    )))
-                    .into(),
-            );
+            entries = entries.push(form::card(
+                theme,
+                column![
+                    row![
+                        text(format!("{} v{} · {:?} · {}", name, version, entry.kind, id))
+                            .size(13)
+                            .color(theme.text)
+                            .width(Length::Fill),
+                        controls::action(
+                            theme,
+                            "Fetch",
+                            controls::Kind::Plain,
+                            Some(crate::app::settings(SettingsEvent::Plugins(
+                                Event::FetchEntry(entry.clone())
+                            ))),
+                        )
+                        .small(),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                    text(format!("SHA-256: {sha}")).size(11).color(theme.muted),
+                ]
+                .spacing(4),
+            ));
+        }
+        if self.s.plugin_index_entries.is_empty() {
+            // Nothing loaded yet: no empty card.
+        } else {
+            parts.push(entries.into());
         }
 
-        // Import section
-        parts.push(text("Import a pack").size(14).color(theme.text).into());
+        parts.push(form::heading(theme, "Import a pack"));
         parts.push(
             row![
-                button(text("Choose file…").size(12)).on_press(crate::app::settings(
-                    SettingsEvent::Plugins(Event::ImportFile)
-                )),
-                form::field(theme, "plugin-path", "File path", &self.s.plugin_path)
+                controls::action(
+                    theme,
+                    "Choose file…",
+                    controls::Kind::Plain,
+                    Some(crate::app::settings(SettingsEvent::Plugins(
+                        Event::ImportFile
+                    ))),
+                ),
+                plugin_field(theme, "plugin-path", "File path", &self.s.plugin_path)
                     .on_input(
                         |v| crate::app::settings(SettingsEvent::Plugins(Event::ImportPath(v)))
                     )
-                    .width(iced::Length::Fill),
-                button(text("Load").size(12)).on_press(crate::app::settings(
-                    SettingsEvent::Plugins(Event::LoadPath)
-                )),
+                    .width(Length::Fill),
+                controls::action(
+                    theme,
+                    "Load",
+                    controls::Kind::Plain,
+                    Some(crate::app::settings(SettingsEvent::Plugins(
+                        Event::LoadPath
+                    ))),
+                ),
             ]
-            .spacing(6)
+            .spacing(8)
+            .align_y(Alignment::Center)
             .into(),
         );
+        parts.push(form::note(theme, "Or paste pack JSON:"));
         parts.push(
-            text("Or paste pack JSON:")
-                .size(12)
-                .color(theme.muted)
-                .into(),
+            plugin_field(
+                theme,
+                "plugin-paste",
+                "Paste pack JSON here…",
+                &self.s.plugin_paste,
+            )
+            .on_input(|v| crate::app::settings(SettingsEvent::Plugins(Event::ImportPaste(v))))
+            .into(),
         );
-        parts.push(
-            text_input("Paste pack JSON here…", &self.s.plugin_paste)
-                .on_input(|v| crate::app::settings(SettingsEvent::Plugins(Event::ImportPaste(v))))
-                .padding(6)
-                .into(),
-        );
-
         if let Some(err) = &self.s.plugin_import_error {
-            parts.push(text(err.clone()).size(12).color(theme.danger_text).into());
+            parts.push(form::note_in(err.clone(), theme.danger_text));
         }
 
-        // Preview card
         if let Some(pack) = &self.s.plugin_preview {
-            parts.push(text("Preview").size(14).color(theme.text).into());
+            parts.push(form::heading(theme, "Preview"));
             let name = sanitize_field(&pack.name, 128);
             let author = pack.author.clone().map(|a| sanitize_field(&a, 128));
             let desc = pack.description.clone().map(|d| sanitize_field(&d, 512));
             let ver = sanitize_field(&pack.version, 32);
             let sha = pack.sha256.clone().unwrap_or_else(|| "—".to_string());
-            parts.push(
-                text(format!("Name: {}", name))
-                    .size(13)
-                    .color(theme.text)
-                    .into(),
-            );
-            parts.push(
+            let mut info_rows = column![
+                text(format!("Name: {name}")).size(13).color(theme.text),
                 text(format!(
                     "Author: {}",
                     author.unwrap_or_else(|| "—".to_string())
                 ))
                 .size(13)
-                .color(theme.text)
-                .into(),
-            );
-            parts.push(
-                text(format!("Version: {}", ver))
-                    .size(13)
-                    .color(theme.text)
-                    .into(),
-            );
+                .color(theme.text),
+                text(format!("Version: {ver}")).size(13).color(theme.text),
+            ]
+            .spacing(4);
             if let Some(d) = desc {
-                parts.push(
-                    text(format!("Description: {}", d))
-                        .size(13)
-                        .color(theme.text)
-                        .into(),
-                );
+                info_rows =
+                    info_rows.push(text(format!("Description: {d}")).size(13).color(theme.text));
             }
-            parts.push(
-                text(format!("SHA-256: {}", sha))
-                    .size(12)
-                    .color(theme.muted)
-                    .into(),
-            );
-            // Show what a keybind pack changes and any skipped bindings.
+            info_rows = info_rows.push(text(format!("SHA-256: {sha}")).size(11).color(theme.muted));
+            parts.push(form::card(theme, info_rows));
             if pack.kind == dislarp_core::plugins::PackKind::Keybinds
                 && let Some(kb) = &pack.keybinds
             {
@@ -1000,18 +2144,12 @@ impl<'a> Page<'a> {
                     );
                 }
                 if !skipped.is_empty() {
-                    parts.push(
-                        text(format!(
-                            "Skipped bindings (unknown action): {}",
-                            skipped.join(", ")
-                        ))
-                        .size(12)
-                        .color(theme.danger_text)
-                        .into(),
-                    );
+                    parts.push(form::note_in(
+                        format!("Skipped bindings (unknown action): {}", skipped.join(", ")),
+                        theme.danger_text,
+                    ));
                 }
             }
-            // Show what a theme pack changes.
             if pack.kind == dislarp_core::plugins::PackKind::Theme
                 && let Some(t) = &pack.theme
             {
@@ -1026,548 +2164,239 @@ impl<'a> Page<'a> {
                     .color(theme.text)
                     .into(),
                 );
-                parts.push(
-                    text(format!(
+                parts.push(form::note(
+                    theme,
+                    format!(
                         "  colours: {}",
                         t.colours.keys().cloned().collect::<Vec<_>>().join(", ")
-                    ))
-                    .size(12)
-                    .color(theme.muted)
-                    .into(),
-                );
+                    ),
+                ));
             }
             if !pack.plugins.is_empty() {
-                parts.push(text("Plugins:").size(13).color(theme.text).into());
-            }
-            for m in &pack.plugins {
-                let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
                 parts.push(
-                    text(format!(
-                        "  - {} (v{}, Pack) permissions: {}",
-                        sanitize_field(&m.name, 128),
-                        sanitize_field(&m.version, 32),
-                        if perms.is_empty() {
-                            "none".to_string()
-                        } else {
-                            perms.join(", ")
-                        }
-                    ))
-                    .size(12)
-                    .color(theme.muted)
-                    .into(),
+                    text("Plugins in this pack")
+                        .size(13)
+                        .color(theme.text)
+                        .into(),
                 );
             }
+            for m in &pack.plugins {
+                parts.push(form::note(
+                    theme,
+                    format!(
+                        "  - {} (v{}) — {}",
+                        sanitize_field(&m.name, 128),
+                        sanitize_field(&m.version, 32),
+                        permission_summary(m)
+                    ),
+                ));
+            }
+            parts.push(form::note_in(
+                "Preview ready — review the details, then Install when you are happy. Nothing is applied before Install.",
+                theme.live,
+            ));
             parts.push(
                 row![
-                    button(text("Install").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Plugins(Event::PreviewConfirm)
-                    )),
-                    button(text("Cancel").size(12)).on_press(crate::app::settings(
-                        SettingsEvent::Plugins(Event::PreviewCancel)
-                    )),
+                    controls::action(
+                        theme,
+                        "Install",
+                        controls::Kind::Primary,
+                        Some(crate::app::settings(SettingsEvent::Plugins(
+                            Event::PreviewConfirm
+                        ))),
+                    ),
+                    controls::action(
+                        theme,
+                        "Cancel",
+                        controls::Kind::Ghost,
+                        Some(crate::app::settings(SettingsEvent::Plugins(
+                            Event::PreviewCancel
+                        ))),
+                    ),
                 ]
-                .spacing(6)
+                .spacing(8)
+                .align_y(Alignment::Center)
                 .into(),
             );
         }
 
-        let reg = &self.cx.plugins;
-        // Working (implemented) plugins first, as toggles.
-        let working: Vec<_> = reg
-            .list()
-            .iter()
-            .filter(|m| reg.is_implemented(&m.id))
-            .cloned()
-            .collect();
-        if !working.is_empty() {
-            parts.push(text("Available").size(14).color(theme.text).into());
-            for m in &working {
-                let on = reg.is_enabled(&m.id);
-                let perms: Vec<String> = m.permissions.iter().map(|p| format!("{:?}", p)).collect();
-                let desc = format!(
-                    "v{} · permissions: {}",
-                    m.version,
-                    if perms.is_empty() {
-                        "none".to_string()
-                    } else {
-                        perms.join(", ")
-                    }
-                );
-                parts.push(
-                    switch(
-                        m.name.clone(),
-                        on,
-                        Some(crate::app::settings(SettingsEvent::Plugins(Event::Toggle(
-                            m.id.clone(),
-                            !on,
-                        )))),
-                    )
-                    .description(desc)
-                    .view(self.cx.look),
-                );
-                // The Message Logger's own switches, from the core module's
-                // settings.
-                if m.id == "message-logger" {
-                    let settings = dislarp_core::message_logger::settings();
-                    parts.push(
-                        text(format!(
-                            "Keeps deleted messages and earlier edits in memory on this device only. Nothing is sent off this device. Holds at most {} messages, with at most {} earlier wordings each, until Dislarp closes or you clear the log. Kept now: {}.",
-                            dislarp_core::message_logger::CAP,
-                            dislarp_core::message_logger::MOST_EDITS,
-                            dislarp_core::message_logger::len()
-                        ))
-                        .size(12)
-                        .color(theme.muted)
-                        .into(),
-                    );
-                    for (setting, label) in [
-                        ("keep_deleted", "Keep deleted messages"),
-                        ("keep_edits", "Keep edit history"),
-                        ("collapse", "Collapse kept deleted messages"),
-                        ("ignore_bots", "Ignore bots"),
-                        ("ignore_own", "Ignore your own messages"),
-                    ] {
-                        let value = match setting {
-                            "keep_deleted" => settings.keep_deleted,
-                            "keep_edits" => settings.keep_edits,
-                            "ignore_bots" => settings.ignore_bots,
-                            "ignore_own" => settings.ignore_own,
-                            _ => settings.collapse,
-                        };
-                        parts.push(
-                            switch(
-                                label.to_string(),
-                                value,
-                                Some(crate::app::settings(SettingsEvent::Plugins(
-                                    Event::MessageLoggerSetting(setting.to_string(), !value),
-                                ))),
-                            )
-                            .description("Message Logger")
-                            .view(self.cx.look),
-                        );
-                    }
-                    for (which, label, values) in [
-                        ("people", "Ignored people (IDs)", &settings.ignore_people),
-                        (
-                            "channels",
-                            "Ignored channels (IDs)",
-                            &settings.ignore_channels,
-                        ),
-                        ("servers", "Ignored servers (IDs)", &settings.ignore_servers),
-                    ] {
-                        let joined = values.join(", ");
-                        let which = which.to_string();
-                        parts.push(
-                            text_input(label, &joined)
-                                .on_input(move |value| {
-                                    crate::app::settings(SettingsEvent::Plugins(
-                                        Event::MessageLoggerList(which.clone(), value),
-                                    ))
-                                })
-                                .padding(6)
-                                .into(),
-                        );
-                    }
-                    parts.push(
-                        button(text("Clear kept messages").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::ClearMessageLogger,
-                            )))
-                            .into(),
-                    );
-                    if let Some(note) = &self.s.plugin_note {
-                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
-                    }
-                }
-                if m.id == "translator" {
-                    let settings = dislarp_core::translator::settings();
-                    parts.push(
-                        text("Translator sends message text to the HTTPS endpoint you set, with its source and target language and your API key. Text is sent only when you press Translate, use Translate in a message's menu or a $xx search prefix, or turn on Auto for a channel. Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Your provider may charge for these requests. Translations show under the message; the cache holds at most 50 texts in memory until Dislarp closes or you clear it. Your endpoint and key are saved in layout.json on this device.")
-                            .size(12)
-                            .color(theme.muted)
-                            .into(),
-                    );
-                    for (which, label, value) in [
-                        (
-                            "endpoint",
-                            "Endpoint URL (https://...)",
-                            settings.endpoint.clone(),
-                        ),
-                        (
-                            "api_key",
-                            "API key (saved on this device)",
-                            settings.api_key.clone(),
-                        ),
-                        (
-                            "source",
-                            "Source language (or auto)",
-                            settings.source_language.clone(),
-                        ),
-                        (
-                            "target",
-                            "Target language",
-                            settings.target_language.clone(),
-                        ),
-                    ] {
-                        let which = which.to_string();
-                        parts.push(
-                            text_input(label, &value)
-                                .on_input(move |value| {
-                                    crate::app::settings(SettingsEvent::Plugins(
-                                        Event::TranslatorField(which.clone(), value),
-                                    ))
-                                })
-                                .padding(6)
-                                .into(),
-                        );
-                    }
-                    for (which, label, value) in [
-                        (
-                            "timeout",
-                            "Timeout seconds (1-60)",
-                            settings.timeout_secs.to_string(),
-                        ),
-                        (
-                            "max_chars",
-                            "Max text characters (1-5000)",
-                            settings.max_chars.to_string(),
-                        ),
-                    ] {
-                        let which = which.to_string();
-                        parts.push(
-                            text_input(label, &value)
-                                .on_input(move |value| {
-                                    crate::app::settings(SettingsEvent::Plugins(
-                                        Event::TranslatorField(which.clone(), value),
-                                    ))
-                                })
-                                .padding(6)
-                                .into(),
-                        );
-                    }
-                    parts.push(
-                        text(format!(
-                            "Translation cache on this device: {} of {} entries (memory only).",
-                            dislarp_core::translator::cache_len(),
-                            dislarp_core::translator::CACHE_CAP
-                        ))
-                        .size(12)
-                        .color(theme.muted)
-                        .into(),
-                    );
-                    parts.push(
-                        button(text("Clear translation cache").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::ClearTranslatorCache,
-                            )))
-                            .into(),
-                    );
-                    // Per-channel languages: saved in layout.json.
-                    parts.push(
-                        text("Per-channel languages")
-                            .size(13)
-                            .color(theme.text)
-                            .into(),
-                    );
-                    parts.push(
-                        text("A channel id with its source (auto if empty) and target. Auto: off by default; turn it on to send new messages in that channel to your provider automatically. Results and errors show under each message. Code blocks and URLs are never sent; at most 10 messages and 5000 characters per minute. Your provider may charge for requests.")
-                            .size(12)
-                            .color(theme.muted)
-                            .into(),
-                    );
-                    for (channel, lang) in &settings.channel_languages {
-                        let channel_id = channel.clone();
-                        let remove = button(text("Remove").size(11)).on_press(
-                            crate::app::settings(SettingsEvent::Plugins(
-                                Event::RemoveTranslatorChannel(channel_id.clone()),
-                            )),
-                        );
-                        let toggle =
-                            button(text(if lang.auto { "Auto: on" } else { "Auto: off" }).size(11))
-                                .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                    Event::ToggleTranslatorAuto(channel_id, !lang.auto),
-                                )));
-                        parts.push(
-                            row![
-                                text(format!("{} -> {} ({})", lang.source, lang.target, channel))
-                                    .size(12)
-                                    .color(theme.muted),
-                                toggle,
-                                remove
-                            ]
-                            .spacing(6)
-                            .into(),
-                        );
-                    }
-                    for (placeholder, value, which) in [
-                        ("Channel id", &self.s.translator_channel_id, "channel"),
-                        ("Source (auto)", &self.s.translator_channel_source, "source"),
-                        (
-                            "Target (e.g. en)",
-                            &self.s.translator_channel_target,
-                            "target",
-                        ),
-                    ] {
-                        let which = which.to_string();
-                        parts.push(
-                            text_input(placeholder, value)
-                                .on_input(move |value| {
-                                    crate::app::settings(SettingsEvent::Plugins(
-                                        Event::TranslatorChannelField(which.clone(), value),
-                                    ))
-                                })
-                                .padding(6)
-                                .into(),
-                        );
-                    }
-                    parts.push(
-                        button(text("Add channel languages").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::AddTranslatorChannel,
-                            )))
-                            .into(),
-                    );
-                    if on {
-                        parts.push(
-                            text("Translate a message")
-                                .size(12)
-                                .color(theme.muted)
-                                .into(),
-                        );
-                        parts.push(
-                            text_input("Text to translate", &self.s.plugin_translate_input)
-                                .on_input(|value| {
-                                    crate::app::settings(SettingsEvent::Plugins(
-                                        Event::TranslatorInput(value),
-                                    ))
-                                })
-                                .padding(6)
-                                .into(),
-                        );
-                        parts.push(
-                            button(text("Translate").size(12))
-                                .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                    Event::TranslateSubmit,
-                                )))
-                                .into(),
-                        );
-                        if let Some(error) = &self.s.plugin_translate_error {
-                            parts
-                                .push(text(error.clone()).size(12).color(theme.danger_text).into());
-                        }
-                        if let Some(result) = &self.s.plugin_translate_result {
-                            parts.push(
-                                text(format!("Translation: {result}"))
-                                    .size(13)
-                                    .color(theme.text)
-                                    .into(),
-                            );
-                        }
-                    } else {
-                        parts.push(
-                            text("Enable the Translator plugin to translate messages.")
-                                .size(12)
-                                .color(theme.muted)
-                                .into(),
-                        );
-                    }
-                    if let Some(note) = &self.s.plugin_note {
-                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
-                    }
-                }
-                if m.id == "gif-provider-switcher" {
-                    let settings = dislarp_core::gif_provider::settings();
-                    parts.push(
-                        text("When you choose Tenor or Giphy, the GIF picker sends your search words and your API key to that provider over HTTPS instead of Discord. Discord does not get those searches. Your choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own.")
-                            .size(12)
-                            .color(theme.muted)
-                            .into(),
-                    );
-                    parts.push(
-                        text(format!(
-                            "Current GIF provider: {}",
-                            settings.provider.label()
-                        ))
-                        .size(12)
-                        .color(theme.muted)
-                        .into(),
-                    );
-                    parts.push(
-                        row![
-                            button(text("Use Discord").size(12)).on_press(crate::app::settings(
-                                SettingsEvent::Plugins(Event::GifProviderUse(
-                                    "discord".to_string()
-                                ),)
-                            )),
-                            button(text("Use Tenor").size(12)).on_press(crate::app::settings(
-                                SettingsEvent::Plugins(Event::GifProviderUse("tenor".to_string()),)
-                            )),
-                            button(text("Use Giphy").size(12)).on_press(crate::app::settings(
-                                SettingsEvent::Plugins(Event::GifProviderUse("giphy".to_string()),)
-                            )),
-                        ]
-                        .spacing(6)
-                        .into(),
-                    );
-                    parts.push(
-                        text_input(
-                            "GIF provider API key (saved on this device)",
-                            &settings.api_key,
-                        )
-                        .on_input(|value| {
-                            crate::app::settings(SettingsEvent::Plugins(Event::GifProviderField(
-                                "api_key".to_string(),
-                                value,
-                            )))
-                        })
-                        .padding(6)
-                        .into(),
-                    );
-                    parts.push(
-                        text_input(
-                            "GIF provider timeout seconds (1-60)",
-                            &settings.timeout_secs.to_string(),
-                        )
-                        .on_input(|value| {
-                            crate::app::settings(SettingsEvent::Plugins(Event::GifProviderField(
-                                "timeout".to_string(),
-                                value,
-                            )))
-                        })
-                        .padding(6)
-                        .into(),
-                    );
-                    parts.push(
-                        button(text("Clear saved GIF provider").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::ClearGifProvider,
-                            )))
-                            .into(),
-                    );
-                    if !on {
-                        parts.push(
-                            text("Enable the GIF Provider Switcher plugin to use another GIF provider.")
-                                .size(12)
-                                .color(theme.muted)
-                                .into(),
-                        );
-                    }
-                    if let Some(note) = &self.s.plugin_note {
-                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
-                    }
-                }
-                if m.id == "voice-messages" {
-                    let settings = dislarp_core::voice_messages::settings();
-                    parts.push(
-                        text("Record from your microphone and send the recording to Discord as a voice message. Audio stays in memory until you press Send, then only the recording and waveform go to Discord; nothing is saved to disk. Only the maximum length is saved in layout.json on this device.")
-                            .size(12)
-                            .color(theme.muted)
-                            .into(),
-                    );
-                    parts.push(
-                        text_input(
-                            "Maximum voice message seconds (5-600)",
-                            &settings.max_duration_secs.to_string(),
-                        )
-                        .on_input(|value| {
-                            crate::app::settings(SettingsEvent::Plugins(
-                                Event::VoiceMessageMaxDuration(value),
-                            ))
-                        })
-                        .padding(6)
-                        .into(),
-                    );
-                    parts.push(
-                        button(text("Clear saved voice message settings").size(12))
-                            .on_press(crate::app::settings(SettingsEvent::Plugins(
-                                Event::ClearVoiceMessages,
-                            )))
-                            .into(),
-                    );
-                    if !on {
-                        parts.push(
-                            text("Enable the Voice Messages plugin to record and send voice messages.")
-                                .size(12)
-                                .color(theme.muted)
-                                .into(),
-                        );
-                    }
-                    if let Some(note) = &self.s.plugin_note {
-                        parts.push(text(note.clone()).size(12).color(theme.muted).into());
-                    }
-                }
-                if m.id == "send-stickers-as-links" {
-                    let settings = dislarp_core::send_stickers_as_links::settings();
-                    for (setting, label) in [
-                        ("send_directly", "Send links directly"),
-                        ("ignore_embed_permissions", "Ignore embed permissions"),
-                        (
-                            "should_send_animated_stickers",
-                            "Send animated stickers as links",
-                        ),
-                        ("should_highlight_animated", "Highlight animated stickers"),
-                    ] {
-                        let value = match setting {
-                            "send_directly" => settings.send_directly,
-                            "ignore_embed_permissions" => settings.ignore_embed_permissions,
-                            "should_highlight_animated" => settings.should_highlight_animated,
-                            _ => settings.should_send_animated_stickers,
-                        };
-                        parts.push(
-                            switch(
-                                label.to_string(),
-                                value,
-                                Some(crate::app::settings(SettingsEvent::Plugins(
-                                    Event::SendStickersAsLinksSetting(setting.to_string(), !value),
-                                ))),
-                            )
-                            .description("Send Stickers As Links")
-                            .view(self.cx.look),
-                        );
-                    }
-                    // The sticker size slider.
-                    let size = settings.sticker_size;
-                    let slider = iced::widget::slider(80..=160u32, size, move |value| {
-                        crate::app::settings(SettingsEvent::Plugins(
-                            Event::SendStickersAsLinksStickerSize(value),
-                        ))
-                    });
-                    parts.push(row![text("Sticker Size"), slider].spacing(8).into());
-                }
-            }
-        }
         // Planned (not-yet-implemented) plugins: names only, no toggles.
+        let reg = &self.cx.plugins;
         let planned: Vec<_> = reg
             .list()
-            .iter()
+            .into_iter()
             .filter(|m| !reg.is_implemented(&m.id))
-            .map(|m| m.name.clone())
+            .cloned()
             .collect();
         if !planned.is_empty() {
-            parts.push(text("Planned").size(14).color(theme.text).into());
-            for name in &planned {
-                parts.push(text(name.clone()).size(13).color(theme.muted).into());
+            parts.push(form::heading(theme, "Not implemented"));
+            for m in &planned {
+                let info = plugin_info(&m.id);
+                parts.push(text(m.name.clone()).size(13).color(theme.text).into());
+                parts.push(form::note(theme, info.description));
+                parts.push(form::note(
+                    theme,
+                    "This built-in is not implemented yet; it stays off.",
+                ));
             }
         }
-        let packs = reg.packs();
-        if !packs.is_empty() {
-            parts.push(text("Installed packs").size(14).color(theme.text).into());
-            for p in packs {
-                parts.push(
-                    row![
-                        text(format!("{} v{} ({})", p.name, p.version, p.id))
-                            .size(13)
-                            .color(theme.text),
-                        button(text("Remove").size(12)).on_press(crate::app::settings(
-                            SettingsEvent::Plugins(Event::RemovePack(p.id.clone()))
-                        )),
-                    ]
-                    .spacing(6)
-                    .into(),
-                );
-            }
+        column(parts).spacing(12).width(Length::Fill).into()
+    }
+
+    /// The plugin settings window over the Plugins page, when one is open.
+    pub(in crate::settings) fn plugin_window(self) -> Option<Element<'a, Message>> {
+        let id = self.s.plugin_open.as_deref()?;
+        let reg = &self.cx.plugins;
+        let manifest = reg.list().into_iter().find(|m| m.id == id).cloned()?;
+        let theme = self.cx.look.theme;
+        let on = reg.is_enabled(&manifest.id);
+        let info = plugin_info(&manifest.id);
+        let close = || crate::app::settings(SettingsEvent::Plugins(Event::ClosePlugin));
+        let mut parts: Vec<Element<'a, Message>> = vec![
+            self.cx
+                .look
+                .dialog_head(format!("{} settings", manifest.name), close()),
+            text(info.description).size(14).color(theme.text).into(),
+            form::note(theme, plugin_meta(&manifest)),
+            form::note(theme, info.help),
+            switch(
+                "Enabled",
+                on,
+                Some(crate::app::settings(SettingsEvent::Plugins(Event::Toggle(
+                    manifest.id.clone(),
+                    !on,
+                )))),
+            )
+            .description(if on {
+                "On. The settings below apply while the plugin is on."
+            } else {
+                "Off. Turn it on to use its settings."
+            })
+            .view(self.cx.look),
+        ];
+        if on {
+            parts.extend(self.plugin_settings(&manifest.id));
+        } else if let Some(disabled) = disabled_plugin_note(&manifest.id) {
+            parts.push(form::note(theme, disabled));
         }
-        column(parts).spacing(8).into()
+        if let Some(note) = self.s.plugin_note(&manifest.id) {
+            parts.push(form::note_in(note.to_string(), theme.accent));
+        }
+        parts.push(
+            row![
+                Space::new().width(Length::Fill),
+                controls::action(
+                    theme,
+                    "Back to plugins",
+                    controls::Kind::Ghost,
+                    Some(close())
+                )
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+        let width = (self.cx.look.window.width - 32.0).min(620.0);
+        Some(self.cx.look.framed(parts, width, close()))
+    }
+
+    /// A destructive plugin action's confirmation, over the page or window.
+    pub(in crate::settings) fn plugin_confirm_dialog(self) -> Option<Element<'a, Message>> {
+        let confirm = self.s.plugin_confirm.clone()?;
+        let theme = self.cx.look.theme;
+        let (what, warning) = match &confirm {
+            PluginConfirm::ClearMessageLogger => (
+                "This deletes every message the Message Logger keeps in memory.".to_string(),
+                "They are not written to disk, so nothing is lost elsewhere.".to_string(),
+            ),
+            PluginConfirm::ClearLoggerChannel(channel) => (
+                format!("This deletes the log entries for channel {channel}."),
+                "They are not written to disk, so nothing is lost elsewhere.".to_string(),
+            ),
+            PluginConfirm::ClearLoggerMessage(item) => (
+                format!("This deletes the saved history for message {item}."),
+                "They are not written to disk, so nothing is lost elsewhere.".to_string(),
+            ),
+            PluginConfirm::ClearTranslatorCache => (
+                "This deletes the translations held in memory.".to_string(),
+                "They are not saved anywhere; translating again refills the cache.".to_string(),
+            ),
+            PluginConfirm::ClearGifProvider => (
+                "This resets the GIF provider to Tenor and the timeout to 15 seconds.".to_string(),
+                "Custom Tenor and Giphy keys are cleared too; built-in keys are never removed or sent to you.".to_string(),
+            ),
+            PluginConfirm::RemoveTranslatorChannel(channel) => (
+                format!("This removes the saved languages for channel {channel}."),
+                "Messages in that channel go back to the general source and target.".to_string(),
+            ),
+            PluginConfirm::RemoveTranslatorServer(server) => (
+                format!("This removes the saved languages for server {server}."),
+                "Its channels go back to the general source and target unless they have their own.".to_string(),
+            ),
+            PluginConfirm::RemovePack(id) => (
+                format!("This removes imported pack {id} and un-applies its theme or keybinds."),
+                "Changes it applied cannot be restored from this dialog.".to_string(),
+            ),
+        };
+        let cancel = || crate::app::settings(SettingsEvent::Plugins(Event::CancelPluginConfirm));
+        let mut parts: Vec<Element<'a, Message>> = vec![
+            self.cx.look.dialog_head("Are you sure?", cancel()),
+            text(what).size(14).color(theme.text).into(),
+            form::note(theme, warning),
+        ];
+        let plugin_id = match &confirm {
+            PluginConfirm::ClearMessageLogger
+            | PluginConfirm::ClearLoggerChannel(_)
+            | PluginConfirm::ClearLoggerMessage(_) => Some("message-logger"),
+            PluginConfirm::ClearTranslatorCache
+            | PluginConfirm::RemoveTranslatorChannel(_)
+            | PluginConfirm::RemoveTranslatorServer(_) => Some("translator"),
+            PluginConfirm::ClearGifProvider => Some("gif-provider-switcher"),
+            PluginConfirm::RemovePack(id) => Some(id.as_str()),
+        };
+        if let Some(note) = plugin_id.and_then(|id| self.s.plugin_note(id)) {
+            parts.push(form::note(theme, note.to_string()));
+        }
+        parts.push(
+            row![
+                Space::new().width(Length::Fill),
+                controls::action(theme, "Cancel", controls::Kind::Ghost, Some(cancel())),
+                controls::action(
+                    theme,
+                    "Confirm",
+                    controls::Kind::Danger,
+                    Some(crate::app::settings(SettingsEvent::Plugins(
+                        Event::ConfirmPlugin(confirm)
+                    ))),
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        );
+        let width = (self.cx.look.window.width - 32.0).min(440.0);
+        Some(self.cx.look.framed(parts, width, cancel()))
+    }
+
+    /// The controls inside a plugin's own settings window.
+    fn plugin_settings(self, id: &str) -> Vec<Element<'a, Message>> {
+        match id {
+            "message-logger" => self.message_logger_settings(),
+            "translator" => self.translator_settings(),
+            "gif-provider-switcher" => self.gif_settings(),
+            "voice-messages" => self.voice_settings(),
+            "send-stickers-as-links" => self.send_stickers_settings(),
+            "direct-file-download" => self.direct_file_settings(),
+            "clear-urls" => self.clear_urls_settings(),
+            "embed-more-images" => self.embed_more_settings(),
+            "better-chat-names" => self.better_chat_names_settings(),
+            "staff-tag" => self.staff_tag_settings(),
+            "read-all-notifications-button" => self.read_all_settings(),
+            "fake-nitro" => self.fake_nitro_settings(),
+            "fake-profile-themes" => self.fake_profile_themes_settings(),
+            "better-animations" => self.better_animations_settings(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -1735,7 +2564,86 @@ fn parse_combo_to_core_shortcut(combo: &str) -> Option<dislarp_core::keybinds::S
 
 #[cfg(test)]
 mod tests {
+    use super::disabled_plugin_note;
     use super::parse_combo_to_core_shortcut;
+    use super::plugin_info;
+    use super::set_fake_nitro_field;
+    use dislarp_core::plugins::fake_nitro;
+
+    #[test]
+    fn every_builtin_plugin_has_card_copy_and_an_off_note() {
+        for id in [
+            "direct-file-download",
+            "message-logger",
+            "translator",
+            "gif-provider-switcher",
+            "voice-messages",
+            "clear-urls",
+            "send-stickers-as-links",
+            "embed-more-images",
+            "better-chat-names",
+            "staff-tag",
+            "fake-nitro",
+            "fake-profile-themes",
+            "read-all-notifications-button",
+            "better-animations",
+        ] {
+            let info = plugin_info(id);
+            assert!(!info.description.is_empty(), "{id} description");
+            assert!(!info.author.is_empty(), "{id} author");
+            assert!(!info.help.is_empty(), "{id} help");
+            assert!(disabled_plugin_note(id).is_some(), "{id} off note");
+        }
+    }
+
+    #[test]
+    fn fake_nitro_settings_wire_all_eleven_fields() {
+        let mut defaults = fake_nitro::Settings::default();
+        assert!(!set_fake_nitro_field(
+            &mut defaults,
+            "enable_emoji_bypass",
+            "maybe"
+        ));
+        assert!(
+            defaults.enable_emoji_bypass,
+            "bad bool leaves the field alone"
+        );
+
+        let mut settings = fake_nitro::Settings::default();
+        for (field, value) in [
+            ("enable_emoji_bypass", "false"),
+            ("emoji_size", "128"),
+            ("transform_emojis", "false"),
+            ("enable_sticker_bypass", "false"),
+            ("sticker_size", "96"),
+            ("transform_stickers", "false"),
+            ("transform_compound_sentence", "true"),
+            ("enable_stream_quality_bypass", "false"),
+            ("use_hyper_links", "false"),
+            ("hyper_link_text", "[{{NAME}}]"),
+            ("disable_embed_permission_check", "true"),
+        ] {
+            assert!(set_fake_nitro_field(&mut settings, field, value), "{field}");
+        }
+        assert_eq!(
+            settings,
+            fake_nitro::Settings {
+                enable_emoji_bypass: false,
+                emoji_size: 128,
+                transform_emojis: false,
+                enable_sticker_bypass: false,
+                sticker_size: 96,
+                transform_stickers: false,
+                transform_compound_sentence: true,
+                enable_stream_quality_bypass: false,
+                use_hyper_links: false,
+                hyper_link_text: "[{{NAME}}]".to_string(),
+                disable_embed_permission_check: true,
+            }
+        );
+        assert!(!set_fake_nitro_field(&mut settings, "emoji_size", "wide"));
+        assert!(!set_fake_nitro_field(&mut settings, "unknown", "true"));
+    }
 
     #[test]
     fn parses_valid_combo() {

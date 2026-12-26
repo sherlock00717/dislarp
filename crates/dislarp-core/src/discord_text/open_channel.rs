@@ -14,8 +14,8 @@ use crate::chat::SendOptions;
 use super::{
     channels::SharedPreviews,
     render::{
-        chat_card, chat_embed, chat_notice, chat_poll, chat_voice, custom_emoji, rendered,
-        reply_snippet, sent_id, system_body, used_command,
+        chat_card, chat_embed, chat_notice, chat_poll, chat_voice, custom_emoji, fake_received,
+        rendered, reply_snippet, sent_id, system_body, used_command,
     },
     *,
 };
@@ -180,6 +180,9 @@ pub struct OpenChannel {
     /// Messages deleted while the channel is open. A page asked for before
     /// Discord deleted one can still carry it, and mustn't bring it back.
     deleted: HashSet<u64>,
+    /// Messages the Message Logger kept after Discord deleted them. Once
+    /// the log forgets one (cleared), its row leaves the chat for good.
+    kept_deleted: HashSet<u64>,
     /// This account's reactions on their way to Discord, by message and
     /// emoji: another click on one waits for it, as Discord's client does,
     /// so a burst of clicks can't race.
@@ -239,18 +242,27 @@ impl OpenChannel {
     ) -> Option<Self> {
         let mut open = Self::new(room)?;
         open.previews = previews;
-        if let Some(parent) = discord
-            .snapshots()
-            .borrow()
+        let snapshots = discord.snapshots();
+        let snapshots = snapshots.borrow();
+        if let Some(parent) = snapshots
             .servers
             .iter()
             .find(|server| server.id == open.guild)
             .and_then(|server| server.channel(&open.channel))
-            .filter(|channel| channel.thread.is_some())
-            .and_then(|thread| thread.parent.clone())
+            .and_then(|channel| channel.parent.clone())
         {
-            open.members_of = parent;
+            crate::message_logger::note_channel_parent(&open.channel, &parent);
+            if snapshots
+                .servers
+                .iter()
+                .find(|server| server.id == open.guild)
+                .and_then(|server| server.channel(&open.channel))
+                .is_some_and(|channel| channel.thread.is_some())
+            {
+                open.members_of = parent;
+            }
         }
+        drop(snapshots);
         for message in dislarp_discord::cache::messages(&open.channel) {
             open.shown.messages.insert(message.order(), message);
             open.loaded = true;
@@ -277,6 +289,7 @@ impl OpenChannel {
             pending: Vec::new(),
             sent: HashSet::new(),
             deleted: HashSet::new(),
+            kept_deleted: HashSet::new(),
             reacting: Arc::default(),
             loading_earlier: false,
             loading_later: false,
@@ -696,23 +709,33 @@ impl OpenChannel {
             && *channel == self.channel
         {
             // The Message Logger may keep a deleted message in the chat.
+            // Ephemeral messages are never kept, as Vencord leaves them out.
             let order = id.parse().unwrap_or_default();
             let known = self.message(order);
             let keep = match known {
                 Some(message) => {
                     let guild = message.guild_id.as_deref().unwrap_or("");
-                    if crate::message_logger::ignores_place(guild, &self.channel) {
+                    if message.ephemeral
+                        || crate::message_logger::ignores_place(guild, &self.channel)
+                    {
                         false
                     } else {
-                        crate::message_logger::keeps(&message.author_id, message.bot, id)
+                        crate::message_logger::keeps_in(
+                            &self.channel,
+                            &message.author_id,
+                            message.bot,
+                            id,
+                        )
                     }
                 }
                 None => false,
             };
             if keep {
+                self.kept_deleted.insert(order);
                 // The row is rebuilt, so it reads as deleted.
                 self.rendered.remove(&order);
             } else {
+                self.kept_deleted.remove(&order);
                 self.deleted.insert(order);
             }
         }
@@ -866,6 +889,7 @@ impl OpenChannel {
         duration_ms: u64,
         waveform: Vec<u8>,
         silent: bool,
+        reply: Option<String>,
     ) -> Result<(), &'static str> {
         if ogg.is_empty() || duration_ms == 0 {
             return Err("Dislarp could not prepare the voice message.");
@@ -875,10 +899,18 @@ impl OpenChannel {
         }
         let nonce = dislarp_discord::message::nonce();
         self.sent.insert(nonce.clone());
+        let reply = match reply {
+            Some(item) => Some(
+                sent_id(&item)
+                    .ok_or("You can reply once that message has been sent.")?
+                    .to_owned(),
+            ),
+            None => None,
+        };
         self.pending.push(Pending {
             nonce: nonce.clone(),
             body: String::new(),
-            reply: None,
+            reply,
             options: SendOptions {
                 quiet_reply: false,
                 silent,
@@ -928,6 +960,7 @@ impl OpenChannel {
                             dislarp_discord::service::VoiceUpload {
                                 nonce: &nonce,
                                 silent: options.silent,
+                                reply: reply.as_deref(),
                                 ogg: voice.ogg,
                                 duration_secs: voice.duration_ms as f64 / 1000.0,
                                 waveform: voice.waveform,
@@ -1721,11 +1754,44 @@ impl OpenChannel {
             may_forward,
             deletes,
             moderates,
+            logger: crate::message_logger::changes(),
         };
         if !rendering.alike(&self.rendered_with) {
             self.rendered.clear();
         }
         self.rendered_with = rendering;
+        // A kept deleted message the log no longer remembers leaves the chat,
+        // as Vencord removes it from the store when its history is cleared.
+        if !self.kept_deleted.is_empty() {
+            let gone: Vec<u64> = self
+                .kept_deleted
+                .iter()
+                .copied()
+                .filter(|order| {
+                    self.message(*order)
+                        .is_none_or(|message| !crate::message_logger::is_deleted(&message.id))
+                })
+                .collect();
+            for order in gone {
+                self.kept_deleted.remove(&order);
+                self.rendered.remove(&order);
+                if self.shown.messages.remove(&order).is_some() {
+                    self.dirty = true;
+                }
+                if let Some(latest) = &mut self.latest
+                    && latest.messages.remove(&order).is_some()
+                {
+                    self.dirty = true;
+                }
+                self.deleted.insert(order);
+            }
+        }
+        if let Some(server) = server.as_ref()
+            && let Some(channel) = server.server.channel(&self.channel)
+            && let Some(parent) = &channel.parent
+        {
+            crate::message_logger::note_channel_parent(&self.channel, parent);
+        }
         let server = server.as_ref();
         let name = |user: &str, fallback: &str| {
             discord
@@ -1829,6 +1895,7 @@ impl OpenChannel {
                         video: false,
                         audio: true,
                         description: None,
+                        fake: false,
                     })
                     .chain(pending.files.iter().map(|file| Attachment {
                         name: file.name.clone(),
@@ -1844,6 +1911,7 @@ impl OpenChannel {
                         video: false,
                         audio: false,
                         description: None,
+                        fake: false,
                     }))
                     .collect(),
                 ..Default::default()
@@ -1879,14 +1947,23 @@ impl OpenChannel {
         let author = name(&message.author_id, &message.author);
         let marks = server.map(|server| &*server.marks);
         let server = server.map(|server| &*server.server);
-        let (body, mentions) = rendered(discord, server, &message.content);
+        let received = fake_received(message);
+        let (body, mentions) = rendered(discord, server, &received.content);
         let body = match &message.system {
             Some(system) => system_body(&author, system),
             None => body,
         };
-        let attachments = message
+        let ignored_embed =
+            |url: &str| crate::plugins::fake_nitro::should_ignore_embed(url, &message.content);
+        let mut attachments: Vec<Attachment> = message
             .attachments
             .iter()
+            .filter(|attachment| {
+                !matches!(
+                    attachment.shown,
+                    Shown::Embed(_) | Shown::Poster(_) | Shown::Thumbnail(_)
+                ) || !ignored_embed(&attachment.url)
+            })
             .map(|attachment| {
                 let mut preview_of = |url: &String| match self.pictures.get(url) {
                     Some(picture) => Some(picture.clone()),
@@ -1938,12 +2015,46 @@ impl OpenChannel {
                             .unwrap_or_else(|| attachment.url.clone()),
                     ),
                     description: attachment.description.clone(),
+                    fake: false,
                 }
             })
             .collect();
+        // Fake sticker links render as stickers, not as text or embeds.
+        for sticker in &received.stickers {
+            let picture = sticker.url.clone();
+            if !self.pictures.contains_key(&picture)
+                && self.visible.contains(&message.order())
+                && !wanted.contains(&picture)
+            {
+                wanted.push(picture.clone());
+            }
+            let preview = self.pictures.get(&picture).cloned().flatten().or_else(|| {
+                self.previews
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .get(&picture)
+            });
+            attachments.push(Attachment {
+                name: format!("{}.png", sticker.name),
+                size: None,
+                image: true,
+                dimensions: Some((160, 160)),
+                preview,
+                preview_failed: false,
+                placement: Placement::Sticker,
+                spoiler: false,
+                video: false,
+                audio: false,
+                gif: None,
+                url: Some(picture.into()),
+                description: None,
+                fake: true,
+            });
+        }
         let embeds = message
             .embeds
             .iter()
+            .filter(|embed| !embed.url.as_deref().is_some_and(ignored_embed))
             .map(|embed| chat_embed(discord, server, embed))
             .collect();
         let cards = message
@@ -2002,6 +2113,7 @@ impl OpenChannel {
         let mut row = ChatMessage {
             id,
             item: format!("d:{}", message.id),
+            channel_id: Some(self.room.clone()),
             application_id: message.application_id.clone(),
             interaction: message
                 .interaction
@@ -2072,7 +2184,10 @@ impl OpenChannel {
             embeds,
             cards,
             mentions,
-            emoji: custom_emoji(message),
+            emoji: custom_emoji(message)
+                .into_iter()
+                .chain(received.emoji)
+                .collect(),
             can_reply: ordinary && shared,
             can_edit: own && message.editable,
             can_delete: shared && self.rendered_with.deletes.allow(message, me),
@@ -2218,6 +2333,8 @@ pub(super) struct Rendering {
     /// This account has Moderate Members in the server, so its messages
     /// show whom it outranks timed out.
     pub(super) moderates: bool,
+    /// The Message Logger's change count, so clearing or editing redraws.
+    pub(super) logger: u64,
 }
 
 impl Rendering {
@@ -2259,6 +2376,7 @@ impl Rendering {
             && self.may_forward == other.may_forward
             && self.deletes == other.deletes
             && self.moderates == other.moderates
+            && self.logger == other.logger
             && server
     }
 }
@@ -2281,16 +2399,34 @@ fn change(messages: &mut BTreeMap<u64, Message>, channel: &str, event: &Live) ->
     match event {
         Live::Updated(message) if message.channel_id == channel => {
             let known = messages.get_mut(&message.order())?;
-            // The Message Logger keeps a message's earlier wordings.
+            // The Message Logger keeps a message's earlier wordings and the
+            // attachments an edit removed; ephemeral messages are never kept.
             let old = known.content.clone();
-            if old != message.content {
-                crate::message_logger::edited(
-                    &message.author_id,
-                    message.bot,
-                    &message.id,
-                    &old,
-                    &message.content,
-                );
+            let old_attachments: Vec<String> =
+                known.attachments.iter().map(|a| a.name.clone()).collect();
+            let new_attachments: Vec<String> =
+                message.attachments.iter().map(|a| a.name.clone()).collect();
+            if !message.ephemeral {
+                if old != message.content {
+                    crate::message_logger::edited_in(
+                        channel,
+                        &message.author_id,
+                        message.bot,
+                        &message.id,
+                        &old,
+                        &message.content,
+                    );
+                }
+                if old_attachments != new_attachments {
+                    crate::message_logger::attachments_changed(
+                        channel,
+                        &message.author_id,
+                        message.bot,
+                        &message.id,
+                        &old_attachments,
+                        &new_attachments,
+                    );
+                }
             }
             // Updates don't always carry reactions; keep the counted ones,
             // and a poll's votes unless it carries them, and the original a

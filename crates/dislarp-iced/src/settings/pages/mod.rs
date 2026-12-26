@@ -81,6 +81,7 @@ pub enum Pref {
     HideBlocked(bool),
     CheckUpdates(bool),
     Nightlies(bool),
+    InstallUpdatesAutomatically(bool),
     OpenOnStartup(bool),
     StartMinimized(bool),
     DiscordLinks(bool),
@@ -370,6 +371,10 @@ impl Settings {
             Pref::Nightlies(on) => {
                 prefs.update_nightlies = on;
                 cx.keep("update_nightlies", on);
+            }
+            Pref::InstallUpdatesAutomatically(on) => {
+                prefs.install_updates_automatically = on;
+                cx.keep("install_updates_automatically", on);
             }
             Pref::OpenOnStartup(on) => {
                 set_autostart(match on {

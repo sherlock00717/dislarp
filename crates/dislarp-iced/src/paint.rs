@@ -154,6 +154,54 @@ pub fn fitted(source: &[u8], from: (u32, u32), to: (u32, u32), cover: bool) -> V
     out
 }
 
+/// A picture in the renderer's format stretched to exactly `width` by
+/// `height`, ignoring its shape, by area averaging. Wallpapers use it for
+/// the Stretch fit.
+pub fn stretched(source: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    let ((source_width, source_height), (width, height)) = (from, to);
+    let (sx, sy) = (
+        source_width as f32 / width as f32,
+        source_height as f32 / height as f32,
+    );
+    let straight = crate::renderer::gpu();
+    let mut out = vec![0u8; (width * height * 4) as usize];
+    let span = |start: f32, step: f32, index: u32, limit: u32| {
+        let from = ((start + index as f32 * step) as u32).min(limit - 1);
+        let to = ((start + (index + 1) as f32 * step).ceil() as u32).clamp(from + 1, limit);
+        (from, to)
+    };
+    for y in 0..height {
+        let (y0, y1) = span(0.0, sy, y, source_height);
+        for x in 0..width {
+            let (x0, x1) = span(0.0, sx, x, source_width);
+            let mut sum = [0u32; 4];
+            for row in y0..y1 {
+                let start = ((row * source_width + x0) * 4) as usize;
+                for pixel in source[start..start + ((x1 - x0) * 4) as usize]
+                    .as_chunks::<4>()
+                    .0
+                {
+                    let weight = if straight { u32::from(pixel[3]) } else { 1 };
+                    for channel in 0..3 {
+                        sum[channel] += u32::from(pixel[channel]) * weight;
+                    }
+                    sum[3] += u32::from(pixel[3]);
+                }
+            }
+            let count = (y1 - y0) * (x1 - x0);
+            let at = ((y * width + x) * 4) as usize;
+            let colour_count = if straight { sum[3] } else { count };
+            for channel in 0..3 {
+                out[at + channel] = (sum[channel] + colour_count / 2)
+                    .checked_div(colour_count)
+                    .unwrap_or(0) as u8;
+            }
+            out[at + 3] = ((sum[3] + count / 2) / count) as u8;
+        }
+    }
+    out
+}
+
 /// A display name drawn whole with its style, as on a profile card: the
 /// colours, gradients, strokes and stacked copies of each effect. The text
 /// box (the line's height, the text's width) starts `margin` pixels in from

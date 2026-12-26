@@ -21,14 +21,18 @@ pub(super) fn command(
     // chosen, searches, trending GIFs and suggestions go to that provider
     // instead of Discord's GIF proxy; a pick is not reported to Discord.
     if let Some(settings) = crate::gif_provider::active() {
+        // Adopt Discord's locale and the format Discord's GIF proxy asks for
+        // (`tinywebp` on Linux) so Tenor/Giphy requests match the picker.
+        crate::gif_provider::sync_discord_preferences();
         match &command {
             DiscordCommand::GifCategories => {
                 let events = events.clone();
+                let settings = settings.clone();
                 tokio::spawn(async move {
-                    let result = match crate::gif_provider::search(&settings, None).await {
-                        Ok(gifs) => Ok((Vec::new(), gifs.into_iter().next())),
-                        Err(error) => Err(format!("Couldn't load GIFs: {error}")),
-                    };
+                    let result = crate::gif_provider::categories(&settings)
+                        .await
+                        .map(|categories| (categories.categories, categories.preview))
+                        .map_err(|error| format!("Couldn't load GIFs: {error}"));
                     let _ = events.send(Event::GifCategories(result));
                 });
                 return None;
@@ -45,14 +49,34 @@ pub(super) fn command(
                 return None;
             }
             DiscordCommand::GifSuggestions(query) => {
-                // The third-party providers have no search suggestions here.
-                let _ = events.send(Event::GifSuggestions {
-                    query: query.clone(),
-                    terms: Vec::new(),
+                let query = query.clone();
+                let events = events.clone();
+                let settings = settings.clone();
+                tokio::spawn(async move {
+                    let terms = match crate::gif_provider::suggestions(&settings, &query).await {
+                        Ok(terms) => terms,
+                        Err(error) => {
+                            tracing::debug!(%error, "could not suggest GIF searches");
+                            Vec::new()
+                        }
+                    };
+                    let _ = events.send(Event::GifSuggestions { query, terms });
                 });
                 return None;
             }
-            DiscordCommand::GifPicked { .. } => return None,
+            DiscordCommand::GifPicked { id, query } => {
+                let id = id.clone();
+                let query = query.clone();
+                let settings = settings.clone();
+                tokio::spawn(async move {
+                    if let Err(error) =
+                        crate::gif_provider::register_share(&settings, &id, &query).await
+                    {
+                        tracing::debug!(%error, "could not report the GIF picked");
+                    }
+                });
+                return None;
+            }
             _ => {}
         }
     }
@@ -654,6 +678,7 @@ fn kept_home(home: &dislarp_discord::cache::KeptHome) -> (Vec<GifCategory>, Opti
         gif_src: kept.gif_src.clone(),
         width: kept.width,
         height: kept.height,
+        preview: String::new(),
     });
     (categories, preview)
 }
@@ -738,6 +763,7 @@ pub(crate) fn favorite_gif(attachment: &dislarp_discord::message::Attachment) ->
         gif_src: String::new(),
         width,
         height,
+        preview: String::new(),
     })
 }
 
@@ -805,6 +831,8 @@ fn gif(gif: dislarp_discord::gifs::Gif) -> Gif {
         gif_src: gif.gif_src,
         width: gif.width,
         height: gif.height,
+        // Discord's own Klipy response doesn't carry a preview field this far.
+        preview: String::new(),
     }
 }
 

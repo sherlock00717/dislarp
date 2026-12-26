@@ -631,7 +631,7 @@ pub fn search_sync(app: &mut App) {
                 let parent = state.rooms.iter().find(|room| room.id == *parent)?;
                 Some((
                     crate::sidebar::room_icon(parent),
-                    dislarp_core::chat_names::display(&parent.name).into_owned(),
+                    dislarp_core::chat_names::display_for_room(parent, &parent.name).into_owned(),
                 ))
             };
             // A listed channel, or a thread Discord named with the results.
@@ -639,7 +639,8 @@ pub fn search_sync(app: &mut App) {
             let heading = match (listed, &hit.thread) {
                 _ if !server || !starts => None,
                 (Some(room), _) => {
-                    let name = dislarp_core::chat_names::display(&room.name).into_owned();
+                    let name =
+                        dislarp_core::chat_names::display_for_room(room, &room.name).into_owned();
                     Some(Heading {
                         icon: crate::sidebar::room_icon(room),
                         marks: words.marks(&name),
@@ -648,7 +649,7 @@ pub fn search_sync(app: &mut App) {
                     })
                 }
                 (None, Some((name, parent))) => {
-                    let name = dislarp_core::chat_names::display(name).into_owned();
+                    let name = dislarp_core::chat_names::display_channel(name, true).into_owned();
                     Some(Heading {
                         icon: Icon::Thread,
                         marks: words.marks(&name),

@@ -107,11 +107,99 @@ impl OrganizationState {
         Self::default()
     }
 
+    /// Folder ids in display order: `folder_order` without duplicates or
+    /// stale ids, then any folder it left out.
+    pub fn ordered_folder_ids(&self) -> Vec<String> {
+        let mut order = Vec::with_capacity(self.folders.len());
+        for id in self.folder_order.iter().chain(self.folders.keys()) {
+            if self.folders.contains_key(id) && !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
+        order
+    }
+
+    /// Repair order lists and memberships loaded from disk or left by an
+    /// older version: no duplicate or unknown folder ids, every folder in
+    /// `folder_order`, and no duplicate server ids inside a folder.
+    pub fn normalize(&mut self) {
+        self.folder_order = self.ordered_folder_ids();
+        for folder in self.folders.values_mut() {
+            dedupe(&mut folder.server_ids);
+        }
+        dedupe(&mut self.dm_pin_order);
+        self.dm_pin_order.retain(|id| self.dm_pins.contains_key(id));
+        dedupe(&mut self.server_order);
+        dedupe(&mut self.dm_order);
+        dedupe(&mut self.channel_pins);
+    }
+
+    /// Reorder each folder's server list to follow the global manual server
+    /// order, leaving servers not listed yet in their folder order after the
+    /// listed ones. Empty manual order leaves folders untouched.
+    fn sync_folders_to_server_order(&mut self) {
+        if self.server_order.is_empty() {
+            return;
+        }
+        let order = self.server_order.clone();
+        for folder in self.folders.values_mut() {
+            let mut ranked: Vec<(usize, String)> = folder
+                .server_ids
+                .drain(..)
+                .enumerate()
+                .map(|(index, id)| {
+                    let rank = order
+                        .iter()
+                        .position(|known| known == &id)
+                        .unwrap_or(order.len() + index);
+                    (rank, id)
+                })
+                .collect();
+            ranked.sort_by_key(|(rank, _)| *rank);
+            folder.server_ids = ranked.into_iter().map(|(_, id)| id).collect();
+            dedupe(&mut folder.server_ids);
+        }
+    }
+
+    /// Put `server_id` next to `before_id` (before it) or `after_id` (after
+    /// it) in the global manual server order, when that order is in use.
+    fn place_in_server_order(
+        &mut self,
+        server_id: &str,
+        before_id: Option<&str>,
+        after_id: Option<&str>,
+    ) {
+        if self.server_order.is_empty() {
+            return;
+        }
+        self.server_order.retain(|id| id != server_id);
+        if let Some(other) = after_id.filter(|id| self.server_order.iter().any(|x| x == id)) {
+            let pos = self
+                .server_order
+                .iter()
+                .position(|id| id == other)
+                .expect("checked");
+            self.server_order.insert(pos + 1, server_id.to_owned());
+        } else if let Some(other) = before_id.filter(|id| self.server_order.iter().any(|x| x == id))
+        {
+            let pos = self
+                .server_order
+                .iter()
+                .position(|id| id == other)
+                .expect("checked");
+            self.server_order.insert(pos, server_id.to_owned());
+        } else {
+            self.server_order.push(server_id.to_owned());
+        }
+    }
+
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        let mut state: Self = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        state.normalize();
+        state
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -148,9 +236,26 @@ impl OrganizationState {
         folder_id: &str,
         server_id: String,
     ) -> Result<(), String> {
-        let f = self.folders.get_mut(folder_id).ok_or("unknown folder")?;
-        if !f.server_ids.contains(&server_id) {
-            f.server_ids.push(server_id);
+        if !self.folders.contains_key(folder_id) {
+            return Err("unknown folder".into());
+        }
+        let already = self.folders[folder_id]
+            .server_ids
+            .iter()
+            .any(|s| s == &server_id);
+        for (id, folder) in self.folders.iter_mut() {
+            if id == folder_id {
+                dedupe(&mut folder.server_ids);
+            } else {
+                folder.server_ids.retain(|s| s != &server_id);
+            }
+        }
+        if !already {
+            self.folders
+                .get_mut(folder_id)
+                .expect("checked folder")
+                .server_ids
+                .push(server_id);
         }
         Ok(())
     }
@@ -203,11 +308,10 @@ impl OrganizationState {
 
     /// The first folder holding `server_id`, in display order.
     pub fn folder_of_server(&self, server_id: &str) -> Option<String> {
-        self.folder_order.iter().find_map(|id| {
+        self.ordered_folder_ids().into_iter().find(|id| {
             self.folders
                 .get(id)
-                .filter(|f| f.server_ids.iter().any(|s| s == server_id))
-                .map(|_| id.clone())
+                .is_some_and(|f| f.server_ids.iter().any(|s| s == server_id))
         })
     }
 
@@ -223,42 +327,66 @@ impl OrganizationState {
         if !self.folders.contains_key(folder_id) {
             return Err("unknown folder".into());
         }
+        // Dropping a server onto itself leaves it where it is.
+        if relative_to.is_some_and(|(other, _)| other == server_id)
+            && self.folders[folder_id]
+                .server_ids
+                .iter()
+                .any(|s| s == server_id)
+        {
+            return Ok(());
+        }
         for f in self.folders.values_mut() {
             f.server_ids.retain(|s| s != server_id);
+            dedupe(&mut f.server_ids);
         }
-        let target = match relative_to {
-            Some((other, _))
-                if !self.folders[folder_id]
-                    .server_ids
-                    .contains(&other.to_owned()) =>
-            {
-                None
-            }
-            Some((other, _)) => Some(other.to_owned()),
-            None => None,
-        };
-        let f = self.folders.get_mut(folder_id).expect("checked folder");
-        let index = target
-            .and_then(|other| {
-                f.server_ids.iter().position(|s| s == &other).map(|pos| {
-                    if relative_to.is_some_and(|(_, before)| before) {
-                        pos
-                    } else {
-                        pos + 1
-                    }
+        let (prev, next) = {
+            let f = self.folders.get_mut(folder_id).expect("checked folder");
+            let target = match relative_to {
+                Some((other, _))
+                    if other != server_id && f.server_ids.iter().any(|s| s == other) =>
+                {
+                    Some(other.to_owned())
+                }
+                _ => None,
+            };
+            let index = target
+                .and_then(|other| {
+                    f.server_ids.iter().position(|s| s == &other).map(|pos| {
+                        if relative_to.is_some_and(|(_, before)| before) {
+                            pos
+                        } else {
+                            pos + 1
+                        }
+                    })
                 })
-            })
-            .unwrap_or(f.server_ids.len());
-        f.server_ids.insert(index, server_id.to_owned());
+                .unwrap_or(f.server_ids.len());
+            f.server_ids.insert(index, server_id.to_owned());
+            (
+                index.checked_sub(1).map(|at| f.server_ids[at].clone()),
+                f.server_ids.get(index + 1).cloned(),
+            )
+        };
+        let (before_id, after_id) = match relative_to {
+            Some((other, true)) => (Some(other), None),
+            Some((other, false)) => (None, Some(other)),
+            None => (next.as_deref(), prev.as_deref()),
+        };
+        self.place_in_server_order(server_id, before_id, after_id);
         Ok(())
     }
 
     /// Remove a server from every local folder. Returns the folder it left.
     pub fn remove_server_from_local_folders(&mut self, server_id: &str) -> Option<String> {
         let mut left = None;
-        for id in &self.folder_order {
-            if self.folders[id].server_ids.iter().any(|s| s == server_id) && left.is_none() {
-                left = Some(id.clone());
+        for id in self.ordered_folder_ids() {
+            if left.is_none()
+                && self
+                    .folders
+                    .get(&id)
+                    .is_some_and(|f| f.server_ids.iter().any(|s| s == server_id))
+            {
+                left = Some(id);
             }
         }
         for f in self.folders.values_mut() {
@@ -280,14 +408,14 @@ impl OrganizationState {
         if folder_id == relative_to {
             return Ok(());
         }
-        self.folder_order.retain(|id| id != folder_id);
-        let pos = self
-            .folder_order
+        let mut order = self.ordered_folder_ids();
+        order.retain(|id| id != folder_id);
+        let pos = order
             .iter()
             .position(|id| id == relative_to)
             .ok_or("unknown folder")?;
-        self.folder_order
-            .insert(if before { pos } else { pos + 1 }, folder_id.to_owned());
+        order.insert(if before { pos } else { pos + 1 }, folder_id.to_owned());
+        self.folder_order = order;
         Ok(())
     }
 
@@ -299,6 +427,9 @@ impl OrganizationState {
         relative_to: &str,
         before: bool,
     ) {
+        if server_id == relative_to {
+            return;
+        }
         let mut order = self.manual_server_ids(all);
         order.retain(|id| id != server_id);
         let Some(pos) = order.iter().position(|id| id == relative_to) else {
@@ -306,6 +437,7 @@ impl OrganizationState {
         };
         order.insert(if before { pos } else { pos + 1 }, server_id.to_owned());
         self.server_order = order;
+        self.sync_folders_to_server_order();
     }
 
     /// Move a server up or down inside the folder that holds it.
@@ -313,16 +445,24 @@ impl OrganizationState {
         let folder = self
             .folder_of_server(server_id)
             .ok_or("server is not in a folder")?;
-        let f = self.folders.get_mut(&folder).expect("found folder");
-        let Some(pos) = f.server_ids.iter().position(|s| s == server_id) else {
-            return Ok(());
+        let (prev, next) = {
+            let f = self.folders.get_mut(&folder).expect("found folder");
+            dedupe(&mut f.server_ids);
+            let Some(pos) = f.server_ids.iter().position(|s| s == server_id) else {
+                return Ok(());
+            };
+            let last = f.server_ids.len().saturating_sub(1) as isize;
+            let next = (pos as isize + delta).clamp(0, last) as usize;
+            if next != pos {
+                let id = f.server_ids.remove(pos);
+                f.server_ids.insert(next, id);
+            }
+            (
+                next.checked_sub(1).map(|at| f.server_ids[at].clone()),
+                f.server_ids.get(next + 1).cloned(),
+            )
         };
-        let last = f.server_ids.len().saturating_sub(1) as isize;
-        let next = (pos as isize + delta).clamp(0, last) as usize;
-        if next != pos {
-            let id = f.server_ids.remove(pos);
-            f.server_ids.insert(next, id);
-        }
+        self.place_in_server_order(server_id, next.as_deref(), prev.as_deref());
         Ok(())
     }
 
@@ -331,35 +471,74 @@ impl OrganizationState {
         if !self.folders.contains_key(id) {
             return Err("unknown folder".to_string());
         }
-        let pos = self.folder_order.iter().position(|x| x == id);
-        let Some(pos) = pos else {
-            self.folder_order.push(id.to_string());
-            return Ok(());
+        let mut order = self.ordered_folder_ids();
+        let Some(pos) = order.iter().position(|x| x == id) else {
+            return Err("unknown folder".to_string());
         };
-        let id = self.folder_order.remove(pos);
-        let index = new_index.min(self.folder_order.len());
-        self.folder_order.insert(index, id);
+        let moved = order.remove(pos);
+        let index = new_index.min(order.len());
+        order.insert(index, moved);
+        self.folder_order = order;
         Ok(())
     }
 
     /// Sort folders alphabetically by name, keeping `folder_order` in sync.
     pub fn sort_folders_by_name(&mut self) {
-        let mut ids: Vec<String> = self.folders.keys().cloned().collect();
+        let mut ids = self.ordered_folder_ids();
         ids.sort_by(|a, b| {
             self.folders[a]
                 .name
                 .to_lowercase()
                 .cmp(&self.folders[b].name.to_lowercase())
+                .then_with(|| a.cmp(b))
         });
         self.folder_order = ids;
     }
 
-    /// Folders that contain the given server.
+    /// Sort servers alphabetically by name, as `(id, name)` pairs, into the
+    /// manual server order and keep folder memberships in step.
+    pub fn sort_servers_by_name(&mut self, servers: &[(String, String)]) {
+        let mut ids: Vec<(String, String)> = Vec::new();
+        for (id, name) in servers {
+            if !ids.iter().any(|(known, _)| known == id) {
+                ids.push((id.clone(), name.clone()));
+            }
+        }
+        ids.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        self.server_order = ids.into_iter().map(|(id, _)| id).collect();
+        self.sync_folders_to_server_order();
+    }
+
+    /// Sort DMs alphabetically by name, as `(id, name)` pairs, into the
+    /// manual DM order.
+    pub fn sort_dms_by_name(&mut self, dms: &[(String, String)]) {
+        let mut ids: Vec<(String, String)> = Vec::new();
+        for (id, name) in dms {
+            if !ids.iter().any(|(known, _)| known == id) {
+                ids.push((id.clone(), name.clone()));
+            }
+        }
+        ids.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        self.dm_order = ids.into_iter().map(|(id, _)| id).collect();
+    }
+
+    /// Folders that contain the given server, in display order.
     pub fn folders_containing_server(&self, server_id: &str) -> Vec<String> {
-        self.folders
-            .iter()
-            .filter(|(_, f)| f.server_ids.iter().any(|s| s == server_id))
-            .map(|(id, _)| id.clone())
+        self.ordered_folder_ids()
+            .into_iter()
+            .filter(|id| {
+                self.folders
+                    .get(id)
+                    .is_some_and(|f| f.server_ids.iter().any(|s| s == server_id))
+            })
             .collect()
     }
 
@@ -378,12 +557,12 @@ impl OrganizationState {
     /// Pinned DM ids in the order they were pinned. Pins from a state saved
     /// before the order was recorded follow, in the map's order.
     pub fn dm_pin_order(&self) -> Vec<String> {
-        let mut order: Vec<String> = self
-            .dm_pin_order
-            .iter()
-            .filter(|id| self.dm_pins.contains_key(*id))
-            .cloned()
-            .collect();
+        let mut order: Vec<String> = Vec::new();
+        for id in &self.dm_pin_order {
+            if self.dm_pins.contains_key(id) && !order.contains(id) {
+                order.push(id.clone());
+            }
+        }
         for id in self.dm_pins.keys() {
             if !order.contains(id) {
                 order.push(id.clone());
@@ -401,19 +580,21 @@ impl OrganizationState {
             .cloned()
             .collect();
         rest.sort();
+        rest.dedup();
         let mut sorted = pinned;
         sorted.extend(rest);
         sorted
     }
 
     /// `all` in the order `order` records: listed ids first in that order,
-    /// then every other id in `all`'s order.
+    /// then every other id in `all`'s order, without duplicates.
     fn in_order(order: &[String], all: &[String]) -> Vec<String> {
-        let mut out: Vec<String> = order
-            .iter()
-            .filter(|id| all.contains(id))
-            .cloned()
-            .collect();
+        let mut out: Vec<String> = Vec::new();
+        for id in order {
+            if all.contains(id) && !out.contains(id) {
+                out.push(id.clone());
+            }
+        }
         for id in all {
             if !out.contains(id) {
                 out.push(id.clone());
@@ -442,6 +623,7 @@ impl OrganizationState {
         let moved = order.remove(pos);
         order.insert(next, moved);
         self.server_order = order;
+        self.sync_folders_to_server_order();
     }
 
     /// DM ids in manual order, including any DM not moved yet.
@@ -483,7 +665,10 @@ impl OrganizationState {
     pub fn prune_unknown_servers(&mut self, known: &[String]) {
         for f in self.folders.values_mut() {
             f.server_ids.retain(|s| known.contains(s));
+            dedupe(&mut f.server_ids);
         }
+        self.server_order.retain(|id| known.contains(id));
+        dedupe(&mut self.server_order);
     }
 
     /// Drop pinned DMs and category channel ids that are no longer known,
@@ -491,8 +676,12 @@ impl OrganizationState {
     pub fn prune_unknown_dm_channels(&mut self, known: &[String]) {
         self.dm_pins.retain(|id, _| known.contains(id));
         self.dm_pin_order.retain(|id| known.contains(id));
+        dedupe(&mut self.dm_pin_order);
+        self.dm_order.retain(|id| known.contains(id));
+        dedupe(&mut self.dm_order);
         for cat in self.dm_categories.values_mut() {
             cat.channel_ids.retain(|id| known.contains(id));
+            dedupe(&mut cat.channel_ids);
         }
     }
 
@@ -601,6 +790,17 @@ impl OrganizationState {
         }
         Ok(())
     }
+}
+
+/// Remove repeated ids from a list, keeping the first occurrence's place.
+fn dedupe(ids: &mut Vec<String>) {
+    let mut unique = Vec::with_capacity(ids.len());
+    for id in ids.drain(..) {
+        if !unique.contains(&id) {
+            unique.push(id);
+        }
+    }
+    *ids = unique;
 }
 
 #[cfg(test)]
@@ -994,5 +1194,166 @@ mod tests {
         assert_eq!(s.channel_pins, vec!["r1"]);
         assert_eq!(s.dm_pin_order(), vec!["d2"]);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn normalize_repairs_duplicate_and_missing_ids() {
+        let mut s = OrganizationState::new();
+        s.create_folder("a".into(), "Alpha".into());
+        s.create_folder("b".into(), "Beta".into());
+        s.folders.get_mut("a").unwrap().server_ids = vec!["s1".into(), "s1".into()];
+        s.folder_order = vec!["stale".into(), "b".into(), "b".into()];
+        s.server_order = vec!["s1".into(), "s1".into(), "s2".into()];
+        s.dm_order = vec!["d1".into(), "d1".into()];
+        s.dm_pin_order = vec!["p1".into(), "p1".into(), "gone".into()];
+        s.pin_dm("p1".into(), None);
+        s.normalize();
+        assert_eq!(s.folder_order, vec!["b", "a"]);
+        assert_eq!(s.folders["a"].server_ids, vec!["s1"]);
+        assert_eq!(s.server_order, vec!["s1", "s2"]);
+        assert_eq!(s.dm_order, vec!["d1"]);
+        assert_eq!(s.dm_pin_order, vec!["p1"]);
+        // Every folder is reachable even if folder_order left it out.
+        assert_eq!(s.folder_of_server("s1").as_deref(), Some("a"));
+        assert_eq!(s.ordered_folder_ids(), vec!["b", "a"]);
+    }
+
+    #[test]
+    fn folder_move_errors_do_not_destroy_the_order() {
+        let mut s = OrganizationState::new();
+        for id in ["a", "b", "c"] {
+            s.create_folder(id.into(), id.to_uppercase());
+        }
+        s.folder_order = vec!["a".into(), "b".into()];
+        // "c" is missing from folder_order; moving relative to it must work.
+        s.move_folder_relative("a", "c", false).unwrap();
+        assert_eq!(s.folder_order, vec!["b", "c", "a"]);
+        assert!(s.move_folder_relative("a", "missing", true).is_err());
+        assert_eq!(s.folder_order, vec!["b", "c", "a"]);
+        s.folder_order = vec!["a".into(), "a".into(), "stale".into()];
+        s.move_folder("b", 0).unwrap();
+        assert_eq!(s.folder_order, vec!["b", "a", "c"]);
+    }
+
+    #[test]
+    fn folder_membership_is_unique_and_relative_moves_are_exact() {
+        let mut s = OrganizationState::new();
+        s.create_folder("a".into(), "Alpha".into());
+        s.create_folder("b".into(), "Beta".into());
+        s.add_server_to_folder("a", "s1".into()).unwrap();
+        s.add_server_to_folder("a", "s2".into()).unwrap();
+        // Adding to another folder moves it rather than duplicating it.
+        s.add_server_to_folder("b", "s1".into()).unwrap();
+        assert_eq!(s.folders["a"].server_ids, vec!["s2"]);
+        assert_eq!(s.folders["b"].server_ids, vec!["s1"]);
+        s.add_server_to_folder("b", "s1".into()).unwrap();
+        assert_eq!(s.folders["b"].server_ids, vec!["s1"]);
+        s.move_server_to_folder("b", "s3", None).unwrap();
+        s.move_server_to_folder("b", "s4", None).unwrap();
+        s.move_server_to_folder("b", "s5", Some(("s3", true)))
+            .unwrap();
+        s.move_server_to_folder("b", "s6", Some(("s4", false)))
+            .unwrap();
+        assert_eq!(
+            s.folders["b"].server_ids,
+            vec!["s1", "s5", "s3", "s4", "s6"]
+        );
+        // Dropping a server on itself leaves its place alone.
+        s.move_server_to_folder("b", "s3", Some(("s3", true)))
+            .unwrap();
+        assert_eq!(
+            s.folders["b"].server_ids,
+            vec!["s1", "s5", "s3", "s4", "s6"]
+        );
+        // A relative target in another folder is ignored (append).
+        s.move_server_to_folder("a", "s7", Some(("s3", true)))
+            .unwrap();
+        assert_eq!(s.folders["a"].server_ids, vec!["s2", "s7"]);
+        // Missing folder members during removal do not panic.
+        s.folder_order = vec!["stale".into(), "b".into()];
+        assert_eq!(
+            s.remove_server_from_local_folders("s3").as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn server_sorting_by_name_syncs_folder_members_and_persists() {
+        let path = tmp_path("server-name-sort");
+        let _ = std::fs::remove_file(&path);
+        let servers: Vec<(String, String)> = [("s3", "Charlie"), ("s1", "alpha"), ("s2", "Bravo")]
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .collect();
+        {
+            let mut s = OrganizationState::new();
+            s.create_folder("f".into(), "Work".into());
+            s.move_server_to_folder("f", "s3", None).unwrap();
+            s.move_server_to_folder("f", "s1", None).unwrap();
+            s.move_server_to_folder("f", "s2", None).unwrap();
+            s.sort_servers_by_name(&servers);
+            assert_eq!(
+                s.server_order,
+                vec!["s1".to_string(), "s2".to_string(), "s3".to_string()]
+            );
+            assert_eq!(s.folders["f"].server_ids, vec!["s1", "s2", "s3"]);
+            s.server_sort = SortMode::Name;
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(s.server_sort, SortMode::Name);
+        assert_eq!(
+            s.manual_server_ids(&["s1".into(), "s2".into(), "s3".into()]),
+            vec!["s1", "s2", "s3"]
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn dm_sorting_by_name_persists_and_moves_stay_manual() {
+        let path = tmp_path("dm-name-sort");
+        let _ = std::fs::remove_file(&path);
+        let dms: Vec<(String, String)> = [("d3", "Zed"), ("d1", "alice"), ("d2", "Bob")]
+            .into_iter()
+            .map(|(id, name)| (id.to_owned(), name.to_owned()))
+            .collect();
+        {
+            let mut s = OrganizationState::new();
+            s.sort_dms_by_name(&dms);
+            assert_eq!(s.dm_order, vec!["d1", "d2", "d3"]);
+            let all: Vec<String> = vec!["d3".into(), "d1".into(), "d2".into()];
+            s.move_dm(&all, "d3", -1);
+            assert_eq!(s.manual_dm_ids(&all), vec!["d1", "d3", "d2"]);
+            s.dm_sort = SortMode::Manual;
+            s.save(&path).unwrap();
+        }
+        let s = OrganizationState::load(&path);
+        assert_eq!(s.dm_sort, SortMode::Manual);
+        assert_eq!(s.dm_order, vec!["d1", "d3", "d2"]);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn manual_server_moves_in_folder_and_pruning_are_edge_safe() {
+        let mut s = OrganizationState::new();
+        s.create_folder("f".into(), "Work".into());
+        for id in ["s1", "s2", "s3"] {
+            s.add_server_to_folder("f", id.into()).unwrap();
+        }
+        // Clamped at both ends.
+        s.move_server_in_folder("s1", -1).unwrap();
+        assert_eq!(s.folders["f"].server_ids, vec!["s1", "s2", "s3"]);
+        s.move_server_in_folder("s3", 9).unwrap();
+        assert_eq!(s.folders["f"].server_ids, vec!["s1", "s2", "s3"]);
+        s.move_server_in_folder("s3", -1).unwrap();
+        assert_eq!(s.folders["f"].server_ids, vec!["s1", "s3", "s2"]);
+        assert!(s.move_server_in_folder("missing", -1).is_err());
+        // A non-empty global order keeps nested positions in step.
+        let all: Vec<String> = ["s1", "s2", "s3"].into_iter().map(str::to_string).collect();
+        s.move_server(&all, "s3", -2);
+        assert_eq!(s.folders["f"].server_ids, vec!["s3", "s1", "s2"]);
+        s.prune_unknown_servers(&["s1".into(), "s2".into()]);
+        assert_eq!(s.folders["f"].server_ids, vec!["s1", "s2"]);
+        assert_eq!(s.server_order, vec!["s1", "s2"]);
     }
 }

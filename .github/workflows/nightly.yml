@@ -63,6 +63,10 @@ jobs:
       # The AppImage's binary as an Arch package, in an Arch container.
       - run: scripts/package-arch
         if: matrix.arch == 'x86_64'
+      # The AppImage's contents as packages for Debian, Fedora and openSUSE.
+      - run: |
+          scripts/package-deb
+          scripts/package-rpm
       - name: Smoke-test the AppImage
         run: |
           "target/dist/linux/Dislarp-$VERSION-$RELEASE_ARCH.AppImage" --appimage-extract-and-run --smoke-test
@@ -71,7 +75,7 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: |
             target/dist/linux/Dislarp-*
-            target/dist/linux/dislarp-*.pkg.tar.zst
+            target/dist/linux/dislarp-*
           if-no-files-found: error
           compression-level: 0
 
@@ -233,7 +237,7 @@ jobs:
             cmp "dist/linux-x86_64/$source" "dist/$build/$source"
           done
           mkdir release
-          cp "dist/linux-x86_64/$source" dist/linux-x86_64/*.pkg.tar.zst release/
+          cp "dist/linux-x86_64/$source" dist/linux-x86_64/dislarp-* dist/linux-aarch64/dislarp-* release/
           for arch in x86_64 aarch64; do
             cp dist/linux-"$arch"/*.AppImage{,.zsync} release/
           done
@@ -270,6 +274,7 @@ jobs:
             echo "AppImage updaters take the AppImage to the latest stable release, not to newer nightlies."
             echo
             echo "On Arch Linux, install the .pkg.tar.zst with \`sudo pacman -U\` and its link."
+            echo "On Debian and Ubuntu, install the .deb with \`sudo apt install ./dislarp_*.deb\`; on Fedora, the .rpm with \`sudo dnf install ./dislarp-*.rpm\`; on openSUSE, with \`sudo zypper install ./dislarp-*.rpm\`."
           } > notes.md
           # Titled as the stable releases are, with the commit: the version
           # already says it's a nightly.

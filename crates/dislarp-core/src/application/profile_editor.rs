@@ -152,9 +152,29 @@ impl ProfileEditor {
 
     /// Whether this account has Nitro itself, not Basic or Classic, which a
     /// banner and a server's avatar and bio take: Discord's client checks
-    /// `canUsePremiumProfileCustomization`.
+    /// `canUsePremiumProfileCustomization`. FakeNitro never changes this:
+    /// profile theme colours are not saved for non-Nitro accounts.
     pub fn nitro(&self) -> bool {
-        self.premium == 2 || crate::plugins::fake_nitro::enabled()
+        self.premium == 2
+    }
+
+    /// Whether this account may set fake theme colours in its main profile
+    /// through FakeProfileThemes: only the main profile, no real Nitro, and
+    /// the plugin on, as upstream shows the section only then.
+    pub fn fake_theme_editable(&self) -> bool {
+        self.main() && !self.nitro() && crate::plugins::fake_profile_themes::enabled()
+    }
+
+    /// The 3y3 text for the editor's theme colours: the pending colours if
+    /// any, else what Discord has, else black. Used by "Copy 3y3".
+    pub fn theme_3y3(&self) -> String {
+        let colors = self
+            .theme()
+            .ok()
+            .flatten()
+            .or(self.kept_theme)
+            .unwrap_or([0, 0]);
+        crate::plugins::fake_profile_themes::encode(colors)
     }
 
     /// Whether it has a lesser Nitro, which Discord asks it to upgrade.
@@ -421,11 +441,10 @@ impl Application {
         ))]
     }
 
-    /// This account's Nitro, as `premium_type` gives it: 0 for none.
+    /// This account's Nitro, as `premium_type` gives it: 0 for none. Fake
+    /// plugins never raise it, so profile saving never sends Nitro-only
+    /// fields Discord would reject or silently leak.
     fn premium_type(&self) -> u8 {
-        if crate::plugins::fake_nitro::enabled() {
-            return 2;
-        }
         #[cfg(feature = "discord")]
         if let Some(account) = self
             .discord

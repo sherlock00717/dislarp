@@ -105,6 +105,8 @@ pub enum Event {
     Save,
     Nitro,
     CopyId,
+    /// Copy the 3y3 encoding of the fake theme colours.
+    Copy3y3,
     Status,
     Note,
     Close,
@@ -459,6 +461,15 @@ impl Editor {
                 let id = editor.shown.look.profile().id.clone();
                 return iced::clipboard::write(id);
             }
+            Event::Copy3y3 => {
+                let code = cx
+                    .state()
+                    .profile_editor
+                    .as_ref()
+                    .map(|core| core.theme_3y3())
+                    .unwrap_or_default();
+                return iced::clipboard::write(code);
+            }
             Event::Status => cx.dispatch(Action::OpenStatusEditor),
             Event::Note => {
                 let Some(user) = cx.state().discord_user.clone() else {
@@ -796,4 +807,70 @@ fn editor_tabs<'a>(
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dislarp_core::{
+        application::ProfileEditor,
+        chat::{OwnProfile, Profile},
+    };
+
+    fn core(premium: u8, top: &str, bottom: &str) -> ProfileEditor {
+        ProfileEditor {
+            premium,
+            profile: Some(OwnProfile {
+                name: "Alice".into(),
+                fallback: Profile {
+                    id: "42".into(),
+                    name: "Alice".into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            name: "Alice".into(),
+            theme_top: top.into(),
+            theme_bottom: bottom.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_fake_theme_shows_in_the_preview_but_is_never_saved() {
+        let state = AppState::default();
+        // Without Nitro the editor still previews the picked colours...
+        let editor = core(0, "#112233", "#445566");
+        let view = preview(&state, &editor);
+        assert_eq!(view.profile.theme, Some([0x112233, 0x445566]));
+        assert_eq!(
+            editor.theme_3y3(),
+            dislarp_core::plugins::fake_profile_themes::encode([0x112233, 0x445566]),
+            "Copy 3y3 carries the pending colours"
+        );
+        // ...but there is nothing to save: theme colours never go to Discord.
+        assert!(editor.change().is_none());
+    }
+
+    #[test]
+    fn a_nitro_theme_shows_and_is_saved() {
+        let state = AppState::default();
+        let editor = core(2, "#112233", "#445566");
+        let view = preview(&state, &editor);
+        assert_eq!(view.profile.theme, Some([0x112233, 0x445566]));
+        assert_eq!(
+            editor.change().and_then(|change| change.theme),
+            Some(Some([0x112233, 0x445566]))
+        );
+    }
+
+    #[test]
+    fn copy_3y3_falls_back_to_what_discord_has_then_black() {
+        let encode = dislarp_core::plugins::fake_profile_themes::encode;
+        let mut editor = core(0, "", "");
+        editor.kept_theme = Some([0x0a0b0c, 0x0d0e0f]);
+        assert_eq!(editor.theme_3y3(), encode([0x0a0b0c, 0x0d0e0f]));
+        editor.kept_theme = None;
+        assert_eq!(editor.theme_3y3(), encode([0, 0]));
+    }
 }

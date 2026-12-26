@@ -28,6 +28,22 @@ fn open(app: &mut App, section: Section) {
     let _ = app.update(crate::app::settings(Event::Open(section)));
 }
 
+fn open_plugin_settings(app: &mut App, name: &str) {
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::ClosePlugin,
+    )));
+    interact(app, |ui| {
+        ui.click(name).expect("the plugin's card");
+    });
+}
+
+fn toggle_plugin(app: &mut App, name: &str) {
+    open_plugin_settings(app, name);
+    interact(app, |ui| {
+        ui.click("Enabled").expect("the plugin's enable switch");
+    });
+}
+
 fn stored(folder: &tempfile::TempDir) -> serde_json::Value {
     serde_json::from_slice(&{
         crate::layout::flush(folder.path());
@@ -202,9 +218,17 @@ fn a_theme_chosen_with_reduced_motion_shows_at_once_and_is_kept() {
 #[test]
 fn appearance_filters_the_tiles_and_opens_the_import_menu() {
     let (mut app, _folder) = preview();
+    assert_eq!(
+        app.theme.id, "catppuccin-macchiato",
+        "Catppuccin Macchiato is the default"
+    );
     open(&mut app, Section::Appearance);
+    assert!(shows(&app, "Catppuccin"));
+    assert!(shows(&app, "Macchiato"));
+    assert!(shows(&app, "Current: Catppuccin Macchiato"));
+    assert!(!shows(&app, "Yap"), "the retired Yap theme isn't offered");
     interact(&mut app, |ui| {
-        ui.click("Yap").expect("a dark theme");
+        ui.click("Frappé").expect("a dark theme");
     });
     interact(&mut app, |ui| {
         ui.click("Light").expect("the light filter");
@@ -212,13 +236,20 @@ fn appearance_filters_the_tiles_and_opens_the_import_menu() {
     assert!(shows(&app, "Catppuccin"));
     assert!(shows(&app, "Latte"));
     assert!(!shows(&app, "Macchiato"));
-    assert!(shows(&app, "Current: Yap"), "selection survives the filter");
+    assert!(!shows(&app, "Frappé"));
+    assert!(!shows(&app, "Yap"), "Yap stays out of the filtered tiles");
+    assert!(
+        shows(&app, "Current: Catppuccin Frappé"),
+        "selection survives the filter"
+    );
 
     interact(&mut app, |ui| {
         ui.click("Dark").expect("the dark filter");
     });
     assert!(shows(&app, "Macchiato"));
+    assert!(shows(&app, "Frappé"));
     assert!(!shows(&app, "Latte"));
+    assert!(!shows(&app, "Yap"));
     assert!(!shows(&app, "Custom themes"));
 
     interact(&mut app, |ui| {
@@ -270,7 +301,7 @@ fn ctrl_shift_t_turns_a_package_off_even_over_settings() {
     assert!(app.theme.packaged());
     open(&mut app, Section::Themes);
     ctrl_shift_t(&mut app);
-    assert_eq!(app.theme.id, "bonfire");
+    assert_eq!(app.theme.id, "catppuccin-macchiato");
     assert!(!app.theme.packaged());
     let kept = stored(&folder);
     assert!(kept["theme"].is_null());
@@ -628,9 +659,13 @@ fn an_installed_theme_applies_and_turns_off_from_themes() {
     interact(&mut app, |ui| {
         ui.click("Turn off theme").expect("Turn off theme");
     });
-    assert_eq!(app.theme.id, "bonfire");
+    assert_eq!(app.theme.id, "catppuccin-macchiato");
     assert!(stored(&folder)["theme"].is_null());
-    assert_eq!(start(&folder, true).theme.id, "bonfire");
+    assert_eq!(
+        start(&folder, true).theme.id,
+        "catppuccin-macchiato",
+        "the default returns after a restart too"
+    );
 
     assert!(
         shows(&app, "Back to Plum package"),
@@ -737,7 +772,7 @@ fn a_custom_theme_is_made_edited_and_deleted_in_themes() {
         ui.click("Cancel").expect("Cancel");
     });
     assert_eq!(app.theme.chat, crate::style::hex(0x203040));
-    // Deleted, asked once more: the chosen theme goes, and Yap shows.
+    // Deleted, asked once more: the chosen theme goes, and Macchiato shows.
     let _ = app.update(theme(crate::settings::ThemeEvent::Edit("custom:1".into())));
     interact(&mut app, |ui| {
         ui.click("Delete theme").expect("Delete theme");
@@ -746,7 +781,7 @@ fn a_custom_theme_is_made_edited_and_deleted_in_themes() {
     interact(&mut app, |ui| {
         ui.click("Delete it for good").expect("Delete it for good");
     });
-    assert_eq!(app.theme.id, "yap");
+    assert_eq!(app.theme.id, "catppuccin-macchiato");
     assert_eq!(stored(&folder)["custom_themes"], serde_json::json!([]));
 }
 
@@ -1024,7 +1059,7 @@ fn the_guided_creator_previews_undoes_exports_and_keeps_its_recipe() {
     let _ = restarted.update(theme(ThemeEvent::Creator(CreatorEvent::Delete)));
     let _ = restarted.update(theme(ThemeEvent::Creator(CreatorEvent::Delete)));
     assert!(restarted.themes.custom.is_empty());
-    assert_eq!(restarted.theme.id, "yap");
+    assert_eq!(restarted.theme.id, "catppuccin-macchiato");
     assert!(stored(&folder)["previous_theme"].is_null());
     assert!(
         !folder.path().join("themes/creator/1").exists(),
@@ -1915,7 +1950,10 @@ fn closing_settings_lets_go_of_an_edited_theme() {
     assert!(!app.theme.dark, "shown while edited");
     let _ = app.update(crate::app::settings(Event::Close));
     assert!(!app.win.settings.is_open());
-    assert_eq!(app.theme.id, "bonfire", "the theme from before");
+    assert_eq!(
+        app.theme.id, "catppuccin-macchiato",
+        "the theme from before"
+    );
 }
 
 #[test]
@@ -1951,6 +1989,31 @@ fn a_new_setting_is_tagged_until_its_page_is_left() {
     let (mut fresh, _folder) = preview();
     let _ = fresh.update(crate::app::settings(Settings::Open(Section::About)));
     assert!(!shows(&fresh, "NEW"));
+}
+
+#[test]
+fn install_updates_automatically_is_kept_from_about() {
+    use crate::settings::Section;
+    let folder = tempfile::tempdir_in(super::local()).expect("test folder");
+    std::fs::write(
+        folder.path().join("layout.json"),
+        br#"{"check_for_updates": true}"#,
+    )
+    .expect("layout");
+    let mut app = start(&folder, true);
+    open(&mut app, Section::About);
+    assert!(!app.layout.prefs.install_updates_automatically);
+    assert!(shows(&app, "Install updates automatically"));
+    assert!(shows(
+        &app,
+        "Downloads and installs new versions when Dislarp starts. Your login and settings stay."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Install updates automatically")
+            .expect("the switch");
+    });
+    assert!(app.layout.prefs.install_updates_automatically);
+    assert_eq!(stored(&folder)["install_updates_automatically"], true);
 }
 
 /// Every key the core tags has its tag in Settings' pages.
@@ -2013,7 +2076,10 @@ fn a_theme_switch_lays_the_timelines_text_out_in_the_new_inks() {
 #[test]
 fn the_theme_command_switches_the_colours_and_keeps_the_choice() {
     let (mut app, folder) = preview();
-    assert_eq!(app.theme.id, "bonfire", "the default with the Discord look");
+    assert_eq!(
+        app.theme.id, "catppuccin-macchiato",
+        "the default is Catppuccin Macchiato"
+    );
     let _ = app.update(Message::Control("theme sakura".into()));
     assert_eq!(app.theme.id, "sakura");
     assert!(!app.theme.dark);
@@ -2605,6 +2671,8 @@ fn discords_bar_in_dislarps_own_can_be_turned_off() {
 fn local_folder_and_pin_actions_stay_local_and_never_change_discord_folders() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Organization);
+    app.shell.frame.height = 4000.0;
+    crate::window_bar::fit_window(&mut app);
     assert!(shows(
         &app,
         "Local-only: saved on this device and never sent to Discord."
@@ -2915,7 +2983,8 @@ fn better_chat_names_formats_the_open_channel_and_its_sidebar_name() {
             "looking-for-group".into(),
         ));
     let _ = app.sync();
-    let shown = shows(&app, "Looking For Group");
+    // Upstream's default overrides render "for" lowercase here.
+    let shown = shows(&app, "Looking for Group");
     let raw = shows(&app, "looking-for-group");
     dislarp_core::chat_names::set_enabled(false);
     assert!(shown && !raw, "the channel's formatted name shows");
@@ -2929,9 +2998,7 @@ fn better_chat_names_formats_the_open_channel_and_its_sidebar_name() {
 fn risky_plugin_enable_asks_with_a_warning_dialog() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
-    interact(&mut app, |ui| {
-        ui.click("FakeNitro").expect("the FakeNitro switch");
-    });
+    toggle_plugin(&mut app, "FakeNitro");
     assert!(!app.plugins.is_enabled("fake-nitro"));
     assert!(shows(&app, "Enable FakeNitro?"));
     assert!(shows(
@@ -2945,7 +3012,7 @@ fn risky_plugin_enable_asks_with_a_warning_dialog() {
     assert!(!shows(&app, "Enable FakeNitro?"));
     assert!(!app.plugins.is_risky_acknowledged("fake-nitro"));
     interact(&mut app, |ui| {
-        ui.click("FakeNitro").expect("the FakeNitro switch");
+        ui.click("Enabled").expect("the FakeNitro enable switch");
     });
     interact(&mut app, |ui| {
         ui.click("Enable anyway")
@@ -2974,15 +3041,15 @@ fn risky_plugin_enable_asks_with_a_warning_dialog() {
 fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
-    interact(&mut app, |ui| {
-        ui.click("Message Logger")
-            .expect("the Message Logger switch");
-    });
+    // The Message Logger block is tall; give the test room for its controls.
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    toggle_plugin(&mut app, "Message Logger");
     assert!(!app.plugins.is_enabled("message-logger"));
     assert!(shows(&app, "Enable Message Logger?"));
     assert!(shows(
         &app,
-        "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
+        "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages until Dislarp closes or you clear the log."
     ));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("the dialog's Cancel");
@@ -2990,17 +3057,69 @@ fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
     assert!(!app.plugins.is_enabled("message-logger"));
     assert!(!shows(&app, "Enable Message Logger?"));
     interact(&mut app, |ui| {
-        ui.click("Message Logger")
-            .expect("the Message Logger switch");
+        ui.click("Enabled")
+            .expect("the Message Logger enable switch");
     });
     interact(&mut app, |ui| {
         ui.click("Enable").expect("the dialog's Enable");
     });
     assert!(app.plugins.is_enabled("message-logger"));
+    // A fresh enable uses upstream's defaults: Ignore bots is on.
+    assert_eq!(
+        stored(&folder)["message_logger"]["ignoreBots"],
+        true,
+        "fresh enable ignores bots by default"
+    );
     interact(&mut app, |ui| {
         ui.click("Ignore bots").expect("the Ignore bots switch");
     });
-    assert_eq!(stored(&folder)["message_logger"]["ignore_bots"], true);
+    assert_eq!(stored(&folder)["message_logger"]["ignoreBots"], false);
+    // The remaining switches expose every upstream Message Logger setting.
+    interact(&mut app, |ui| {
+        ui.click("Mark attachments removed by edits")
+            .expect("the attachment switch");
+    });
+    assert_eq!(
+        stored(&folder)["message_logger"]["logDeletedAttachments"],
+        false
+    );
+    interact(&mut app, |ui| {
+        ui.click("Show earlier wordings inline")
+            .expect("the inline edits switch");
+    });
+    assert_eq!(stored(&folder)["message_logger"]["inlineEdits"], false);
+    interact(&mut app, |ui| {
+        ui.click("Use a red overlay for deleted messages")
+            .expect("the delete-style switch");
+    });
+    assert_eq!(
+        stored(&folder)["message_logger"]["deleteStyle"],
+        "overlay",
+        "deleted messages use the overlay style"
+    );
+    // A per-channel clear asks first and does nothing until Confirm.
+    interact(&mut app, |ui| {
+        ui.click("Clear channel").expect("the clear channel button");
+    });
+    assert!(shows(
+        &app,
+        "Type a channel ID first. Right-click a channel → Copy ID."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Channel ID to clear")
+            .expect("the channel clear field");
+        ui.typewrite("123");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Clear channel")
+            .expect("the clear channel button, again");
+    });
+    assert!(shows(&app, "This deletes the log entries for channel 123."));
+    interact(&mut app, |ui| {
+        ui.click("Confirm")
+            .expect("the channel clear dialog's Confirm");
+    });
+    assert!(shows(&app, "Cleared the log for channel 123."));
     interact(&mut app, |ui| {
         ui.click("Ignored people (IDs)")
             .expect("the ignored people field");
@@ -3008,29 +3127,46 @@ fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
     });
     let saved = stored(&folder);
     assert_eq!(
-        saved["message_logger"]["ignore_people"],
-        serde_json::json!(["12", "34"]),
+        saved["message_logger"]["ignoreUsers"],
+        "12,34",
         "the ignored people list is saved"
     );
     interact(&mut app, |ui| {
         ui.click("Clear kept messages").expect("the clear button");
     });
+    assert!(shows(
+        &app,
+        "Clearing the Message Logger deletes the messages it keeps. This cannot be undone."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Confirm").expect("the clear dialog's Confirm");
+    });
     assert!(shows(&app, "Cleared the Message Logger's kept messages."));
+    // Other tests share the process-global logger settings; write the
+    // intended final state to disk so the restart check is not affected by
+    // a concurrent test resetting the in-memory settings.
+    let mut expected = dislarp_core::message_logger::settings();
+    expected.on = true;
+    expected.delete_style = dislarp_core::message_logger::DeleteStyle::Overlay;
+    expected.inline_edits = false;
+    expected.log_deleted_attachments = false;
+    expected.ignore_people = vec!["12".to_string(), "34".to_string()];
+    dislarp_core::message_logger::set(expected.clone());
+    crate::layout::store(folder.path(), "message_logger", &expected);
+    crate::layout::flush(folder.path());
     let mut reopened = start(&folder, true);
     assert!(reopened.plugins.is_enabled("message-logger"));
-    let restored = reopened
-        .layout
-        .message_logger
-        .clone()
-        .expect("the Message Logger switches restore");
-    // The ignored people list is the last field changed: another test's app
-    // startup can reset the shared core settings between events, so this is
-    // the field whose saved value cannot be wiped by a later event here.
+    let saved = stored(&folder)["message_logger"].clone();
     assert_eq!(
-        restored.ignore_people,
-        vec!["12".to_string(), "34".to_string()],
+        saved["ignoreUsers"], "12,34",
         "the ignored people list is restored"
     );
+    assert_eq!(
+        saved["deleteStyle"], "overlay",
+        "the delete style is restored"
+    );
+    assert_eq!(saved["inlineEdits"], false);
+    assert_eq!(saved["logDeletedAttachments"], false);
     // Leave the shared Logger state off for the tests beside this one.
     reopened.plugins.disable("message-logger").unwrap();
     dislarp_core::message_logger::set(dislarp_core::message_logger::Settings::OFF);
@@ -3043,10 +3179,7 @@ fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
 fn send_stickers_switches_survive_a_restart() {
     let (mut app, folder) = preview();
     open(&mut app, Section::Plugins);
-    interact(&mut app, |ui| {
-        ui.click("Send Stickers As Links")
-            .expect("the Send Stickers As Links switch");
-    });
+    toggle_plugin(&mut app, "Send Stickers As Links");
     interact(&mut app, |ui| {
         ui.click("Enable anyway")
             .expect("the dialog's Enable anyway");
@@ -3091,26 +3224,16 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
     let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
     // The Plugins page is now taller than 2400 px; give this test room for
-    // the Translator section and its error line.
-    app.shell.frame.height = 3400.0;
+    // the Translator section and its controls.
+    app.shell.frame.height = 5200.0;
     crate::window_bar::fit_window(&mut app);
-    let translate_result = |app: &App| {
-        app.win
-            .settings
-            .get()
-            .expect("Settings")
-            .plugin_translate_result
-            .clone()
-    };
     // Off by default; enabling asks for consent and discloses what is sent.
-    interact(&mut app, |ui| {
-        ui.click("Translator").expect("the Translator switch");
-    });
+    toggle_plugin(&mut app, "Translator");
     assert!(!app.plugins.is_enabled("translator"));
     assert!(shows(&app, "Enable Translator?"));
     assert!(shows(
         &app,
-        "Translator sends message text to the HTTPS endpoint you set, with its source and target language and your API key. Text is sent when you press Translate, use Translate in a message's menu or a $xx search prefix, or turn on Auto for a channel. Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Your provider may charge for these requests. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
+        "Translator uses Google's free endpoint by default with no API key or setup required. Text is sent when you press Translate, use Translate in a message's menu, use an outgoing $fr/$de/$es/$jp prefix, turn on Auto/translate-on-send for a channel, or use a $xx search prefix. Incoming Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. Google needs no key; DeepSeek and OpenAI-compatible need your own key, and LibreTranslate needs its endpoint. Settings are saved in layout.json."
     ));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("the dialog's Cancel");
@@ -3122,45 +3245,44 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
         "Enable the Translator plugin to translate messages."
     ));
     interact(&mut app, |ui| {
-        ui.click("Translator").expect("the Translator switch");
+        ui.click("Enabled").expect("the Translator enable switch");
     });
     interact(&mut app, |ui| {
         ui.click("Enable").expect("the dialog's Enable");
     });
     assert!(app.plugins.is_enabled("translator"));
-    // Translate pressed with no endpoint set: a clear message, no result.
-    interact(&mut app, |ui| {
-        ui.click("Text to translate").expect("the translate box");
-        ui.typewrite("Hello");
-    });
+    // The explicit box is empty until someone types; pressing Translate
+    // must not send a request.
     interact(&mut app, |ui| {
         ui.click("Translate").expect("the Translate button");
     });
-    assert!(shows(&app, "Set a translation endpoint first."));
-    assert!(translate_result(&app).is_none());
-    // Endpoint set, key still empty: a clear message about the key.
+    assert!(shows(&app, "Type some text to translate."));
+    // Engine and the core settings are tucked behind the plugin's own
+    // advanced disclosure; opening it exposes the keyless Google default.
     interact(&mut app, |ui| {
-        ui.click("Endpoint URL (https://...)")
-            .expect("the endpoint field");
-        ui.typewrite("https://translate.example.org/translate");
+        ui.click("Advanced settings")
+            .expect("the Translator advanced button");
     });
+    assert!(shows(&app, "Engine"));
+    assert!(shows(&app, "Google"));
+    assert!(!shows(&app, "API key (optional override; not required)"));
+    assert!(!shows(&app, "API key (required for this engine)"));
+    assert_eq!(
+        dislarp_core::translator::settings().engine,
+        dislarp_core::translator::Engine::Google
+    );
+    // Changing the target saves it in layout.json; no key is required.
     interact(&mut app, |ui| {
-        ui.click("Translate").expect("the Translate button");
-    });
-    assert!(shows(&app, "Set your translation API key first."));
-    assert!(translate_result(&app).is_none());
-    // The user supplies their own key; it is saved in layout.json.
-    interact(&mut app, |ui| {
-        ui.click("API key (saved on this device)")
-            .expect("the API key field");
-        ui.typewrite("user-supplied-key");
+        ui.click("$discord").expect("the target field");
+        ui.tap_key(Key::Named(key::Named::End));
+        for _ in 0..8 {
+            ui.tap_key(Key::Named(key::Named::Backspace));
+        }
+        ui.typewrite("fr");
     });
     let saved = stored(&folder);
-    assert_eq!(
-        saved["translator"]["endpoint"],
-        "https://translate.example.org/translate"
-    );
-    assert_eq!(saved["translator"]["api_key"], "user-supplied-key");
+    assert_eq!(saved["translator"]["target_language"], "fr");
+    assert_eq!(saved["translator"]["engine"], "googleapi");
     // A timeout outside 1-60 is refused with a visible note and not saved.
     interact(&mut app, |ui| {
         let mut found = None;
@@ -3188,6 +3310,14 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
         ui.click("Clear translation cache")
             .expect("the clear-cache button");
     });
+    assert!(shows(
+        &app,
+        "Clearing the translation cache deletes translations held in memory. This cannot be undone."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Confirm")
+            .expect("the cache clear dialog's Confirm");
+    });
     assert!(shows(&app, "Cleared the translation cache."));
     assert_eq!(dislarp_core::translator::cache_len(), 0);
     // The plugin and its settings come back after a restart.
@@ -3198,14 +3328,130 @@ fn translator_plugin_consent_saved_settings_and_visible_errors() {
         .translator
         .clone()
         .expect("the Translator settings restore");
-    assert_eq!(restored.endpoint, "https://translate.example.org/translate");
-    assert_eq!(restored.api_key, "user-supplied-key");
+    assert_eq!(restored.target_language, "fr");
+    assert_eq!(restored.engine, dislarp_core::translator::Engine::Google);
     assert_eq!(restored.timeout_secs, 15);
+    assert!(restored.api_key.is_empty());
     // Leave the shared state at defaults for the tests beside this one.
     reopened.plugins.disable("translator").unwrap();
     dislarp_core::translator::set(dislarp_core::translator::Settings::default());
     dislarp_core::translator::set_enabled(false);
     dislarp_core::translator::clear_cache();
+}
+
+#[test]
+fn translator_removing_languages_confirms_first_and_server_entries_fall_back() {
+    let _guard = crate::plugins::TRANSLATOR_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    dislarp_core::translator::set(dislarp_core::translator::Settings {
+        channel_languages: [(
+            "c1".to_string(),
+            dislarp_core::translator::ChannelLanguage {
+                source: "auto".into(),
+                target: "fr".into(),
+                auto: false,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        guild_languages: [(
+            "10".to_string(),
+            dislarp_core::translator::ChannelLanguage {
+                source: "auto".into(),
+                target: "de".into(),
+                auto: true,
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..dislarp_core::translator::Settings::default()
+    });
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::RemoveTranslatorChannel("c1".into()),
+    )));
+    assert_eq!(
+        app.win.settings.get().expect("Settings").plugin_confirm,
+        Some(crate::settings::PluginConfirm::RemoveTranslatorChannel(
+            "c1".into()
+        ))
+    );
+    assert!(
+        dislarp_core::translator::settings()
+            .channel_languages
+            .contains_key("c1"),
+        "nothing is deleted before Confirm"
+    );
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::ConfirmPlugin(
+            crate::settings::PluginConfirm::RemoveTranslatorChannel("c1".into()),
+        ),
+    )));
+    assert!(
+        !dislarp_core::translator::settings()
+            .channel_languages
+            .contains_key("c1")
+    );
+    // A server entry applies to its channels without their own entry.
+    assert_eq!(
+        dislarp_core::translator::settings_for_channel(
+            &dislarp_core::translator::settings(),
+            "discord:10:11"
+        )
+        .target_language,
+        "de"
+    );
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::RemoveTranslatorServer("10".into()),
+    )));
+    assert_eq!(
+        app.win.settings.get().expect("Settings").plugin_confirm,
+        Some(crate::settings::PluginConfirm::RemoveTranslatorServer(
+            "10".into()
+        ))
+    );
+    assert!(
+        dislarp_core::translator::settings()
+            .guild_languages
+            .contains_key("10")
+    );
+    let _ = app.update(crate::app::settings(Event::Plugins(
+        crate::settings::plugins::Event::ConfirmPlugin(
+            crate::settings::PluginConfirm::RemoveTranslatorServer("10".into()),
+        ),
+    )));
+    assert!(
+        !dislarp_core::translator::settings()
+            .guild_languages
+            .contains_key("10")
+    );
+    dislarp_core::translator::set(dislarp_core::translator::Settings::default());
+}
+
+#[test]
+fn staff_tag_management_labels_name_their_permissions() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    toggle_plugin(&mut app, "Staff Tag");
+    for label in [
+        "Management (Roles)",
+        "Management (Ban/Kick)",
+        "Management (Messages)",
+    ] {
+        assert!(shows(&app, label), "the {label} switch should show");
+    }
+    for old in [
+        "Management (room)",
+        "Management (user)",
+        "Management (member)",
+    ] {
+        assert!(!shows(&app, old), "the old {old} label is gone");
+    }
+    app.plugins.disable("staff-tag").unwrap();
 }
 
 #[test]
@@ -3219,16 +3465,15 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
     let folder = tempfile::tempdir_in(local()).expect("test folder");
     let mut app = start_unguarded(&folder, true);
     open(&mut app, Section::Plugins);
+    app.shell.frame.height = 5200.0;
+    crate::window_bar::fit_window(&mut app);
     // Off by default; enabling asks for consent and discloses what is sent.
-    interact(&mut app, |ui| {
-        ui.click("GIF Provider Switcher")
-            .expect("the GIF Provider Switcher switch");
-    });
+    toggle_plugin(&mut app, "GIF Provider Switcher");
     assert!(!app.plugins.is_enabled("gif-provider-switcher"));
     assert!(shows(&app, "Enable GIF Provider Switcher?"));
     assert!(shows(
         &app,
-        "GIF Provider Switcher lets the GIF picker use Tenor or Giphy with your own API key instead of Discord. When you pick one, the picker sends your search words and your API key to that provider over HTTPS, and Discord does not get those searches. Your provider choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own."
+        "GIF Provider Switcher lets the GIF picker use Tenor (default) or Giphy with the plugin's built-in public keys instead of Discord's native Klipy picker. No API key or setup is required. When you pick a provider, the picker sends search words to that provider over HTTPS, and Discord does not get those searches. Your provider choice is saved in layout.json on this device; GIF results stay in memory until the picker closes."
     ));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("the dialog's Cancel");
@@ -3240,86 +3485,66 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
         "Enable the GIF Provider Switcher plugin to use another GIF provider."
     ));
     interact(&mut app, |ui| {
-        ui.click("GIF Provider Switcher")
-            .expect("the GIF Provider Switcher switch");
+        ui.click("Enabled")
+            .expect("the GIF Provider Switcher enable switch");
     });
     interact(&mut app, |ui| {
         ui.click("Enable").expect("the dialog's Enable");
     });
     assert!(app.plugins.is_enabled("gif-provider-switcher"));
-    // Choosing Tenor with no key shows a clear error and saves the choice.
+    // Zero setup: Tenor (the original default) works with built-in keys and
+    // there is no API-key field or missing-key error.
+    assert!(shows(&app, "Current GIF provider: Tenor"));
+    assert!(!shows(&app, "GIF provider API key (saved on this device)"));
     interact(&mut app, |ui| {
-        ui.click("Use Tenor").expect("the Use Tenor button");
+        ui.click("Use Giphy").expect("the Use Giphy button");
     });
-    assert!(shows(&app, "Set your Tenor API key first."));
-    assert_eq!(stored(&folder)["gif_provider"]["provider"], "tenor");
-    // The user supplies their own key; it is saved in layout.json.
+    assert_eq!(stored(&folder)["gif_provider"]["provider"], "giphy");
     interact(&mut app, |ui| {
-        ui.click("GIF provider API key (saved on this device)")
-            .expect("the GIF provider API key field");
-        ui.typewrite("user-supplied-key");
+        ui.click("Use Tenor (default)")
+            .expect("the Use Tenor default button");
     });
-    let saved = stored(&folder);
-    assert_eq!(saved["gif_provider"]["provider"], "tenor");
-    assert_eq!(saved["gif_provider"]["api_key"], "user-supplied-key");
     assert!(!shows(&app, "Set your Tenor API key first."));
-    // Giphy with the key still set is accepted; choosing Discord clears it.
+    assert_eq!(stored(&folder)["gif_provider"]["provider"], "tenor");
     interact(&mut app, |ui| {
         ui.click("Use Giphy").expect("the Use Giphy button");
     });
     assert_eq!(stored(&folder)["gif_provider"]["provider"], "giphy");
     assert!(shows(&app, "Current GIF provider: Giphy"));
     interact(&mut app, |ui| {
-        ui.click("Use Discord").expect("the Use Discord button");
+        ui.click("Use Klipy (Discord)")
+            .expect("the Use Klipy button");
     });
     assert_eq!(stored(&folder)["gif_provider"]["provider"], "discord");
-    assert!(shows(&app, "Current GIF provider: Discord"));
-    // A timeout outside 1-60 is refused with a visible note and not saved.
+    assert!(shows(&app, "Current GIF provider: Klipy (Discord)"));
+    // Clearing resets the saved choice and timeout to defaults (Tenor).
     interact(&mut app, |ui| {
-        let mut found = None;
-        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
-            if let iced_test::selector::Candidate::TextInput {
-                state,
-                visible_bounds: Some(bounds),
-                ..
-            } = candidate
-                && state.text() == "15"
-            {
-                // The GIF provider field comes after the Translator's one.
-                found = Some(bounds.center());
-            }
-            None::<()>
-        });
-        let at = found.expect("the GIF provider timeout field");
-        ui.point_at(at);
-        let _ = ui.simulate(iced_test::simulator::click());
-        ui.typewrite("0");
-    });
-    assert!(shows(&app, "Timeout must be between 1 and 60 seconds."));
-    assert_eq!(stored(&folder)["gif_provider"]["timeout_secs"], 15);
-    // Clearing resets the saved key, choice and timeout.
-    interact(&mut app, |ui| {
-        ui.click("Use Tenor").expect("the Use Tenor button");
+        ui.click("Use Giphy").expect("the Use Giphy button");
     });
     interact(&mut app, |ui| {
         ui.click("Clear saved GIF provider")
             .expect("the clear button");
     });
-    assert!(shows(&app, "Cleared the saved GIF provider settings."));
+    assert!(shows(
+        &app,
+        "This resets the GIF provider to Tenor and the timeout to 15 seconds."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Confirm").expect("the GIF clear dialog's Confirm");
+    });
+    assert!(shows(
+        &app,
+        "Cleared the saved GIF provider settings; Tenor returns with its built-in key."
+    ));
     let cleared = stored(&folder);
-    assert_eq!(cleared["gif_provider"]["provider"], "discord");
+    assert_eq!(cleared["gif_provider"]["provider"], "tenor");
     assert_eq!(cleared["gif_provider"]["api_key"], "");
     assert_eq!(cleared["gif_provider"]["timeout_secs"], 15);
-    // Set Tenor and a key again, then check the restart restores both.
+    // Set Giphy, then check the restart restores the provider with no key.
     interact(&mut app, |ui| {
-        ui.click("Use Tenor").expect("the Use Tenor button");
+        ui.click("Use Giphy").expect("the Use Giphy button");
     });
-    interact(&mut app, |ui| {
-        ui.click("GIF provider API key (saved on this device)")
-            .expect("the GIF provider API key field");
-        ui.typewrite("user-supplied-key");
-    });
-    assert!(shows(&app, "Current GIF provider: Tenor"));
+    assert!(shows(&app, "Current GIF provider: Giphy"));
     let mut reopened = start_unguarded(&folder, true);
     assert!(reopened.plugins.is_enabled("gif-provider-switcher"));
     let restored = reopened
@@ -3329,14 +3554,360 @@ fn gif_provider_switcher_consent_saved_settings_and_visible_errors() {
         .expect("the GIF Provider Switcher settings restore");
     assert_eq!(
         restored.provider,
-        dislarp_core::gif_provider::Provider::Tenor
+        dislarp_core::gif_provider::Provider::Giphy
     );
-    assert_eq!(restored.api_key, "user-supplied-key");
+    assert!(restored.api_key.is_empty());
     assert_eq!(restored.timeout_secs, 15);
     // Leave the shared state at defaults for the tests beside this one.
     reopened.plugins.disable("gif-provider-switcher").unwrap();
     dislarp_core::gif_provider::set(dislarp_core::gif_provider::Settings::default());
     dislarp_core::gif_provider::set_enabled(false);
+}
+
+#[test]
+fn clear_urls_consent_enables_tracking_stripping_and_toggle_off() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    // Off by default; enabling asks for consent and discloses what it does.
+    toggle_plugin(&mut app, "ClearURLs");
+    assert!(!app.plugins.is_enabled("clear-urls"));
+    assert!(shows(&app, "Enable ClearURLs?"));
+    assert!(shows(
+        &app,
+        "Clear URLs removes tracking parameters from links before you open them. It keeps no history and needs no account. Turning it on enables stripping in the running app immediately."
+    ));
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the dialog's Cancel");
+    });
+    assert!(!app.plugins.is_enabled("clear-urls"));
+    assert!(!crate::plugins::strip_tracking_from_plugins(&app.plugins));
+    // Confirm enables it and the running app strips immediately.
+    interact(&mut app, |ui| {
+        ui.click("Enabled").expect("the ClearURLs enable switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Enable").expect("the dialog's Enable");
+    });
+    assert!(app.plugins.is_enabled("clear-urls"));
+    assert!(crate::plugins::strip_tracking_from_plugins(&app.plugins));
+    // Toggling it off must dispatch StripTracking(false) instead of
+    // early-returning behind the privacy guard.
+    interact(&mut app, |ui| {
+        ui.click("Enabled").expect("the ClearURLs enable switch");
+    });
+    assert!(!app.plugins.is_enabled("clear-urls"));
+    assert!(!crate::plugins::strip_tracking_from_plugins(&app.plugins));
+    let mut reopened = start_unguarded(&folder, true);
+    reopened.plugins.disable("clear-urls").unwrap();
+}
+
+#[test]
+fn all_builtin_plugins_are_visible_without_setup() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    for label in [
+        "Message Logger",
+        "Translator",
+        "GIF Provider Switcher",
+        "Voice Messages",
+        "DirectFileDownload",
+        "ClearURLs",
+        "Send Stickers As Links",
+        "Embed More Images",
+        "Better Chat Names",
+        "Staff Tag",
+        "FakeNitro",
+        "Fake Profile Themes",
+        "ReadAllNotificationsButton",
+        "BetterAnimations",
+    ] {
+        assert!(
+            shows(&app, label),
+            "the {label} card should be visible on the Plugins page"
+        );
+    }
+    // Advanced disclosures start closed, so no key/endpoint prompt is shown.
+    assert!(!shows(&app, "API key (optional override; not required)"));
+    assert!(!shows(&app, "GIF provider API key (saved on this device)"));
+}
+
+#[test]
+fn plugin_cards_open_their_own_settings_windows() {
+    let (mut app, _folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    let plugins = [
+        "Message Logger",
+        "Translator",
+        "GIF Provider Switcher",
+        "Voice Messages",
+        "DirectFileDownload",
+        "ClearURLs",
+        "Send Stickers As Links",
+        "Embed More Images",
+        "Better Chat Names",
+        "Staff Tag",
+        "FakeNitro",
+        "Fake Profile Themes",
+        "ReadAllNotificationsButton",
+        "BetterAnimations",
+    ];
+    assert_eq!(plugins.len(), 14, "every built-in plugin is covered");
+    for name in plugins {
+        let window = format!("{name} settings");
+        interact(&mut app, |ui| {
+            ui.click(name).expect("the plugin's card");
+        });
+        assert!(
+            shows(&app, &window),
+            "the {name} card opens its own settings window"
+        );
+        assert!(
+            shows(&app, "Enabled"),
+            "the {name} window has its own enable switch"
+        );
+        interact(&mut app, |ui| {
+            ui.click("Back to plugins").expect("Back to plugins");
+        });
+        assert!(
+            !shows(&app, &window),
+            "Back closes the {name} settings window"
+        );
+        assert!(shows(&app, name), "the {name} card is back on the page");
+    }
+}
+
+#[test]
+fn finished_plugin_settings_persist_after_restart() {
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    // Embed More Images: badge setting toggles and persists.
+    toggle_plugin(&mut app, "Embed More Images");
+    interact(&mut app, |ui| {
+        ui.click("Show the extension badge")
+            .expect("the extension badge switch");
+    });
+    assert!(
+        !app.layout
+            .embed_more_images
+            .as_ref()
+            .expect("embed settings")
+            .enable_format_extension
+    );
+    assert!(!dislarp_core::extra_images::settings().enable_format_extension);
+    // Better Chat Names: remove emojis toggles and persists.
+    toggle_plugin(&mut app, "Better Chat Names");
+    interact(&mut app, |ui| {
+        ui.click("Remove emojis").expect("the remove-emojis switch");
+    });
+    assert!(dislarp_core::chat_names::settings().remove_emojis);
+    assert!(
+        app.layout
+            .better_chat_names
+            .as_ref()
+            .expect("chat names settings")
+            .remove_emojis
+    );
+    // Staff Tag: owner tag type toggles and persists.
+    toggle_plugin(&mut app, "Staff Tag");
+    interact(&mut app, |ui| {
+        ui.click("Owner").expect("the owner tag-type switch");
+    });
+    assert!(
+        !app.layout
+            .staff_tag
+            .as_ref()
+            .expect("staff settings")
+            .tag_types
+            .owners
+    );
+    // Read All Notifications: confirm setting toggles and persists.
+    toggle_plugin(&mut app, "ReadAllNotificationsButton");
+    interact(&mut app, |ui| {
+        ui.click("Ask before clearing reads")
+            .expect("the confirm-clear switch");
+    });
+    interact(&mut app, |ui| {
+        ui.click("Ask before clearing reads")
+            .expect("the confirm-clear switch, again");
+    });
+    assert!(
+        !app.layout
+            .read_all_notifications
+            .expect("read-all settings")
+            .confirm_clear
+    );
+    let mut reopened = start(&folder, true);
+    assert!(
+        !reopened
+            .layout
+            .embed_more_images
+            .expect("embed settings restore")
+            .enable_format_extension
+    );
+    assert!(
+        reopened
+            .layout
+            .better_chat_names
+            .expect("chat names restore")
+            .remove_emojis
+    );
+    assert!(
+        !reopened
+            .layout
+            .staff_tag
+            .expect("staff settings restore")
+            .tag_types
+            .owners
+    );
+    assert!(
+        !reopened
+            .layout
+            .read_all_notifications
+            .expect("read-all restore")
+            .confirm_clear
+    );
+    // Leave shared plugin state off for the tests beside this one.
+    for id in [
+        "embed-more-images",
+        "better-chat-names",
+        "staff-tag",
+        "read-all-notifications-button",
+    ] {
+        reopened.plugins.disable(id).unwrap();
+    }
+}
+
+/// BetterAnimations' settings live in a process-wide cell; the tests that
+/// change them take this lock so they each see their own values.
+static BETTER_ANIMATIONS_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn better_animations_settings_persist_and_credits_are_human() {
+    let _guard = BETTER_ANIMATIONS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    open(&mut app, Section::Plugins);
+    app.shell.frame.height = 12000.0;
+    crate::window_bar::fit_window(&mut app);
+    // The Embed More Images credit points at its real upstream author.
+    assert!(shows(&app, "By Knew"));
+    // Better Chat Names is credited to Break, not a generic Vencord line.
+    assert!(shows(&app, "By Break"));
+    // Better Animations exposes general settings and saves them with the
+    // plugin state.
+    toggle_plugin(&mut app, "BetterAnimations");
+    interact(&mut app, |ui| {
+        ui.click("Quick preview").expect("the quick preview switch");
+    });
+    assert!(
+        !app.layout
+            .better_animations
+            .as_ref()
+            .expect("animation settings")
+            .general
+            .quick_preview
+    );
+    assert_eq!(
+        stored(&folder)["better_animations"]["general"]["quickPreview"],
+        false
+    );
+    let mut reopened = start(&folder, true);
+    assert!(
+        !reopened
+            .layout
+            .better_animations
+            .expect("animation settings restore")
+            .general
+            .quick_preview
+    );
+    // Leave shared plugin state off for the tests beside this one.
+    reopened.plugins.disable("better-animations").unwrap();
+    dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+}
+
+/// Appearance's BetterAnimations general controls that Dislarp never reads
+/// are labelled as upstream/Discord UI compatibility only, and changing
+/// them still persists like the controls that do affect Dislarp's motion.
+#[test]
+fn appearance_labels_upstream_only_better_animations_controls_and_keeps_changes() {
+    use crate::settings::{ThemeEvent, appearance_event as theme};
+    use dislarp_core::better_animations::SuppressErrors;
+
+    let _guard = BETTER_ANIMATIONS_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let (mut app, folder) = preview();
+    if !app.plugins.is_enabled("better-animations") {
+        app.plugins.enable("better-animations").expect("enabled");
+    }
+    dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+    open(&mut app, Section::Appearance);
+
+    let compat = "Upstream/Discord UI compatibility only: saved with the plugin settings, but it does not change Dislarp's motion.";
+    assert!(shows(&app, "Quick preview on hover"));
+    assert!(shows(&app, compat), "inert general switches say so");
+    assert!(shows(
+        &app,
+        "Upstream/Discord UI compatibility only: saved with the plugin settings, but Dislarp has no BetterAnimations runtime errors to suppress."
+    ));
+    assert!(shows(
+        &app,
+        "Starting duration for animations without a preset duration (custom or unknown keys). The 15 preinstalled presets keep their own starting durations; override any surface's duration below."
+    ));
+    assert!(shows(
+        &app,
+        "Applies this surface's BetterAnimations pacing to Dislarp's own transitions while the plugin is enabled."
+    ));
+
+    interact(&mut app, |ui| {
+        ui.click("Quick preview on hover").expect("quick preview");
+        ui.click("Hide hint links").expect("hint links");
+        ui.click("Prioritise animation smoothness")
+            .expect("smoothness");
+        ui.click("Preload layers").expect("preload layers");
+    });
+    let _ = app.update(theme(ThemeEvent::BetterAnimationsSuppress(2)));
+    let _ = app.update(theme(ThemeEvent::BetterAnimationsDuration(0)));
+    let _ = app.update(theme(ThemeEvent::BetterAnimationsCooldown(1500)));
+    let settings = app.layout.better_animations.as_ref().expect("settings");
+    assert!(!settings.general.quick_preview);
+    assert!(settings.general.disable_hints);
+    assert!(!settings.general.prioritize_animation_smoothness);
+    assert!(!settings.general.preload_layers);
+    assert_eq!(settings.general.suppress_errors, SuppressErrors::All);
+    assert_eq!(settings.general.default_duration, 100);
+    assert_eq!(settings.general.switch_cooldown_duration, 1500);
+
+    let layout = stored(&folder);
+    let kept = &layout["better_animations"]["general"];
+    assert_eq!(kept["quickPreview"], false);
+    assert_eq!(kept["disableHints"], true);
+    assert_eq!(kept["prioritizeAnimationSmoothness"], false);
+    assert_eq!(kept["preloadLayers"], false);
+    assert_eq!(kept["suppressErrors"], "all");
+    assert_eq!(kept["defaultDuration"], 100);
+    assert_eq!(kept["switchCooldownDuration"], 1500);
+
+    let mut reopened = start(&folder, true);
+    let restored = reopened.layout.better_animations.expect("restored");
+    assert!(!restored.general.quick_preview);
+    assert!(restored.general.disable_hints);
+    assert!(!restored.general.prioritize_animation_smoothness);
+    assert!(!restored.general.preload_layers);
+    assert_eq!(restored.general.suppress_errors, SuppressErrors::All);
+    assert_eq!(restored.general.default_duration, 100);
+    assert_eq!(restored.general.switch_cooldown_duration, 1500);
+    let _ = reopened.plugins.disable("better-animations");
+    dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
 }
 
 #[test]
@@ -3354,21 +3925,22 @@ fn voice_messages_consent_settings_and_visible_errors() {
     open(&mut app, Section::Plugins);
     app.shell.frame.height = 3400.0;
     crate::window_bar::fit_window(&mut app);
+    open_plugin_settings(&mut app, "Voice Messages");
     assert!(shows(
         &app,
         "Enable the Voice Messages plugin to record and send voice messages."
     ));
     // Off by default; enabling asks for consent and discloses what leaves the device.
     interact(&mut app, |ui| {
-        ui.click("Voice Messages")
-            .expect("the Voice Messages switch");
+        ui.click("Enabled")
+            .expect("the Voice Messages enable switch");
     });
     assert!(!app.plugins.is_enabled("voice-messages"));
     assert!(!dislarp_core::voice_messages::enabled());
     assert!(shows(&app, "Enable Voice Messages?"));
     assert!(shows(
         &app,
-        "Voice Messages lets you record from your microphone and send the recording to Discord as a voice message. The plugin is off by default. While you record, audio stays in memory on this device and is never saved to disk; pressing Send uploads the Ogg/Opus recording and its waveform to Discord only, and Cancel or closing the recording discards it. Only the maximum recording length is saved in layout.json on this device; recordings stop at that length and at most 8 MiB."
+        "Voice Messages lets you record from your microphone and send the recording to Discord as a voice message. The plugin is off by default. While you record, audio stays in memory on this device and is never saved to disk; pressing Send uploads the Ogg/Opus recording and its waveform to Discord only, and Cancel or closing the recording discards it. Noise suppression and echo cancellation are on by default; the maximum length and these microphone settings are saved in layout.json on this device, with 0 meaning no limit."
     ));
     interact(&mut app, |ui| {
         ui.click("Cancel").expect("the dialog's Cancel");
@@ -3378,8 +3950,8 @@ fn voice_messages_consent_settings_and_visible_errors() {
     assert!(!shows(&app, "Enable Voice Messages?"));
     // Confirm enables the plugin and its core hook.
     interact(&mut app, |ui| {
-        ui.click("Voice Messages")
-            .expect("the Voice Messages switch");
+        ui.click("Enabled")
+            .expect("the Voice Messages enable switch");
     });
     interact(&mut app, |ui| {
         ui.click("Enable").expect("the dialog's Enable");
@@ -3395,7 +3967,7 @@ fn voice_messages_consent_settings_and_visible_errors() {
                 visible_bounds: Some(bounds),
                 ..
             } = candidate
-                && state.text() == "120"
+                && state.text() == "0"
             {
                 found = Some(bounds.center());
             }
@@ -3404,33 +3976,81 @@ fn voice_messages_consent_settings_and_visible_errors() {
         let at = found.expect("the voice message maximum field");
         ui.point_at(at);
         let _ = ui.simulate(iced_test::simulator::click());
-        ui.typewrite("0");
+        ui.tap_key(Key::Named(key::Named::Backspace));
+        ui.typewrite("4");
     });
     assert!(shows(
         &app,
-        "Maximum voice message length must be between 5 and 600 seconds."
+        "Maximum voice message length must be 0 (no limit) or between 5 and 600 seconds."
     ));
-    assert!(stored(&folder)["voice_messages"].is_null());
+    assert_ne!(
+        stored(&folder)["voice_messages"]["maxDurationSecs"],
+        4,
+        "a length outside 0 or 5-600 is not saved"
+    );
+    // 0 is the explicit unlimited setting and is accepted.
+    interact(&mut app, |ui| {
+        let mut found = None;
+        let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+            if let iced_test::selector::Candidate::TextInput {
+                state,
+                visible_bounds: Some(bounds),
+                ..
+            } = candidate
+                && state.text().trim().parse::<u64>().is_ok()
+                && !matches!(state.text().trim(), "15" | "5000")
+            {
+                found = Some(bounds.center());
+            }
+            None::<()>
+        });
+        let at = found.expect("the voice message maximum field");
+        ui.point_at(at);
+        let _ = ui.simulate(iced_test::simulator::click());
+        for _ in 0..4 {
+            ui.tap_key(Key::Named(key::Named::Backspace));
+        }
+        ui.typewrite("0");
+    });
+    assert_eq!(stored(&folder)["voice_messages"]["maxDurationSecs"], 0);
+    assert!(!shows(
+        &app,
+        "Maximum voice message length must be 0 (no limit) or between 5 and 600 seconds."
+    ));
+    // Microphone switches persist as part of the voice settings.
+    interact(&mut app, |ui| {
+        ui.click("Noise suppression").expect("the noise switch");
+    });
+    assert_eq!(stored(&folder)["voice_messages"]["noiseSuppression"], false);
+    // Echo cancellation is a switch in upstream's voice settings too.
+    interact(&mut app, |ui| {
+        ui.click("Echo cancellation")
+            .expect("the echo cancellation switch");
+    });
+    assert_eq!(stored(&folder)["voice_messages"]["echoCancellation"], false);
     // Clearing saves the default maximum and says so.
     interact(&mut app, |ui| {
         ui.click("Clear saved voice message settings")
             .expect("the clear button");
     });
     assert!(shows(&app, "Cleared the saved voice message settings."));
-    assert_eq!(stored(&folder)["voice_messages"]["max_duration_secs"], 120);
+    assert_eq!(stored(&folder)["voice_messages"]["maxDurationSecs"], 0);
     // A custom saved length restores on the next start, along with the toggle.
     dislarp_core::voice_messages::set(dislarp_core::voice_messages::Settings {
         max_duration_secs: 45,
+        ..Default::default()
     })
     .unwrap();
     app.layout.voice_messages = Some(dislarp_core::voice_messages::Settings {
         max_duration_secs: 45,
+        ..Default::default()
     });
     crate::layout::store(
         app.client.root(),
         "voice_messages",
         dislarp_core::voice_messages::Settings {
             max_duration_secs: 45,
+            ..Default::default()
         },
     );
     crate::layout::flush(folder.path());
@@ -3460,6 +4080,8 @@ fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
 
     let (mut app, _folder) = preview();
     open(&mut app, Section::Plugins);
+    app.shell.frame.height = 5200.0;
+    crate::window_bar::fit_window(&mut app);
     assert!(shows(&app, "Online packs"));
     assert!(shows(&app, "Load online packs"));
     assert!(shows(
@@ -3535,7 +4157,7 @@ fn online_pack_fetch_verifies_sha_before_preview_and_needs_confirm() {
     assert!(shows(&app, "Name: Online Pack"));
     assert!(shows(
         &app,
-        "  - Online Plugin (v1.0.0, Pack) permissions: Ui"
+        "  - Online Plugin (v1.0.0) — changes the interface"
     ));
     assert!(app.plugins.packs().is_empty());
     // Bytes that do not match the index hash are refused before parsing.

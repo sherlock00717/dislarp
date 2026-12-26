@@ -84,6 +84,11 @@ pub const SERVER_STICKER_NO_NITRO: &str =
 /// One neither in this account's servers nor in Discord's packs.
 pub const OTHER_STICKER: &str =
     "This sticker is from a server that is either invite-only or unavailable.";
+/// FakeNitro's notice on a received fake emoji's card, as upstream's
+/// `addFakeNotice` appends it.
+pub const FAKE_EMOJI: &str = "This is a FakeNitro emoji and renders like a real emoji only for you. Appears as a link to non-plugin users.";
+/// FakeNitro's notice on a received fake sticker's card.
+pub const FAKE_STICKER: &str = "This is a FakeNitro sticker and renders like a real sticker only for you. Appears as a link to non-plugin users.";
 /// The heading over the server, on each card.
 pub const EMOJI_FROM: &str = "This emoji is from";
 pub const STICKER_FROM: &str = "This sticker is from";
@@ -176,14 +181,20 @@ pub fn emoji(target: &Target, server: Option<&ChatServer>, state: &AppState) -> 
         let discoverable = server.community || preview.is_some_and(|preview| preview.discoverable);
         card_server(server, preview, discoverable)
     });
+    let fake = listed.is_some_and(|emoji| emoji.fake);
+    let mut description = if server.is_some() {
+        SERVER_EMOJI
+    } else {
+        OTHER_EMOJI
+    }
+    .to_owned();
+    if fake {
+        description.push(' ');
+        description.push_str(FAKE_EMOJI);
+    }
     Card {
         name: listed.map_or_else(String::new, |emoji| emoji.text.clone()),
-        description: if server.is_some() {
-            SERVER_EMOJI
-        } else {
-            OTHER_EMOJI
-        }
-        .into(),
+        description,
         picture: listed.map(|emoji| emoji.picture.clone()),
         animated: listed.is_some_and(|emoji| emoji.animated),
         server,
@@ -233,7 +244,8 @@ pub fn sticker(app: &Application, item: &str, index: usize) -> Option<Card> {
                 .as_deref()
                 .and_then(crate::discord::parse_room)
                 .is_some_and(|(guild, _)| crate::discord::server_id(guild) == server.id);
-            match (here, app.discord_nitro()) {
+            let nitro = app.discord_nitro() || crate::plugins::fake_nitro::sticker_bypass();
+            match (here, nitro) {
                 (true, true) => HERE_STICKER,
                 (true, false) => HERE_STICKER_NO_NITRO,
                 (false, true) => SERVER_STICKER,
@@ -251,6 +263,11 @@ pub fn sticker(app: &Application, item: &str, index: usize) -> Option<Card> {
             })
             .map_or_else(|| OTHER_STICKER.to_owned(), |pack| pack_sticker(&pack.name)),
     };
+    let mut description = description;
+    if attachment.fake {
+        description.push(' ');
+        description.push_str(FAKE_STICKER);
+    }
     let server = server.map(|server| {
         let preview = state.server_previews.get(&server.id);
         let discoverable = preview.map_or(server.community, |preview| preview.discoverable);

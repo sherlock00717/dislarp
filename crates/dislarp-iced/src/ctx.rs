@@ -112,22 +112,18 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    /// The chosen application icon's artwork, as an image handle, so the
-    /// in-app logo can follow the application icon choice.
+    /// The chosen application icon's artwork at 256 px, as an image
+    /// handle, so the in-app logo can follow the application icon choice.
     pub fn application_icon(&self) -> Option<iced::advanced::image::Handle> {
-        use crate::desktop::{self, IconTarget};
-        let choice = self.layout.prefs.application_icon.clone();
-        // The root is only needed for a custom image; the built-in choices
-        // resolve without it.
-        let (pixels, width, height) = desktop::desktop().icon_preview(
-            std::path::Path::new(""),
-            IconTarget::Application,
-            &choice,
-        )?;
-        let pixels = bytes::Bytes::from(pixels);
-        Some(iced::advanced::image::Handle::from_rgba(
-            width, height, pixels,
-        ))
+        self.pictures
+            .application_icon(&self.layout.prefs.application_icon)
+    }
+
+    /// The chosen application icon's artwork at `px` physical pixels
+    /// across, so a small logo rasterises at the size it is drawn at.
+    pub fn application_icon_at(&self, px: u32) -> Option<iced::advanced::image::Handle> {
+        self.pictures
+            .application_icon_at(&self.layout.prefs.application_icon, px)
     }
 }
 

@@ -117,6 +117,8 @@ use dislarp_iced_kit::sheet;
 mod shell;
 mod sidebar;
 mod signin;
+mod signin_art;
+mod signin_motion;
 mod status;
 use dislarp_iced_kit::style;
 mod keybinds;
@@ -269,13 +271,12 @@ pub fn run(
     EXECUTOR
         .set(runtime.block_on(async { tokio::runtime::Handle::current() }))
         .ok();
-    // It starts on the preview, a saved session, or the sign-in screen.
+    // It starts on the preview or the sign-in screen; a saved session is
+    // continued with one button there, so the sign-in screen always shows.
     let restore = !options.preview && dislarp_core::chat::can_restore(&root);
     let mut client = Client::new(runtime, root);
     if options.preview {
         client.dispatch(Action::Preview);
-    } else if restore {
-        client.dispatch(Action::Restore);
     }
     let test_size = test_size();
     let size = test_size.unwrap_or(SIZE);

@@ -24,6 +24,23 @@ const RELEASES: &str = "https://api.github.com/repos/sherlock00717/dislarp/relea
 /// Where a release's page is, for the browser to open: only this project's.
 const PAGES: &str = "https://github.com/sherlock00717/dislarp/releases/";
 
+/// Where releases are fetched from: `DISLARP_UPDATE_FEED` when it names a
+/// non-empty feed, otherwise [`RELEASES`]. The override is for local
+/// end-to-end tests; signatures are still required.
+fn feed_url() -> String {
+    std::env::var("DISLARP_UPDATE_FEED")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| RELEASES.to_owned())
+}
+
+/// Whether `DISLARP_UPDATE_FEED` points the updater at a local test feed.
+fn feed_overridden() -> bool {
+    std::env::var("DISLARP_UPDATE_FEED")
+        .ok()
+        .is_some_and(|value| !value.trim().is_empty())
+}
+
 /// A SemVer version, as `scripts/set-version` allows them: a core of three
 /// numbers and a dotted prerelease part. Build metadata is dropped, as it
 /// doesn't take part in precedence.
@@ -444,11 +461,14 @@ pub fn source() -> Source {
 /// The client every request here uses: the program's name and version, no
 /// cookies, HTTPS only, and the same process-wide TLS provider the other
 /// connections install. A download that stops for a minute is given up.
+/// When `DISLARP_UPDATE_FEED` is set for local end-to-end tests, plain HTTP
+/// is allowed too so the local feed and its asset URLs work; signatures are
+/// still required.
 pub(crate) fn client() -> Result<reqwest::Client, String> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     reqwest::Client::builder()
         .user_agent(concat!("Dislarp/", env!("CARGO_PKG_VERSION")))
-        .https_only(true)
+        .https_only(!feed_overridden())
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
@@ -459,7 +479,7 @@ pub(crate) fn client() -> Result<reqwest::Client, String> {
 /// beyond the program's name and version.
 pub async fn check() -> Result<Vec<Release>, String> {
     let response = client()?
-        .get(RELEASES)
+        .get(feed_url())
         .header("Accept", "application/vnd.github+json")
         .timeout(std::time::Duration::from_secs(20))
         .send()

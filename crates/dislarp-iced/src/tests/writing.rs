@@ -65,8 +65,10 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     dislarp_core::voice_messages::set_enabled(false);
     dislarp_core::silence_audio();
     let room = "discord:10:11";
-    let (mut app, _folder) =
-        super::server::discord_server_unguarded(permission::ATTACH_FILES, |_, _| {});
+    let (mut app, _folder) = super::server::discord_server_unguarded(
+        permission::ATTACH_FILES | permission::SEND_VOICE_MESSAGES,
+        |_, _| {},
+    );
     app.client
         .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
     app.client.dispatch(Action::SelectRoom(room.into()));
@@ -108,7 +110,8 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
         app.client.state().notice.as_deref(),
         Some("Record at least 0.1 seconds of audio first.")
     );
-    // A real capture of the silent stand-in becomes a voice-message send.
+    // Sending after a real capture shows the waveform preview first with
+    // Send and Cancel; only pressing Send there reaches the backend.
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
     std::thread::sleep(std::time::Duration::from_millis(150));
@@ -118,6 +121,15 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     });
     assert!(app.composer.recorder.is_none());
     assert!(app.composer.capture.is_none());
+    assert!(
+        app.composer.preview.is_some(),
+        "the preview comes before sending"
+    );
+    assert!(shows(&app, "Cancel") && shows(&app, "Send"));
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the preview's Send");
+    });
+    assert!(app.composer.preview.is_none());
     // The test window has no backend session, so the send effect reaches the
     // backend and fails there (clearing the sending flag): it passed the
     // plugin, length and permission checks and became a voice-message command.
@@ -132,6 +144,103 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     );
     dislarp_core::voice_messages::clear_settings();
     dislarp_core::voice_messages::set_enabled(false);
+}
+
+/// A voice message sent while replying carries the reply target, and
+/// cancelling at the preview discards it without reaching the backend.
+#[test]
+fn voice_message_reply_is_wired_and_preview_cancel_sends_nothing() {
+    use dislarp_core::{
+        application::{Action, Navigation},
+        chat::{Command, Event},
+        dislarp_discord::ready::permission,
+    };
+    use std::sync::Arc;
+    let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    dislarp_core::silence_audio();
+    let room = "discord:10:11";
+    let target = "e:riley";
+    let (mut app, _folder) = super::server::discord_server_unguarded(
+        permission::ATTACH_FILES | permission::SEND_VOICE_MESSAGES,
+        |_, _| {},
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client.dispatch(Action::SelectRoom(room.into()));
+    app.client.apply(Event::Timeline {
+        room: room.into(),
+        messages: vec![Arc::new(dislarp_core::chat::ChatMessage {
+            id: target.into(),
+            item: target.into(),
+            author: "Riley".into(),
+            sender: "Riley".into(),
+            body: RILEYS.into(),
+            formatted: true,
+            timestamp: 1,
+            can_reply: true,
+            ..Default::default()
+        })],
+    });
+    let _ = app.sync();
+    app.plugins.enable("voice-messages").unwrap();
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    interact(&mut app, |ui| right_click(ui, RILEYS));
+    interact(&mut app, |ui| {
+        ui.click("Reply").expect("Reply");
+    });
+    let threaded = match app.client.state().compose() {
+        Some(Compose::Reply { item, .. }) => item.clone(),
+        _ => panic!("not replying"),
+    };
+    assert_eq!(threaded, target);
+    app.client.sent.clear();
+    // Send on the recording bubble reaches the preview, not the backend.
+    let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the recording bubble's Send");
+    });
+    assert!(app.composer.preview.is_some(), "preview comes first");
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("the preview's Cancel");
+    });
+    assert!(app.composer.preview.is_none());
+    assert!(
+        !app.client
+            .sent
+            .iter()
+            .any(|command| matches!(command, Command::SendVoice { .. })),
+        "cancelling the preview sends nothing"
+    );
+    // Recording again and sending from the preview passes the reply target.
+    let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
+    std::thread::sleep(std::time::Duration::from_millis(150));
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the recording bubble's Send");
+    });
+    assert!(app.composer.preview.is_some());
+    interact(&mut app, |ui| {
+        ui.click("Send").expect("the preview's Send");
+    });
+    assert!(
+        app.client.sent.iter().any(|command| matches!(
+            command,
+            Command::SendVoice { reply: Some(item), .. } if item == &threaded
+        )),
+        "the voice message carries the active reply"
+    );
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
 }
 
 /// The microphone button needs the conversation's attach permission too: a
@@ -153,6 +262,42 @@ fn voice_message_button_is_hidden_without_attach_permission() {
     let room = "discord:10:11";
     let (mut app, _folder) = super::server::discord_server_unguarded(
         permission::VIEW_CHANNEL | permission::SEND_MESSAGES,
+        |_, _| {},
+    );
+    app.client
+        .dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    app.client.dispatch(Action::SelectRoom(room.into()));
+    app.client.apply(dislarp_core::chat::Event::Timeline {
+        room: room.into(),
+        messages: Vec::new(),
+    });
+    let _ = app.sync();
+    app.plugins.enable("voice-messages").unwrap();
+    crate::plugins::voice_messages_from_plugins(&app.plugins);
+    assert!(!crate::composer::composer_look(app.ctx()).voice);
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+}
+
+/// The microphone button needs SEND_VOICE_MESSAGES as well as Attach Files:
+/// attaching alone does not offer voice messages in a server channel.
+#[test]
+fn voice_message_button_is_hidden_without_send_voice_permission() {
+    use dislarp_core::{
+        application::{Action, Navigation},
+        dislarp_discord::ready::permission,
+    };
+    let _guard = crate::plugins::VOICE_MESSAGES_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _start_guard = crate::tests::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    dislarp_core::voice_messages::clear_settings();
+    dislarp_core::voice_messages::set_enabled(false);
+    let room = "discord:10:11";
+    let (mut app, _folder) = super::server::discord_server_unguarded(
+        permission::VIEW_CHANNEL | permission::SEND_MESSAGES | permission::ATTACH_FILES,
         |_, _| {},
     );
     app.client

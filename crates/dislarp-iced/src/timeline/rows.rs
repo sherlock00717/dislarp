@@ -132,7 +132,12 @@ pub fn row_looks<'a>(
     mut body: impl FnMut(usize) -> Arc<Laid>,
 ) -> Vec<RowLook> {
     let first_new = chat::first_new(messages, marks.seen);
-    let now = dislarp_core::clock::now_ms() / 1000;
+    let now_ms = dislarp_core::clock::now_ms();
+    // BetterAnimations' Messages surface: remember which rows are newly
+    // arrived (or part of a freshly loaded history) so the view animates
+    // those alone, never every row that scrolls into the virtualized list.
+    super::clocks::note_rows(messages, now_ms);
+    let now = now_ms / 1000;
     let mut before_date = None;
     messages
         .iter()
@@ -362,7 +367,9 @@ impl Edge {
             direct: room.is_some_and(|room| room.direct),
             thread: room.is_some_and(|room| room.parent.is_some()),
             name: room
-                .map(|room| dislarp_core::chat_names::display(&room.name).into_owned())
+                .map(|room| {
+                    dislarp_core::chat_names::display_for_room(room, &room.name).into_owned()
+                })
                 .unwrap_or_default(),
             intro,
         }
@@ -544,5 +551,55 @@ mod tests {
         assert!(continues(&first, &message("ann", 1_000_000 + 6 * 60)));
         assert!(!continues(&first, &message("ann", 1_000_000 + 8 * 60)));
         assert!(!continues(&first, &message("bob", 1_000_010)));
+    }
+
+    #[test]
+    fn row_looks_arms_initial_rows_and_new_arrivals_for_motion() {
+        let now = dislarp_core::clock::now_ms();
+        let first = Arc::new(ChatMessage {
+            item: "rows-motion-initial".into(),
+            author: "ann".into(),
+            sender: "ann".into(),
+            ..ChatMessage::default()
+        });
+        let looks = row_looks(
+            std::slice::from_ref(&first),
+            Marks::default(),
+            Clock::default(),
+            |_| None,
+            |_| Arc::new(Laid::default()),
+        );
+        assert!(
+            super::super::clocks::row_is_fresh(&looks[0].item, now),
+            "the first loaded history is armed to enter"
+        );
+        assert_eq!(
+            super::super::clocks::claim_row(&looks[0].item, now, 400),
+            Some(0),
+            "the first row is the first beat of the stagger"
+        );
+        let next = Arc::new(ChatMessage {
+            item: "rows-motion-arrival".into(),
+            author: "ann".into(),
+            sender: "ann".into(),
+            ..ChatMessage::default()
+        });
+        let both = vec![first, next];
+        let looks = row_looks(
+            &both,
+            Marks::default(),
+            Clock::default(),
+            |_| None,
+            |_| Arc::new(Laid::default()),
+        );
+        assert_eq!(
+            super::super::clocks::claim_row(&looks[1].item, now, 400),
+            Some(0),
+            "a message appended later enters alone"
+        );
+        assert!(!super::super::clocks::row_is_fresh(
+            &looks[0].item,
+            now + super::super::clocks::ROW_READY_MS + 1_000
+        ));
     }
 }

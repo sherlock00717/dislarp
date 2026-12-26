@@ -200,9 +200,14 @@ fn status_line(app: &App) -> Option<(Element<'_, Message>, bool)> {
 /// The conversation column: the header, the timeline and the composer,
 /// with a server's member list beside them; or a voice channel's call.
 pub fn conversation(app: &App) -> Element<'_, Message> {
+    let (chat_open, inner) = conversation_content(app);
+    chat_surface(app, chat_open, inner)
+}
+
+fn conversation_content(app: &App) -> (bool, Element<'_, Message>) {
     if crate::call::stage::voice_panel(app) {
         // The stage alone takes the `call` surface (see `call_view`).
-        return crate::call::stage::call_view(app);
+        return (false, crate::call::stage::call_view(app));
     }
     let outline = app.theme.outline_chat;
     let line = bar(outline, Length::Fill, 1);
@@ -215,20 +220,23 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
                 crate::friends::requests::requests_screen(app.ctx())
             }
         };
-        return column![
-            crate::friends::friends_header(app.ctx(), screen),
-            line,
-            page
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into();
+        return (
+            false,
+            column![
+                crate::friends::friends_header(app.ctx(), screen),
+                line,
+                page
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        );
     }
     if let Some(screen) = crate::onboarding::view(app.ctx()) {
-        return screen;
+        return (false, screen);
     }
     if let Some(screen) = crate::browse_channels::view(app.ctx()) {
-        return screen;
+        return (false, screen);
     }
     let mut chat = column(crate::forum::post_bar_view(app.ctx()))
         .extend(crate::banners::view(app.ctx()))
@@ -363,10 +371,145 @@ pub fn conversation(app: &App) -> Element<'_, Message> {
     ))
     .height(crate::header::HEIGHT);
     let header = see_through_ground(app, header);
-    column![header, line, body.height(Length::Fill)]
+    (
+        app.selected.is_some(),
+        column![header, line, body.height(Length::Fill)]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    )
+}
+
+/// The chat's ground colour for the reveal veil.
+fn chat_ground(app: &App) -> iced::Color {
+    app.theme.package_colour("chat").unwrap_or(app.theme.chat)
+}
+
+/// Wraps the conversation in BetterAnimations' chat surface: the incoming
+/// chat enters with the Channels/Messages preset, an outgoing chat stays
+/// drawn under its exit preset until its completion message clears it, and
+/// the stack keeps its shape so a closing reveal's widget keeps its state.
+fn chat_surface<'a>(
+    app: &'a App,
+    chat_open: bool,
+    inner: Element<'a, Message>,
+) -> Element<'a, Message> {
+    if !dislarp_core::better_animations::enabled() || app.layout.reduced_motion() {
+        if !chat_open {
+            app.theme_transition.note_chat_hidden();
+        }
+        return inner;
+    }
+    let spec = crate::theme_transition::chat_reveal_spec(
+        app.window.width,
+        app.window.height,
+        chat_ground(app),
+    );
+    let Some(spec) = spec.filter(|spec| {
+        spec.enter_duration > std::time::Duration::ZERO
+            || spec.exit_duration > std::time::Duration::ZERO
+    }) else {
+        if !chat_open {
+            app.theme_transition.note_chat_hidden();
+        }
+        return inner;
+    };
+    let empty = || -> Element<'a, Message> {
+        iced::widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    };
+    if chat_open {
+        let room = app.selected.as_deref().unwrap_or("");
+        let key = app.theme_transition.note_chat_shown(
+            room,
+            &app.header,
+            app.in_server,
+            app.post_author.as_deref(),
+        );
+        let layer: Element<'a, Message> =
+            iced::widget::keyed_column([(key, crate::widgets::reveal(inner, true, spec))])
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into();
+        let outgoing = app
+            .theme_transition
+            .outgoing_chat()
+            .filter(|_| spec.exit_duration > std::time::Duration::ZERO)
+            .map(|snapshot| {
+                let ghost = ghost_chat(app, snapshot);
+                crate::theme_transition::leave(snapshot, spec, ghost)
+            })
+            .unwrap_or_else(empty);
+        return iced::widget::stack![empty(), layer, outgoing]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
+    app.theme_transition.note_chat_hidden();
+    let Some(closing) = app.theme_transition.closing_chat() else {
+        return inner;
+    };
+    let ghost = ghost_chat(app, closing);
+    let layer: Element<'a, Message> = iced::widget::keyed_column([(
+        closing.key,
+        crate::widgets::reveal_gone(
+            ghost,
+            false,
+            spec,
+            Message::ThemeTransitionDone(closing.token),
+        ),
+    )])
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
+    iced::widget::stack![inner, layer, empty()]
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// A retained conversation drawn during its closing or room-switch exit:
+/// its last header and timeline over the chat's ground.
+fn ghost_chat<'a>(
+    app: &'a App,
+    snapshot: &'a crate::theme_transition::ClosingChat,
+) -> Element<'a, Message> {
+    let mut ctx = app.ctx();
+    ctx.lanes = crate::timeline::Lanes {
+        timeline: &snapshot.timeline,
+        aside: None,
+        keyed: None,
+    };
+    ctx.header = &snapshot.header;
+    ctx.in_server = snapshot.in_server;
+    ctx.post_author = snapshot.post_author.as_deref();
+    let line = bar(app.theme.outline_chat, Length::Fill, 1);
+    let header = iced::widget::container(crate::theme_art::surface(
+        crate::header::view(ctx),
+        ctx,
+        dislarp_core::themes::package::art::ArtSurface::Header,
+    ))
+    .height(crate::header::HEIGHT);
+    let timeline = crate::timeline::view::held_timeline(ctx);
+    let ground = chat_ground(app);
+    iced::widget::container(
+        column![
+            header,
+            line,
+            iced::widget::container(timeline).height(Length::Fill)
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .style(move |_| iced::widget::container::Style {
+        background: Some(ground.into()),
+        ..Default::default()
+    })
+    .into()
 }
 
 /// See-through, the window has no ground of its own (`window_style`), so
@@ -455,5 +598,62 @@ mod tests {
         assert!(!navigation_right(Some(&layout)));
         layout.rail = Some(RailSide::Right);
         assert!(navigation_right(Some(&layout)));
+    }
+
+    struct AnimationsOn;
+
+    impl Drop for AnimationsOn {
+        fn drop(&mut self) {
+            dislarp_core::better_animations::set_enabled(false);
+            dislarp_core::better_animations::set(
+                dislarp_core::better_animations::Settings::default(),
+            );
+        }
+    }
+
+    #[test]
+    fn the_chat_surface_stays_drawn_inside_its_reveal_while_the_plugin_is_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local");
+        std::fs::create_dir_all(&local).expect(".local");
+        let folder = tempfile::tempdir_in(local).expect("test folder");
+        let app = crate::tests::start_unguarded(&folder, true);
+        dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+        dislarp_core::better_animations::set_enabled(true);
+        let _on = AnimationsOn;
+        assert!(
+            crate::theme_transition::chat_reveal_spec(
+                app.window.width,
+                app.window.height,
+                chat_ground(&app)
+            )
+            .is_some()
+        );
+        let view = conversation(&app);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, view);
+        assert!(ui.find("general").is_ok(), "the header is drawn");
+        assert!(
+            ui.find("Anyone around tonight?").is_ok(),
+            "the timeline is drawn inside the reveal"
+        );
+
+        // Plugin off: the plain conversation renders the same content with
+        // no reveal spec.
+        dislarp_core::better_animations::set_enabled(false);
+        assert!(
+            crate::theme_transition::chat_reveal_spec(
+                app.window.width,
+                app.window.height,
+                chat_ground(&app)
+            )
+            .is_none()
+        );
+        let view = conversation(&app);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, view);
+        assert!(ui.find("general").is_ok());
     }
 }

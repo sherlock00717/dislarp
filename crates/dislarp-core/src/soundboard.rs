@@ -86,7 +86,7 @@ impl Catalog {
             &self.servers,
             &self.favorites,
             "",
-            |sound| sound.available,
+            |sound| crate::plugins::fake_nitro::soundboard_available(sound.available),
         )
     }
 }
@@ -354,13 +354,13 @@ pub fn join_sound<'a>(snapshot: &'a Snapshot, guild: &str) -> Option<&'a JoinSou
     })
 }
 
-/// Whether this account has Nitro, which plays any of its servers' sounds.
+/// Whether this account has Nitro, as `premium_type` gives it. FakeNitro
+/// does not grant Nitro sounds: it only makes every sound `available`.
 pub(crate) fn nitro(snapshot: &Snapshot) -> bool {
     snapshot
         .account
         .as_ref()
         .is_some_and(|account| account.premium_type > 0)
-        || crate::plugins::fake_nitro::enabled()
 }
 
 /// Which sounds this account may play in `channel`, or none where it may
@@ -387,7 +387,7 @@ fn allowed(snapshot: &Snapshot, me: &str, guild: &str, channel: &str) -> Option<
 /// a server's in its own voice channels, and with Nitro anywhere; never
 /// while the server lacks the boosts its slot needs.
 fn playable(sound: &Sound, guild: &str, allowed: Allowed) -> bool {
-    sound.available
+    crate::plugins::fake_nitro::soundboard_available(sound.available)
         && match &sound.guild {
             None => true,
             Some(own) => own == guild || allowed.everywhere,

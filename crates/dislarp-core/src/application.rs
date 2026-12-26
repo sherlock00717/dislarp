@@ -1893,6 +1893,16 @@ pub enum Action {
     /// Send a recorded voice message (mono 48 kHz samples) in the selected
     /// Discord conversation, when the Voice Messages plugin is enabled.
     SendVoice(Vec<f32>),
+    /// Send an audio file chosen on disk as a voice message in the selected
+    /// Discord conversation, when the Voice Messages plugin is enabled.
+    SendVoiceFile(PathBuf),
+    /// Redraw the open Discord conversations after the Message Logger changed
+    /// outside its menus (a clear or a highlight toggle): asks Discord to
+    /// republish what's open.
+    RefreshLogger,
+    /// Delete one recent mention record, by message id, as the Clear button
+    /// in Discord's Mentions inbox does.
+    DeleteRecentMention(String),
     /// Show a notice in the composer's strip, as a recording error does.
     Notice(String),
     Reply(String),
@@ -3862,6 +3872,11 @@ impl Application {
             Action::SetDraft(body) => self.set_draft(body),
             Action::Send => self.send(),
             Action::SendVoice(samples) => self.send_voice(samples),
+            Action::SendVoiceFile(path) => self.send_voice_file(path),
+            Action::RefreshLogger => vec![Effect::Backend(Command::Discord(
+                DiscordCommand::RefreshLogger,
+            ))],
+            Action::DeleteRecentMention(message_id) => self.delete_recent_mention(message_id),
             Action::Notice(message) => {
                 self.state.notice = Some(message);
                 vec![]
@@ -4095,25 +4110,8 @@ impl Application {
             Action::DeclineCall(room) => vec![Effect::Backend(Command::Discord(
                 DiscordCommand::DeclineCall { room },
             ))],
-            // Discord takes no request to someone blocked.
-            Action::Befriend(user) => match self.state.relation(&user) {
-                Relation::Stranger | Relation::Incoming if !self.state.is_blocked(&user) => {
-                    vec![Effect::Backend(Command::Discord(DiscordCommand::Friend {
-                        user,
-                        add: true,
-                    }))]
-                }
-                _ => vec![],
-            },
-            Action::RemoveFriendRequest(user) => match self.state.relation(&user) {
-                Relation::Incoming | Relation::Outgoing => {
-                    vec![Effect::Backend(Command::Discord(DiscordCommand::Friend {
-                        user,
-                        add: false,
-                    }))]
-                }
-                _ => vec![],
-            },
+            Action::Befriend(user) => self.befriend(user),
+            Action::RemoveFriendRequest(user) => self.remove_friend_request(user),
             Action::Pin { room, pinned } => self.pin(room, pinned),
             Action::SetPinned(pinned) => {
                 self.state.pinned = pinned;
@@ -4517,7 +4515,9 @@ impl Application {
                 ))]
             }
             Action::OpenAddFriend => {
-                if self.state.discord_user.is_some() {
+                // The preview has no Discord account, but its Add Friend page
+                // works locally.
+                if self.state.discord_user.is_some() || self.state.preview {
                     self.state.add_friend = Some(AddFriend::default());
                 }
                 vec![]
@@ -5055,6 +5055,9 @@ impl Application {
             Event::Peeked { room, result } => self.peeked(room, result),
             Event::Unreads { room, result } => self.unreads_came(room, result),
             Event::RecentMentions { query, result } => self.recent_mentions_came(query, result),
+            Event::RecentMentionDeleted { message_id, result } => {
+                self.recent_mention_deleted(message_id, result)
+            }
             Event::GifCategories(result) => self.gif_categories_came(result),
             Event::Gifs { query, result } => self.gifs_came(query, result),
             Event::GifSuggestions { query, terms } => self.gif_suggestions_came(query, terms),
@@ -5485,8 +5488,39 @@ impl Application {
                             self.state.compose.remove(&room);
                         }
                         self.state.notice = None;
+                        // A direct sticker link that went through is done;
+                        // its composer fallback stays pending only while a
+                        // send fails. Only that link's own result clears it,
+                        // so another message in the same room can't take it.
+                        if self
+                            .state
+                            .stickers
+                            .pending_direct_sticker
+                            .as_ref()
+                            .is_some_and(|(pending_room, pending_url)| {
+                                pending_room.as_str() == room.as_str()
+                                    && pending_url.as_str() == sent.as_str()
+                            })
+                        {
+                            self.take_pending_direct_sticker(&room);
+                        }
                     }
-                    Err(error) => self.state.notice = Some(error.into()),
+                    Err(error) => {
+                        let pending = self
+                            .state
+                            .stickers
+                            .pending_direct_sticker
+                            .as_ref()
+                            .filter(|(pending_room, pending_url)| {
+                                pending_room.as_str() == room.as_str()
+                                    && pending_url.as_str() == sent.as_str()
+                            })
+                            .map(|(_, url)| url.clone());
+                        match pending {
+                            Some(url) => self.sticker_direct_failed(&room, &url),
+                            None => self.state.notice = Some(error.into()),
+                        }
+                    }
                 }
             }
             Event::EditResult { room, item, result } => {
@@ -5558,19 +5592,24 @@ impl Application {
         vec![Effect::Start(start)]
     }
 
-    /// Whether the Discord account has Nitro, which join sounds need.
+    /// Whether the Discord account has real Nitro, which join sounds and
+    /// other real-plan features need. FakeNitro never spoofs this; its
+    /// per-feature bypasses are consulted where upstream checks them.
     pub fn discord_nitro(&self) -> bool {
-        if crate::plugins::fake_nitro::enabled() {
-            return true;
-        }
+        self.discord_premium_type() > 0
+    }
+
+    /// The account's real Discord Nitro type (0 none, 1 Classic, 2 Nitro),
+    /// unaffected by FakeNitro. Used where upstream checks the real plan.
+    pub fn discord_premium_type(&self) -> u8 {
         #[cfg(feature = "discord")]
         if let Some(snapshot) = &self.discord {
             return snapshot
                 .account
                 .as_ref()
-                .is_some_and(|account| account.premium_type > 0);
+                .map_or(0, |account| account.premium_type);
         }
-        false
+        0
     }
 
     /// The server whose emoji this is, by its server id, when it is one's this
@@ -5621,15 +5660,19 @@ impl Application {
         #[cfg(feature = "discord")]
         if let Some(snapshot) = &self.discord {
             let here = room.and_then(discord::parse_room).map(|(guild, _)| guild);
-            let nitro = snapshot
+            let real_nitro = snapshot
                 .account
                 .as_ref()
-                .is_some_and(|account| account.premium_type > 0)
-                || crate::plugins::fake_nitro::enabled();
+                .is_some_and(|account| account.premium_type > 0);
+            let bypass = crate::plugins::fake_nitro::emoji_bypass();
+            let nitro = real_nitro || bypass;
             // Another server's emoji need Nitro, and in a server's channel
-            // Use External Emojis too, as Discord's client has them.
-            let external =
-                nitro && self.may_use_external_in(room, chat::Permission::UseExternalEmojis);
+            // Use External Emojis too, as Discord's client has them. With
+            // FakeNitro's emoji bypass on, chat may use every server's emoji
+            // regardless of that permission, as upstream's CHAT intention does.
+            let external = bypass
+                || (real_nitro
+                    && self.may_use_external_in(room, chat::Permission::UseExternalEmojis));
             let mut servers: Vec<_> = snapshot.servers.iter().collect();
             servers.sort_by_key(|server| Some(server.id.as_str()) != here);
             return servers
@@ -5658,6 +5701,7 @@ impl Application {
                                     emoji.animated,
                                     chat::EMOJI_PICTURE_SIZE,
                                 ),
+                                fake: false,
                             })
                             .collect(),
                     }
@@ -5712,13 +5756,15 @@ impl Application {
                 return Vec::new();
             }
             let here = room.and_then(discord::parse_room).map(|(guild, _)| guild);
-            let nitro = snapshot
+            let real_nitro = snapshot
                 .account
                 .as_ref()
-                .is_some_and(|account| account.premium_type > 0)
-                || crate::plugins::fake_nitro::enabled();
-            let external =
-                nitro && self.may_use_external_in(room, chat::Permission::UseExternalEmojis);
+                .is_some_and(|account| account.premium_type > 0);
+            let bypass = crate::plugins::fake_nitro::emoji_bypass();
+            let nitro = real_nitro || bypass;
+            let external = bypass
+                || (real_nitro
+                    && self.may_use_external_in(room, chat::Permission::UseExternalEmojis));
             return snapshot
                 .servers
                 .iter()
@@ -5747,6 +5793,7 @@ impl Application {
                         emoji.animated,
                         chat::EMOJI_PICTURE_SIZE,
                     ),
+                    fake: false,
                 })
                 .collect();
         }

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Packages the Linux release for RPM-based distributions: the AppImage's
+# binary, desktop file, icons, metainfo and notices as a .rpm, with rpmbuild
+# from the development shell's nixpkgs. Run it after scripts/build-appimage,
+# or name an AppImage: `scripts/package-rpm [APPIMAGE]`. The package goes
+# beside the AppImage and into its SHA256SUMS.txt.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+exec nix shell --inputs-from path:./nix nixpkgs#rpm nixpkgs#cpio \
+  --command python3 scripts/package-rpm.py "$@"

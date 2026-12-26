@@ -144,10 +144,10 @@ pub(super) fn embed<'a>(
     if !embed.fields.is_empty() {
         card = card.push(fields);
     }
-    let thumbnail = message
-        .attachments
-        .iter()
-        .position(|attachment| attachment.placement == Placement::Thumbnail(place));
+    // The attachment `place`'s thumbnail, when its picture can show. A preview
+    // that failed leaves the card without a blank thumbnail box, as the
+    // picture gallery already does.
+    let thumbnail = embed_thumbnail(message, place);
     // Its padding, and a thumbnail beside the text, take from the room.
     let room = (crate::message::content_width_of(ctx, index).min(EMBED_WIDTH)
         - EMBED_PADDING
@@ -269,4 +269,54 @@ pub(super) fn embed<'a>(
     // given, so the card's cap holds them too: else a packaged theme's card
     // runs to the timeline's right edge in a wide window.
     container(shown).max_width(EMBED_WIDTH).into()
+}
+
+/// The attachment `place`'s thumbnail, when its picture can show: one with a
+/// preview, on its way, or a video. A failed preview omits the thumbnail and
+/// falls back to the text card.
+fn embed_thumbnail(message: &ChatMessage, place: usize) -> Option<usize> {
+    message.attachments.iter().position(|attachment| {
+        attachment.placement == Placement::Thumbnail(place) && media::pictured(attachment)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dislarp_core::chat::Attachment;
+
+    fn thumbnail(preview_failed: bool, image: bool) -> Attachment {
+        Attachment {
+            name: "photo.bmp".into(),
+            size: None,
+            image,
+            dimensions: None,
+            preview: None,
+            preview_failed,
+            placement: Placement::Thumbnail(0),
+            spoiler: false,
+            video: false,
+            audio: false,
+            gif: None,
+            url: None,
+            description: None,
+            fake: false,
+        }
+    }
+
+    #[test]
+    fn failed_thumbnail_preview_falls_back_to_the_text_card() {
+        let mut message = ChatMessage::default();
+        message.attachments = vec![thumbnail(true, true)];
+        assert_eq!(embed_thumbnail(&message, 0), None);
+        // Another place is untouched.
+        assert_eq!(embed_thumbnail(&message, 1), None);
+        // A loading picture keeps its box while its preview comes.
+        message.attachments = vec![thumbnail(false, true)];
+        assert_eq!(embed_thumbnail(&message, 0), Some(0));
+        // The thumbnail placement's own place only.
+        message.attachments[0].placement = Placement::Thumbnail(1);
+        assert_eq!(embed_thumbnail(&message, 0), None);
+        assert_eq!(embed_thumbnail(&message, 1), Some(0));
+    }
 }

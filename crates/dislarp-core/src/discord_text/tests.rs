@@ -533,6 +533,7 @@ fn messages_render_again_once_what_they_show_changes() {
         may_forward: false,
         deletes: Deletes::Own,
         moderates: false,
+        logger: 0,
     };
     let shown = rendering(1, server("general", false));
     assert!(

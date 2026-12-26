@@ -69,6 +69,50 @@ const ANIMATION_MS: u64 = 60_000;
 /// The most pictures such an animation keeps: a minute at 60 a second.
 const ANIMATION_FRAMES: usize = 3600;
 
+/// While preparing a window background, only this much of the video is
+/// decoded for exact frame timing: at most a second and 24 pictures. The
+/// remaining frame delays are estimated from the file's duration, so a long
+/// or large compressed video never ties up preparation decoding all of it.
+pub const BACKGROUND_SCAN_MS: u64 = 1_000;
+/// The most pictures a background preparation decodes.
+pub const BACKGROUND_SCAN_FRAMES: usize = 24;
+
+/// How an animation decode bounds its scan and the delays it keeps.
+#[derive(Clone, Copy)]
+struct Bounds {
+    scan_ms: u64,
+    scan_frames: usize,
+    max_ms: u64,
+    max_frames: usize,
+}
+
+/// A message's video animation: scans the whole minute it keeps, as before.
+const ANIMATION_BOUNDS: Bounds = Bounds {
+    scan_ms: ANIMATION_MS,
+    scan_frames: ANIMATION_FRAMES,
+    max_ms: ANIMATION_MS,
+    max_frames: ANIMATION_FRAMES,
+};
+
+/// A background video: decodes a short prefix, then estimates the rest.
+const BACKGROUND_BOUNDS: Bounds = Bounds {
+    scan_ms: BACKGROUND_SCAN_MS,
+    scan_frames: BACKGROUND_SCAN_FRAMES,
+    max_ms: ANIMATION_MS,
+    max_frames: ANIMATION_FRAMES,
+};
+
+/// The most bytes a single frame may take when decoded as an animation.
+const MAX_FRAME_BYTES: usize = 64 * 1024 * 1024;
+
+fn frame_bytes(width: u32, height: u32) -> Option<usize> {
+    let bytes = usize::try_from(width)
+        .ok()?
+        .checked_mul(usize::try_from(height).ok()?)?
+        .checked_mul(4)?;
+    (bytes > 0 && bytes <= MAX_FRAME_BYTES).then_some(bytes)
+}
+
 /// Whether the bytes start as a video file does: an MP4 or MOV's `ftyp`
 /// box, or WebM's EBML header.
 pub fn is_video(data: &[u8]) -> bool {
@@ -207,8 +251,8 @@ impl<'a> Video<'a> {
         Some(Self {
             raw,
             _source: source,
-            width: info.width as u32,
-            height: info.height as u32,
+            width: u32::try_from(info.width).unwrap_or(0),
+            height: u32::try_from(info.height).unwrap_or(0),
             duration_ms: u64::try_from(info.duration_ms).ok(),
             sound: (info.sample_rate > 0 && info.channels > 0)
                 .then_some((info.sample_rate as u32, info.channels as usize)),
@@ -217,7 +261,8 @@ impl<'a> Video<'a> {
 
     /// Decodes up to the next picture or sound, in the order the file has them.
     pub fn decode(&mut self) -> Result<Next> {
-        self.next(true).map(|next| next.expect("pictures come"))
+        self.next(true)?
+            .ok_or_else(|| anyhow::anyhow!("the video is still reading its sound"))
     }
 
     /// Decodes up to the next sound, reading past pictures and keeping them
@@ -324,12 +369,55 @@ pub(crate) fn decode_kept_animation(
     height: u32,
     kept: Option<&std::path::Path>,
 ) -> Option<Picture> {
+    decode_with(data, width, height, kept, ANIMATION_BOUNDS)
+}
+
+/// Prepares the background video in `file` for a `width` by `height`
+/// window: the same picture as [`decode_animation`] for short clips, but its
+/// preparation work is bounded. Only a short prefix ([`BACKGROUND_SCAN_MS`]
+/// and [`BACKGROUND_SCAN_FRAMES`]) is decoded for exact timing; the rest of
+/// the delays are estimated from the file's duration, so a long or large
+/// compressed video cannot hang or exhaust memory while being prepared.
+/// Missing, empty, invalid and zero-sized inputs return `None`.
+pub fn decode_background_at(file: &std::path::Path, width: u32, height: u32) -> Option<Picture> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let opened = std::fs::File::open(file).ok()?;
+    if opened.metadata().ok()?.len() == 0 {
+        return None;
+    }
+    // SAFETY: Dislarp's own background files, which nothing changes while read.
+    let data = unsafe { memmap2::Mmap::map(&opened) }.ok()?;
+    decode_with(&data, width, height, Some(file), BACKGROUND_BOUNDS)
+}
+
+fn decode_with(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    kept: Option<&std::path::Path>,
+    bounds: Bounds,
+) -> Option<Picture> {
+    if width == 0 || height == 0 {
+        return None;
+    }
     let mut video = Video::open(std::io::Cursor::new(data), false)?;
+    if video.width == 0 || video.height == 0 {
+        return None;
+    }
     let (width, height) = fit(video.width, video.height, width, height);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let first_len = frame_bytes(width, height)?;
     let mut first = None;
-    let mut delays = Vec::new();
+    let mut delays: Vec<u32> = Vec::new();
     let (mut start, mut delay) = (None::<u64>, 100);
+    let mut first_time = None;
+    let mut decoded = 0usize;
     let mut ended = false;
+    let mut truncated = false;
     loop {
         let time = match video.decode() {
             Ok(Next::Picture(time)) => time,
@@ -343,15 +431,18 @@ pub(crate) fn decode_kept_animation(
                 break;
             }
         };
+        decoded += 1;
         if first.is_none() {
-            let mut rgba = vec![0; width as usize * height as usize * 4];
-            video.picture(&mut rgba, width, height).ok()?;
+            let mut rgba = vec![0; first_len];
+            if video.picture(&mut rgba, width, height).is_err() {
+                return None;
+            }
             first = Some(rgba);
         }
         let shows = match start {
             None => time.unwrap_or(0),
             Some(before) => {
-                let time = time.unwrap_or(before + u64::from(delay));
+                let time = time.unwrap_or_else(|| before.saturating_add(u64::from(delay)));
                 if time > before {
                     delay = (time - before).min(10_000) as u32;
                 }
@@ -359,18 +450,52 @@ pub(crate) fn decode_kept_animation(
                 time.max(before)
             }
         };
+        first_time.get_or_insert(shows);
         start = Some(shows);
         // Pictures whose times don't move on would otherwise run to the end
         // of the file.
-        if shows >= ANIMATION_MS || delays.len() >= ANIMATION_FRAMES {
+        let elapsed = shows.saturating_sub(first_time.unwrap_or(shows));
+        let bounded_scan = bounds.scan_frames < bounds.max_frames || bounds.scan_ms < bounds.max_ms;
+        let over_limit = shows >= bounds.max_ms || delays.len() >= bounds.max_frames;
+        let scan_done =
+            bounded_scan && (decoded >= bounds.scan_frames || elapsed >= bounds.scan_ms);
+        if over_limit {
+            break;
+        }
+        if scan_done {
+            truncated = true;
             break;
         }
     }
     let last = start?;
-    delays.push(match video.duration_ms {
+    let mut final_delay = match video.duration_ms {
         Some(end) if ended && end > last => (end - last).min(10_000) as u32,
         _ => delay,
-    });
+    };
+    if truncated
+        && let Some(end) = video.duration_ms
+        && end > last
+    {
+        // Estimate the rest of the clip's frame cadence from the scanned
+        // prefix so playback timing stays right without decoding it all.
+        let step = if delays.is_empty() {
+            delay.max(1)
+        } else {
+            let total: u64 = delays.iter().map(|&delay| u64::from(delay)).sum();
+            (total / delays.len() as u64).max(1) as u32
+        };
+        let remaining = (end - last) / u64::from(step);
+        let room = bounds
+            .max_frames
+            .saturating_sub(delays.len().saturating_add(1));
+        let count = usize::try_from(remaining).unwrap_or(room).min(room);
+        delays.extend(std::iter::repeat(step).take(count));
+        final_delay = step;
+    }
+    if delays.len() >= bounds.max_frames {
+        delays.truncate(bounds.max_frames.saturating_sub(1));
+    }
+    delays.push(final_delay);
     let rgba = first?;
     let animation = (delays.len() > 1).then(|| Animation::video(data, kept, delays));
     Some(Picture {
@@ -389,6 +514,9 @@ pub(crate) fn frames(
     width: u32,
     height: u32,
 ) -> Box<dyn Iterator<Item = Vec<u8>>> {
+    let Some(len) = frame_bytes(width, height) else {
+        return Box::new(std::iter::empty());
+    };
     let Some(mut video) = Video::open_with(file, false, 1) else {
         return Box::new(std::iter::empty());
     };
@@ -396,7 +524,7 @@ pub(crate) fn frames(
         loop {
             match video.decode().ok()? {
                 Next::Picture(_) => {
-                    let mut rgba = vec![0; width as usize * height as usize * 4];
+                    let mut rgba = vec![0; len];
                     video.picture(&mut rgba, width, height).ok()?;
                     return Some(rgba);
                 }
@@ -411,13 +539,14 @@ pub(crate) fn frames(
 mod tests {
     use super::*;
 
+    fn fixture_path(name: &str) -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../testing/fixtures")
+            .join(name)
+    }
+
     fn fixture(name: &str) -> Vec<u8> {
-        std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../testing/fixtures")
-                .join(name),
-        )
-        .unwrap()
+        std::fs::read(fixture_path(name)).unwrap()
     }
 
     #[test]
@@ -685,5 +814,99 @@ mod tests {
         let mut silent = Video::open(std::io::Cursor::new(&data[..]), false).unwrap();
         assert_eq!(silent.decode_sound().unwrap(), None);
         assert_eq!(timeline(&mut silent).0, pictures);
+    }
+
+    #[test]
+    fn background_preparation_matches_short_clips() {
+        let path = fixture_path("gif-h264.mp4");
+        let normal = decode_animation(&fixture("gif-h264.mp4"), 32, 32).expect("normal decode");
+        let background = decode_background_at(&path, 32, 32).expect("background decode");
+        assert_eq!((background.width, background.height), (32, 18));
+        let normal_animation = normal.animation.as_ref().expect("normal animation");
+        let background_animation = background.animation.as_ref().expect("background animation");
+        assert_eq!(background_animation.delays, normal_animation.delays);
+        assert_eq!(background_animation.plays, normal_animation.plays);
+        assert_eq!(background.rgba, normal.rgba);
+    }
+
+    #[test]
+    fn background_preparation_scan_is_bounded_and_estimates_the_rest() {
+        let data = fixture("video-aac.mp4");
+        // Only five pictures are decoded, but the 2 second clip still gets
+        // roughly all fifty frame delays.
+        let small = Bounds {
+            scan_ms: 10_000,
+            scan_frames: 5,
+            max_ms: ANIMATION_MS,
+            max_frames: ANIMATION_FRAMES,
+        };
+        let picture = decode_with(&data, 64, 36, None, small).expect("bounded decode");
+        let delays = picture.animation.expect("still an animation").delays;
+        assert!(delays.len() > 5, "estimated the remaining frames");
+        assert!(
+            delays.len() <= 55,
+            "but not more than the clip: {}",
+            delays.len()
+        );
+        assert!(delays.iter().all(|&delay| (20..=100).contains(&delay)));
+
+        // The hard frame cap bounds even a pathological duration.
+        let capped = Bounds {
+            scan_ms: 10_000,
+            scan_frames: 10,
+            max_ms: ANIMATION_MS,
+            max_frames: 8,
+        };
+        let picture = decode_with(&data, 64, 36, None, capped).expect("capped decode");
+        assert!(picture.animation.expect("animation").delays.len() <= 8);
+    }
+
+    #[test]
+    fn background_real_4k_prep_is_bounded_and_estimates_frames() {
+        // The 4K, 60 fps clip in Downloads/Video is the worst realistic
+        // case: prepare must scan a bounded prefix and estimate the rest,
+        // not decode the whole clip.
+        let path = std::path::PathBuf::from(
+            "/home/sherlock/Downloads/Video/femme-soule-gun-drunken-goddess-reflux-wallpaperwaifu-com.mp4",
+        );
+        if !path.is_file() {
+            eprintln!("skipping: real background clip not present");
+            return;
+        }
+        let started = std::time::Instant::now();
+        let picture = decode_background_at(&path, 1920, 1080)
+            .expect("the real 4K clip decodes as a background");
+        let elapsed = started.elapsed();
+        assert_eq!((picture.width, picture.height), (1920, 1080));
+        let delays = picture.animation.expect("is an animation").delays;
+        assert!(
+            elapsed < std::time::Duration::from_secs(10),
+            "prep took {elapsed:?}"
+        );
+        assert!(
+            delays.len() > 100,
+            "estimated the 480-frame clip, got {} delays",
+            delays.len()
+        );
+        assert!(delays.iter().all(|&delay| delay > 0 && delay <= 10_000));
+    }
+
+    #[test]
+    fn background_preparation_refuses_bad_empty_and_zero_sized_inputs() {
+        assert!(decode_background_at(std::path::Path::new("/no/such/bg.mp4"), 64, 36).is_none());
+        assert!(decode_background_at(&fixture_path("gif-h264.mp4"), 0, 36).is_none());
+        assert!(decode_background_at(&fixture_path("gif-h264.mp4"), 64, 0).is_none());
+
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/bg-prepare-tests");
+        let _ = std::fs::create_dir_all(&dir);
+        let empty = dir.join(format!("empty-{}.mp4", std::process::id()));
+        std::fs::write(&empty, b"").unwrap();
+        let bad = dir.join(format!("bad-{}.mp4", std::process::id()));
+        std::fs::write(&bad, b"\0\0\0\x18ftypisom not really a video").unwrap();
+        assert!(decode_background_at(&empty, 64, 36).is_none());
+        assert!(decode_background_at(&bad, 64, 36).is_none());
+        let _ = std::fs::remove_file(&empty);
+        let _ = std::fs::remove_file(&bad);
     }
 }

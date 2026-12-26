@@ -72,6 +72,37 @@ pub(super) fn notification(
     }
 }
 
+/// A received message with FakeNitro's link transformations applied.
+pub(super) struct FakeReceived {
+    pub content: String,
+    pub emoji: Vec<CustomEmoji>,
+    pub stickers: Vec<crate::plugins::fake_nitro::StickerLink>,
+}
+
+/// Applies FakeNitro receive-side transformations to a message: emoji media
+/// links become custom emoji and sticker links become stickers (removed from
+/// the text), gated by the transform settings and compound-sentence setting.
+pub(super) fn fake_received(message: &Message) -> FakeReceived {
+    let (content, emoji_links) = crate::plugins::fake_nitro::received_emoji(&message.content);
+    let (content, stickers) = crate::plugins::fake_nitro::received_stickers(&content);
+    let emoji = emoji_links
+        .into_iter()
+        .map(|link| CustomEmoji {
+            text: format!(":{}:", link.name),
+            id: link.id,
+            animated: link.animated,
+            usable: true,
+            picture: link.url,
+            fake: true,
+        })
+        .collect();
+    FakeReceived {
+        content,
+        emoji,
+        stickers,
+    }
+}
+
 /// A message as a pinned message or a search result shows it: who wrote
 /// it, by their name, avatar and role colour in `server`, or for a DM with
 /// none, their own; when; and what it says, and the files it carries.
@@ -90,7 +121,8 @@ pub(super) fn found(
         .unwrap_or_else(|| message.author.clone());
     let ordinary = message.system.is_none();
     let timestamp = message.timestamp();
-    let (body, mentions) = rendered(discord, server, &message.content);
+    let received = fake_received(message);
+    let (body, mentions) = rendered(discord, server, &received.content);
     let body = match &message.system {
         Some(system) => system_body(&author, system),
         None => body,
@@ -139,10 +171,14 @@ pub(super) fn found(
                         .unwrap_or_else(|| attachment.url.clone()),
                 ),
                 description: attachment.description.clone(),
+                fake: false,
             })
             .collect(),
         mentions,
-        emoji: custom_emoji(message),
+        emoji: custom_emoji(message)
+            .into_iter()
+            .chain(received.emoji)
+            .collect(),
         // Shown, not voted in: its author can't end it from here either.
         poll: message.poll.as_ref().map(|poll| chat_poll(poll, false)),
         voice: chat_voice(message),
@@ -464,6 +500,7 @@ pub(super) fn custom_emoji(message: &Message) -> Vec<CustomEmoji> {
                     false,
                     crate::chat::EMOJI_PICTURE_SIZE,
                 ),
+                fake: false,
             });
         }
     }
@@ -504,6 +541,7 @@ fn emoji_in(content: &str) -> Vec<CustomEmoji> {
             id: emoji.id,
             animated: emoji.animated,
             usable: true,
+            fake: false,
         })
         .collect()
 }
@@ -595,7 +633,23 @@ pub(super) fn rendered(
                 }
                 MentionTarget::Channel(id) => {
                     let guild = server.map_or("", |server| server.id.as_str());
-                    (Target::Channel(discord::room_id(guild, &id)), None)
+                    let room = discord::room_id(guild, &id);
+                    // Threads, voice and stage channels are the mentions
+                    // upstream leaves alone unless patchUnrestricted is on.
+                    let restricted =
+                        server
+                            .and_then(|server| server.channel(&id))
+                            .is_some_and(|channel| {
+                                channel.thread.is_some()
+                                    || channel.stage
+                                    || matches!(channel.channel_type, Some(2 | 13))
+                            });
+                    let target = if restricted {
+                        Target::ChannelRestricted(room)
+                    } else {
+                        Target::Channel(room)
+                    };
+                    (target, None)
                 }
                 MentionTarget::Everyone => (Target::Everyone, None),
             };

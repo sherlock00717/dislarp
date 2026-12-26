@@ -578,10 +578,12 @@ impl DirectFileDownloadPlugin {
         Self {
             manifest: PluginManifest {
                 id: "direct-file-download".to_string(),
-                name: "Direct File Download".to_string(),
+                name: "DirectFileDownload".to_string(),
                 version: "1.0.0".to_string(),
                 class: PluginClass::Safe,
-                permissions: vec![PluginPermission::Network, PluginPermission::Storage],
+                // The download path fetches the CDN file itself; nothing is
+                // stored beyond the user's Downloads folder.
+                permissions: vec![PluginPermission::Network],
                 enabled_by_default: false,
                 implemented: true,
             },
@@ -786,6 +788,66 @@ impl Plugin for VoiceMessagesPlugin {
     }
 }
 
+/// Built-in plugin: ReadAllNotificationsButton (Safe class). Toggling it
+/// adds the server rail's "read all" tile and the Mentions Clear button;
+/// its settings live in the core module.
+pub struct ReadAllNotificationsPlugin {
+    manifest: PluginManifest,
+}
+
+impl ReadAllNotificationsPlugin {
+    pub fn new(manifest: PluginManifest) -> Self {
+        Self { manifest }
+    }
+}
+
+impl Plugin for ReadAllNotificationsPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        self.manifest.implemented
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::read_all_notifications::set_enabled(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::read_all_notifications::set_enabled(false);
+        Ok(())
+    }
+}
+
+/// Built-in plugin: BetterAnimations (Safe class). Toggling it lets iced
+/// transitions consult the resolved animation settings; with it off every
+/// resolver returns the caller's native fallback.
+pub struct BetterAnimationsPlugin {
+    manifest: PluginManifest,
+}
+
+impl BetterAnimationsPlugin {
+    pub fn new(manifest: PluginManifest) -> Self {
+        Self { manifest }
+    }
+}
+
+impl Plugin for BetterAnimationsPlugin {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn implemented(&self) -> bool {
+        self.manifest.implemented
+    }
+    fn on_enable(&self) -> Result<(), String> {
+        crate::better_animations::set_enabled(true);
+        Ok(())
+    }
+    fn on_disable(&self) -> Result<(), String> {
+        crate::better_animations::set_enabled(false);
+        Ok(())
+    }
+}
+
 /// Generic built-in plugin whose behaviour is driven by its manifest.
 /// Used for plugins whose logic is delivered in later phases; the host API,
 /// permissions and enable/disable state are fully functional now.
@@ -808,30 +870,931 @@ impl Plugin for SimplePlugin {
     }
 }
 
-/// Whether a fake-nitro (or fake-profile-themes) plugin has enabled the
-/// override that makes the client treat the account as having Nitro, so
-/// Nitro-gated features (custom emoji from other servers, profile themes,
-/// etc.) are available without a real Nitro subscription.
+/// FakeNitro and Fake Profile Themes, as Vencord's plugins of those names
+/// behave. FakeNitro does not spoof a Nitro subscription: it rewrites the
+/// places where Discord's client asks for Nitro so the account's real
+/// premium state stays untouched (profile saving, message length and
+/// uploads among them). Fake Profile Themes hides two colours in a bio.
 pub mod fake_nitro {
+    use serde::{Deserialize, Serialize};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
     static FAKE_NITRO: AtomicBool = AtomicBool::new(false);
     static FAKE_PROFILE_THEMES: AtomicBool = AtomicBool::new(false);
 
-    /// Whether the fake-nitro override is on, i.e. whether any of the
-    /// fake plugins that enable it is enabled.
-    pub fn enabled() -> bool {
-        FAKE_NITRO.load(Ordering::Relaxed) || FAKE_PROFILE_THEMES.load(Ordering::Relaxed)
+    /// Tests that change these process-wide flags take this lock so they
+    /// don't race each other or other crates' tests.
+    #[cfg(test)]
+    pub(crate) static FAKE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// The sizes Discord's media proxy serves emoji and stickers at.
+    pub const MEDIA_SIZES: [u32; 11] = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024];
+    pub const DEFAULT_EMOJI_SIZE: u32 = 48;
+    pub const DEFAULT_STICKER_SIZE: u32 = 160;
+    /// Discord allows this many uploads on one message.
+    pub const MAX_UPLOADS: usize = 10;
+    pub const DEFAULT_HYPERLINK_TEXT: &str = "{{NAME}}";
+    pub const DEFAULT_EMOJI_NAME: &str = "FakeNitroEmoji";
+    pub const DEFAULT_STICKER_NAME: &str = "FakeNitroSticker";
+
+    /// FakeNitro's eleven settings, with upstream's defaults. Unknown fields
+    /// from an older or newer layout fall back to those defaults.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    pub struct Settings {
+        /// Allows sending fake emojis, and bypasses the missing permission to
+        /// use custom emojis in chat.
+        pub enable_emoji_bypass: bool,
+        /// Size of the emojis when sending, in pixels.
+        pub emoji_size: u32,
+        /// Render fake emoji links in received messages as emoji.
+        pub transform_emojis: bool,
+        /// Allows sending fake stickers, and bypasses the missing permission to
+        /// use stickers in chat.
+        pub enable_sticker_bypass: bool,
+        /// Size of the stickers when sending, in pixels.
+        pub sticker_size: u32,
+        /// Render fake sticker links as stickers in received messages.
+        pub transform_stickers: bool,
+        /// Also transform messages with more than just the fake item.
+        pub transform_compound_sentence: bool,
+        /// Allow streaming in Nitro quality.
+        pub enable_stream_quality_bypass: bool,
+        /// Send `[text](url)` instead of a bare URL.
+        pub use_hyper_links: bool,
+        /// The hyperlink's text; `{{NAME}}` becomes the emoji or sticker name.
+        pub hyper_link_text: String,
+        /// Suppress the "no Embed Links permission" confirmation modal.
+        pub disable_embed_permission_check: bool,
     }
 
-    /// Set the fake-nitro override (FakeNitro plugin).
+    impl Default for Settings {
+        fn default() -> Self {
+            Self {
+                enable_emoji_bypass: true,
+                emoji_size: DEFAULT_EMOJI_SIZE,
+                transform_emojis: true,
+                enable_sticker_bypass: true,
+                sticker_size: DEFAULT_STICKER_SIZE,
+                transform_stickers: true,
+                transform_compound_sentence: false,
+                enable_stream_quality_bypass: true,
+                use_hyper_links: true,
+                hyper_link_text: DEFAULT_HYPERLINK_TEXT.to_owned(),
+                disable_embed_permission_check: false,
+            }
+        }
+    }
+
+    impl Settings {
+        pub fn emoji_bypass(&self) -> bool {
+            self.enable_emoji_bypass
+        }
+        pub fn set_emoji_bypass(&mut self, on: bool) {
+            self.enable_emoji_bypass = on;
+        }
+        pub fn sticker_bypass(&self) -> bool {
+            self.enable_sticker_bypass
+        }
+        pub fn set_sticker_bypass(&mut self, on: bool) {
+            self.enable_sticker_bypass = on;
+        }
+        pub fn emoji_size(&self) -> u32 {
+            if MEDIA_SIZES.contains(&self.emoji_size) {
+                self.emoji_size
+            } else {
+                DEFAULT_EMOJI_SIZE
+            }
+        }
+        pub fn set_emoji_size(&mut self, size: u32) {
+            self.emoji_size = size;
+        }
+        pub fn sticker_size(&self) -> u32 {
+            if MEDIA_SIZES.contains(&self.sticker_size) {
+                self.sticker_size
+            } else {
+                DEFAULT_STICKER_SIZE
+            }
+        }
+        pub fn set_sticker_size(&mut self, size: u32) {
+            self.sticker_size = size;
+        }
+        pub fn hyperlink(&self, name: &str) -> String {
+            if self.use_hyper_links {
+                self.hyper_link_text.replace("{{NAME}}", name)
+            } else {
+                name.to_owned()
+            }
+        }
+    }
+
+    #[cfg(not(test))]
+    static HELD: Mutex<Option<Settings>> = Mutex::new(None);
+
+    #[cfg(test)]
+    thread_local! {
+        // Each test keeps its own, out of the way of the tests beside it.
+        static HELD: Mutex<Option<Settings>> = const { Mutex::new(None) };
+    }
+
+    fn held<T>(with: impl FnOnce(&mut Settings) -> T) -> T {
+        let run = |cell: &Mutex<Option<Settings>>| {
+            let mut guard = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            with(guard.get_or_insert_with(Settings::default))
+        };
+        #[cfg(not(test))]
+        return run(&HELD);
+        #[cfg(test)]
+        return HELD.with(run);
+    }
+
+    /// Sets FakeNitro's settings.
+    pub fn set(settings: Settings) {
+        held(|held| *held = settings);
+    }
+
+    /// FakeNitro's settings, or upstream's defaults when none are set.
+    pub fn settings() -> Settings {
+        held(|held| held.clone())
+    }
+
+    pub fn emoji_bypass() -> bool {
+        enabled() && settings().enable_emoji_bypass
+    }
+    pub fn sticker_bypass() -> bool {
+        enabled() && settings().enable_sticker_bypass
+    }
+    pub fn transform_emojis() -> bool {
+        enabled() && settings().transform_emojis
+    }
+    pub fn transform_stickers() -> bool {
+        enabled() && settings().transform_stickers
+    }
+    pub fn transform_compound_sentence() -> bool {
+        settings().transform_compound_sentence
+    }
+    pub fn stream_quality_bypass() -> bool {
+        enabled() && settings().enable_stream_quality_bypass
+    }
+    pub fn disable_embed_permission_check() -> bool {
+        settings().disable_embed_permission_check
+    }
+    pub fn emoji_size() -> u32 {
+        settings().emoji_size()
+    }
+    pub fn sticker_size() -> u32 {
+        settings().sticker_size()
+    }
+    pub fn use_hyper_links() -> bool {
+        settings().use_hyper_links
+    }
+    pub fn hyper_link_text() -> String {
+        settings().hyper_link_text.clone()
+    }
+
+    /// Whether the FakeNitro plugin is on. Only FakeNitro itself sets this:
+    /// Fake Profile Themes must never grant FakeNitro's bypasses.
+    pub fn enabled() -> bool {
+        FAKE_NITRO.load(Ordering::Relaxed)
+    }
+
+    /// Whether Fake Profile Themes is on, which reads 3y3 colours from bios
+    /// and lets the editor write them; it grants no Nitro feature.
+    pub fn profile_themes_enabled() -> bool {
+        FAKE_PROFILE_THEMES.load(Ordering::Relaxed)
+    }
+
+    /// Set FakeNitro's enabled state.
     pub fn set_fake_nitro(on: bool) {
         FAKE_NITRO.store(on, Ordering::Relaxed);
     }
 
-    /// Set the fake-nitro override (Fake Profile Themes plugin).
+    /// Set Fake Profile Themes' enabled state, keeping the discord crate's
+    /// bio decoder in step.
     pub fn set_fake_profile_themes(on: bool) {
         FAKE_PROFILE_THEMES.store(on, Ordering::Relaxed);
+        sync_profile_themes();
+    }
+
+    /// Fake Profile Themes' `nitroFirst` setting: real Nitro colours win when
+    /// both are present. The discord crate reads this while parsing a bio.
+    pub fn set_profile_themes_nitro_first(nitro_first: bool) {
+        #[cfg(feature = "discord")]
+        dislarp_discord::fake_profile_themes::set_nitro_first(nitro_first);
+        #[cfg(not(feature = "discord"))]
+        let _ = nitro_first;
+    }
+
+    fn sync_profile_themes() {
+        #[cfg(feature = "discord")]
+        {
+            dislarp_discord::fake_profile_themes::set_enabled(profile_themes_enabled());
+        }
+    }
+
+    /// A whitespace word boundary when needed before or after `offset`, as
+    /// upstream's `getWordBoundary` inserts.
+    pub fn word_boundary(text: &str, offset: usize) -> &'static str {
+        match text[offset..].chars().next() {
+            Some(c) if !c.is_whitespace() => " ",
+            _ => "",
+        }
+    }
+
+    /// The media URL for a custom emoji.
+    pub fn emoji_url(id: &str, name: &str, animated: bool, size: u32) -> String {
+        let ext = if animated { "gif" } else { "png" };
+        format!(
+            "https://media.discordapp.net/emojis/{id}.{ext}?size={size}&name={name}&lossless=true"
+        )
+    }
+
+    /// The media URL for a sticker, as upstream's `getStickerLink` builds it.
+    /// Discord's `format_type`: 1 PNG, 2 APNG, 3 Lottie, 4 GIF.
+    pub fn sticker_url(id: &str, format: u64, size: u32) -> String {
+        let ext = if format == 4 { "gif" } else { "png" };
+        format!("https://media.discordapp.net/stickers/{id}.{ext}?size={size}")
+    }
+
+    fn link(url: &str, text: Option<&str>) -> String {
+        let s = settings();
+        match text {
+            Some(text) if s.use_hyper_links => format!("[{text}]({url})"),
+            _ => url.to_owned(),
+        }
+    }
+
+    /// The hyperlink text for `name` under `settings`.
+    pub fn link_text(name: &str) -> String {
+        let s = settings();
+        s.hyper_link_text.replace("{{NAME}}", name)
+    }
+
+    /// Rewrites custom emoji tokens in a message being sent that this account
+    /// cannot send as emoji, turning each into a media link. Skips tokens in
+    /// code spans and escaped tokens, and only uses `sendable_ids` (the emoji
+    /// the account may send as emoji without FakeNitro) to decide.
+    pub fn rewrite_emoji(text: &str, sendable_ids: &[String]) -> String {
+        if !emoji_bypass() {
+            return text.to_owned();
+        }
+        let s = settings();
+        let size = s.emoji_size();
+        let chars: Vec<char> = text.chars().collect();
+        let mut out = String::with_capacity(text.len());
+        let mut i = 0;
+        let mut code = false;
+        let mut fence = false;
+        while i < chars.len() {
+            if chars[i] == '`' {
+                if chars.get(i + 1) == Some(&'`') && chars.get(i + 2) == Some(&'`') {
+                    fence = !fence;
+                    out.push_str("```");
+                    i += 3;
+                    continue;
+                }
+                if !fence {
+                    code = !code;
+                }
+            }
+            if !code && !fence && chars[i] == '<' && (i == 0 || chars[i - 1] != '\\') {
+                if let Some((name, id, animated, end)) = emoji_token_at(&chars, i) {
+                    if !sendable_ids.iter().any(|known| known == &id) {
+                        let url = emoji_url(&id, &name, animated, size);
+                        let before = if i > 0 {
+                            word_boundary_prev(&chars, i - 1)
+                        } else {
+                            ""
+                        };
+                        let after = if end < chars.len() {
+                            word_boundary(&text[i..], 0)
+                        } else {
+                            ""
+                        };
+                        // Only add a boundary if what precedes is not already space.
+                        let before = if i > 0 && chars[i - 1].is_whitespace() {
+                            ""
+                        } else {
+                            before
+                        };
+                        let after = if end < chars.len() && chars[end].is_whitespace() {
+                            ""
+                        } else {
+                            after
+                        };
+                        out.push_str(before);
+                        out.push_str(&link(&url, Some(&link_text(&name))));
+                        out.push_str(after);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            out.push(chars[i]);
+            i += 1;
+        }
+        out
+    }
+
+    fn word_boundary_prev(chars: &[char], index: usize) -> &'static str {
+        let c = chars[index];
+        if c.is_whitespace() { "" } else { " " }
+    }
+
+    /// Rewrites `<a:name:id>` tokens in a message being edited, as upstream's
+    /// `preEdit` does, only for emoji the account cannot send as emoji.
+    pub fn rewrite_emoji_edit(text: &str, sendable_ids: &[String]) -> String {
+        rewrite_emoji(text, sendable_ids)
+    }
+
+    /// The composer notice shown when FakeNitro content is held back until
+    /// the user confirms sending in a channel without Embed Links.
+    pub const EMBED_CONFIRM_NOTICE: &str = "This channel doesn't have Embed Links permission. Send again to confirm posting FakeNitro content.";
+
+    /// Whether the "no Embed Links permission" confirmation should be shown:
+    /// something was bypassed, the check is not disabled, and the channel
+    /// (non-DM) lacks Embed Links.
+    pub fn should_confirm_embed(has_bypass: bool, has_embed_permission: bool) -> bool {
+        enabled()
+            && has_bypass
+            && !settings().disable_embed_permission_check
+            && !has_embed_permission
+    }
+
+    /// Whether outgoing `content` carries a FakeNitro custom-emoji or sticker
+    /// media link, the content the embed-permission gate applies to.
+    pub fn has_fake_nitro_content(content: &str) -> bool {
+        content.contains("media.discordapp.net/emojis/")
+            || content.contains("media.discordapp.net/stickers/")
+    }
+
+    /// Soundboard entries are all usable when FakeNitro is on, as upstream
+    /// sets `available: true` on every received sound.
+    pub fn soundboard_available(available: bool) -> bool {
+        available || enabled()
+    }
+
+    /// Whether a stream quality option (1080p60 / high quality upload) is
+    /// allowed without Nitro through FakeNitro's stream quality bypass.
+    pub fn stream_quality_allowed(nitro: bool) -> bool {
+        nitro || stream_quality_bypass()
+    }
+
+    /// Whether a sticker can be sent as a real sticker, as upstream checks:
+    /// PNG/GIF stickers that are available and either external stickers are
+    /// allowed (with real Nitro) or the sticker belongs to the current guild.
+    pub fn sticker_sendable(
+        available: bool,
+        guild_id: Option<&str>,
+        current_guild: Option<&str>,
+        real_premium: u8,
+        external_sticker_permission: bool,
+    ) -> bool {
+        let can_use_stickers = real_premium > 1 && external_sticker_permission;
+        available && (can_use_stickers || (guild_id.is_some() && guild_id == current_guild))
+    }
+
+    /// What FakeNitro should do with a sticker that would otherwise be sent
+    /// as a real sticker.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum StickerPlan {
+        /// Leave the sticker as a real Discord sticker.
+        SendSticker,
+        /// Send a media link in the message text instead (`content` is the
+        /// full text to include, already formatted).
+        Link(String),
+        /// An APNG sticker must be converted to GIF and uploaded; no Attach
+        /// Files permission means cancel with this modal text.
+        AnimatedUpload {
+            sticker_id: String,
+            name: String,
+            url: String,
+        },
+        /// Animated sticker without Attach Files: cancel and explain.
+        CancelNeedsAttach,
+        /// The upload limit is already reached: cancel and trigger Discord's
+        /// own limit error.
+        CancelUploadLimit,
+    }
+
+    /// Decides how a picked sticker goes, filling in the sticker's own
+    /// guild and availability. `format` is Discord's `format_type`.
+    pub fn plan_sticker(
+        id: &str,
+        name: &str,
+        format: u64,
+        available: bool,
+        guild_id: Option<&str>,
+        current_guild: Option<&str>,
+        real_premium: u8,
+        external_sticker_permission: bool,
+        has_attach: bool,
+        upload_count: usize,
+    ) -> StickerPlan {
+        if !sticker_bypass() {
+            return StickerPlan::SendSticker;
+        }
+        if sticker_sendable(
+            available,
+            guild_id,
+            current_guild,
+            real_premium,
+            external_sticker_permission,
+        ) {
+            return StickerPlan::SendSticker;
+        }
+        let s = settings();
+        let size = s.sticker_size();
+        let url = sticker_url(id, format, size);
+        if format == 2 {
+            if !has_attach {
+                return StickerPlan::CancelNeedsAttach;
+            }
+            if upload_count >= MAX_UPLOADS {
+                return StickerPlan::CancelUploadLimit;
+            }
+            let full = format!("{url}&name={name}&lossless=true");
+            return StickerPlan::AnimatedUpload {
+                sticker_id: id.to_owned(),
+                name: name.to_owned(),
+                url: full,
+            };
+        }
+        let full = format!("{url}&name={name}&lossless=true");
+        StickerPlan::Link(link(&full, Some(&link_text(name))))
+    }
+
+    fn emoji_token_at(chars: &[char], index: usize) -> Option<(String, String, bool, usize)> {
+        if chars.get(index) != Some(&'<') {
+            return None;
+        }
+        let mut i = index + 1;
+        let animated = if chars.get(i) == Some(&'a') {
+            i += 1;
+            true
+        } else {
+            false
+        };
+        if chars.get(i) != Some(&':') {
+            return None;
+        }
+        i += 1;
+        let name_start = i;
+        while i < chars.len() && chars[i] != ':' {
+            i += 1;
+        }
+        if i >= chars.len() || chars[i] != ':' {
+            return None;
+        }
+        let name: String = chars[name_start..i].iter().collect();
+        if name.is_empty() {
+            return None;
+        }
+        i += 1;
+        let id_start = i;
+        while i < chars.len() && chars[i].is_ascii_digit() {
+            i += 1;
+        }
+        if i >= chars.len() || chars[i] != '>' || i == id_start {
+            return None;
+        }
+        let id: String = chars[id_start..i].iter().collect();
+        i += 1;
+        Some((name, id, animated, i))
+    }
+
+    /// A media link parsed from a fake emoji URL.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct EmojiLink {
+        pub id: String,
+        pub name: String,
+        pub animated: bool,
+        pub url: String,
+    }
+
+    fn query_param(url: &str, key: &str) -> Option<String> {
+        let query = url.split_once('?')?.1;
+        query.split('&').find_map(|pair| {
+            let (k, v) = pair.split_once('=')?;
+            (k == key).then(|| v.to_owned())
+        })
+    }
+
+    /// The emoji a media URL points at, if it is an emoji media URL:
+    /// upstream's `/emojis/(\d+?)\.(png|webp|gif)/`.
+    pub fn emoji_link(url: &str) -> Option<EmojiLink> {
+        let at = url.find("/emojis/")?;
+        let rest = &url[at + "/emojis/".len()..];
+        let (id, after) = rest.split_once('.')?;
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let ext = after.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
+        if !matches!(ext, "png" | "webp" | "gif") {
+            return None;
+        }
+        let name = query_param(url, "name")
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| DEFAULT_EMOJI_NAME.to_owned());
+        let animated = ext == "gif" || query_param(url, "animated").as_deref() == Some("true");
+        Some(EmojiLink {
+            id: id.to_owned(),
+            name,
+            animated,
+            url: url.to_owned(),
+        })
+    }
+
+    /// The sticker id a media URL points at: `/stickers/{id}.` or a GIF
+    /// attachment `/attachments/{channel}/{id}.gif`.
+    pub fn sticker_link_id(url: &str) -> Option<String> {
+        if let Some(at) = url.find("/stickers/") {
+            let rest = &url[at + "/stickers/".len()..];
+            let (id, _) = rest.split_once('.')?;
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+                return Some(id.to_owned());
+            }
+        }
+        if let Some(at) = url.find("/attachments/") {
+            let rest = &url[at + "/attachments/".len()..];
+            let (_, after_channel) = rest.split_once('/')?;
+            let (id, after) = after_channel.split_once('.')?;
+            if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && after.starts_with("gif")
+            {
+                return Some(id.to_owned());
+            }
+        }
+        None
+    }
+
+    fn inside_code(content: &str, pos: usize) -> bool {
+        let bytes = content.as_bytes();
+        let (mut inline, mut fence) = (false, false);
+        let mut i = 0;
+        while i < pos && i < bytes.len() {
+            if bytes[i] == b'`' {
+                if bytes.get(i + 1) == Some(&b'`') && bytes.get(i + 2) == Some(&b'`') {
+                    fence = !fence;
+                    i += 3;
+                    continue;
+                }
+                if !fence {
+                    inline = !inline;
+                }
+            }
+            i += 1;
+        }
+        inline || fence
+    }
+
+    /// Parses markdown/bare links in received content into fake emoji. Follows
+    /// upstream's `transformCompoundSentence`/hyperlink-only rules and skips
+    /// `<http...>` links, whose embeds Discord suppresses. Returns the content
+    /// with each transformed link replaced by `:name:` and the emoji found.
+    pub fn received_emoji(content: &str) -> (String, Vec<EmojiLink>) {
+        if !transform_emojis() {
+            return (content.to_owned(), Vec::new());
+        }
+        let compound = settings().transform_compound_sentence;
+        let items: Vec<&str> = content.split_whitespace().collect();
+        let hyperlink_only = is_hyperlink_only(content);
+        if !compound && items.len() > 1 && !hyperlink_only {
+            return (content.to_owned(), Vec::new());
+        }
+        let mut emoji = Vec::new();
+        let mut out = String::with_capacity(content.len());
+        let mut rest = content;
+        let mut rest_start = 0usize;
+        while let Some(start) = rest.find("http://").or_else(|| rest.find("https://")) {
+            let global = rest_start + start;
+            // A link wrapped in <> is kept as a plain link and never rewritten.
+            if start > 0 && rest.as_bytes()[start - 1] == b'<' {
+                if let Some(close) = rest[start..].find('>') {
+                    out.push_str(&rest[..start + close + 1]);
+                    rest = &rest[start + close + 1..];
+                    rest_start = global + close + 1;
+                    continue;
+                }
+            }
+            if inside_code(content, global) {
+                // Code spans are untouched; copy the link's text as-is.
+                out.push_str(&rest[..start]);
+                rest = &rest[start..];
+                rest_start = global;
+                if let Some(end) = rest.find(|c: char| c.is_whitespace() || c == ')') {
+                    out.push_str(&rest[..end]);
+                    rest = &rest[end..];
+                    rest_start += end;
+                } else {
+                    out.push_str(rest);
+                    rest = "";
+                    rest_start = content.len();
+                }
+                continue;
+            }
+            // A hyperlink `[text](url)`: start at the url's start, and strip
+            // the `[text](` before it.
+            let before = &rest[..start];
+            if before.ends_with("](") {
+                if let Some(open) = before.rfind('[') {
+                    out.push_str(&before[..open]);
+                } else {
+                    out.push_str(before);
+                }
+            } else {
+                out.push_str(before);
+            }
+            let end = rest[start..]
+                .find(|c: char| c.is_whitespace() || c == ')')
+                .map_or(rest.len(), |offset| start + offset);
+            let url = &rest[start..end];
+            let closing_paren = rest[end..].starts_with(')');
+            if let Some(link) = emoji_link(url) {
+                out.push_str(&format!(":{}:", link.name));
+                emoji.push(link);
+                let step = end + usize::from(closing_paren);
+                rest = &rest[step..];
+                rest_start = global + step;
+            } else {
+                out.push_str(&rest[start..end]);
+                rest = &rest[end..];
+                rest_start = global + end - start;
+            }
+        }
+        out.push_str(rest);
+        (out, emoji)
+    }
+
+    /// A sticker link found in a received message.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct StickerLink {
+        pub id: String,
+        pub name: String,
+        pub url: String,
+    }
+
+    /// Parses sticker links in received content, removing each rendered as a
+    /// sticker, following the same compound/embed rules as emoji.
+    pub fn received_stickers(content: &str) -> (String, Vec<StickerLink>) {
+        if !transform_stickers() {
+            return (content.to_owned(), Vec::new());
+        }
+        let compound = settings().transform_compound_sentence;
+        let items: Vec<&str> = content.split_whitespace().collect();
+        let hyperlink_only = is_hyperlink_only(content);
+        if !compound && items.len() > 1 && !hyperlink_only {
+            return (content.to_owned(), Vec::new());
+        }
+        let mut stickers = Vec::new();
+        let mut out = String::with_capacity(content.len());
+        let mut rest = content;
+        let mut rest_start = 0usize;
+        loop {
+            let next = match (rest.find("http://"), rest.find("https://")) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) | (None, Some(a)) => Some(a),
+                (None, None) => None,
+            };
+            let Some(start) = next else {
+                break;
+            };
+            let global = rest_start + start;
+            if start > 0 && rest.as_bytes()[start - 1] == b'<' {
+                if let Some(close) = rest[start..].find('>') {
+                    out.push_str(&rest[..start + close + 1]);
+                    rest = &rest[start + close + 1..];
+                    rest_start = global + close + 1;
+                    continue;
+                }
+            }
+            if inside_code(content, global) {
+                out.push_str(&rest[..start]);
+                rest = &rest[start..];
+                rest_start = global;
+                if let Some(end) = rest.find(|c: char| c.is_whitespace() || c == ')') {
+                    out.push_str(&rest[..end]);
+                    rest = &rest[end..];
+                    rest_start += end;
+                } else {
+                    out.push_str(rest);
+                    rest = "";
+                    rest_start = content.len();
+                }
+                continue;
+            }
+            let before = &rest[..start];
+            if before.ends_with("](") {
+                if let Some(open) = before.rfind('[') {
+                    out.push_str(&before[..open]);
+                } else {
+                    out.push_str(before);
+                }
+            } else {
+                out.push_str(before);
+            }
+            let end = rest[start..]
+                .find(|c: char| c.is_whitespace() || c == ')')
+                .map_or(rest.len(), |offset| start + offset);
+            let url = &rest[start..end];
+            let closing_paren = rest[end..].starts_with(')');
+            if let Some(id) = sticker_link_id(url) {
+                let name = query_param(url, "name")
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| DEFAULT_STICKER_NAME.to_owned());
+                stickers.push(StickerLink {
+                    id,
+                    name,
+                    url: url.to_owned(),
+                });
+                let step = end + usize::from(closing_paren);
+                rest = &rest[step..];
+                rest_start = global + step;
+            } else {
+                out.push_str(&rest[start..end]);
+                rest = &rest[end..];
+                rest_start = global + end - start;
+            }
+        }
+        out.push_str(rest);
+        (out, stickers)
+    }
+
+    /// Whether `content` is exactly one hyperlink `[text](http…)`.
+    ///
+    /// Upstream matches an anchored `^\[.+?\]\((https?://.+?)\)$`, so a message
+    /// with two links is a compound sentence, not a hyperlink-only one, and a
+    /// non-http target is not a hyperlink at all.
+    pub fn is_hyperlink_only(content: &str) -> bool {
+        let content = content.trim();
+        if !content.starts_with('[') {
+            return false;
+        }
+        // The first "](" opens the only link; a label may not contain one.
+        let Some(open) = content[1..].find("](").map(|at| at + 1) else {
+            return false;
+        };
+        if open <= 1 || !content.ends_with(')') || content.len() < open + 3 {
+            return false;
+        }
+        let url = &content[open + 2..content.len() - 1];
+        let http = url.starts_with("http://") || url.starts_with("https://");
+        // A URL cannot hold whitespace or parentheses, so anything after a
+        // closing paren (a second link) makes this a compound sentence.
+        let single = !url
+            .chars()
+            .any(|c| c.is_whitespace() || c == ')' || c == '(' || c == '[' || c == ']');
+        http && single && !content[1..open].contains("](")
+    }
+
+    /// Whether an embed for `url` in `content` should be hidden because the
+    /// message renders it as a fake emoji or sticker.
+    pub fn should_ignore_embed(url: &str, content: &str) -> bool {
+        if !enabled() {
+            return false;
+        }
+        let compound = settings().transform_compound_sentence;
+        let items: Vec<&str> = content.split_whitespace().collect();
+        let hyperlink_only = is_hyperlink_only(content);
+        if items.len() > 1 && !compound && !hyperlink_only {
+            return false;
+        }
+        if transform_emojis() && emoji_link(url).is_some() {
+            return true;
+        }
+        if transform_stickers() && sticker_link_id(url).is_some() {
+            return true;
+        }
+        false
+    }
+
+    /// Converts an APNG sticker into a GIF at `resolution`×`resolution`,
+    /// scaling to fit or up. Returns the GIF bytes; used for the animated
+    /// sticker upload path.
+    pub fn apng_to_gif(apng: &[u8], resolution: u32) -> Result<Vec<u8>, String> {
+        use image::AnimationDecoder;
+        use image::GenericImage;
+        use image::codecs::gif::GifEncoder;
+        use image::codecs::png::PngDecoder;
+        use std::io::Cursor;
+        let decoder = PngDecoder::new(Cursor::new(apng)).map_err(|e| e.to_string())?;
+        if !decoder.is_apng().map_err(|e| e.to_string())? {
+            return Err("not an APNG".into());
+        }
+        let frames = decoder
+            .apng()
+            .map_err(|e| e.to_string())?
+            .into_frames()
+            .collect_frames()
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        {
+            let mut encoder = GifEncoder::new(&mut out);
+            encoder
+                .set_repeat(image::codecs::gif::Repeat::Infinite)
+                .map_err(|e| e.to_string())?;
+            for frame in frames {
+                let delay = frame.delay();
+                let buffer = frame.into_buffer();
+                let resized = image::imageops::resize(
+                    &buffer,
+                    resolution,
+                    resolution,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                let mut rgba = image::RgbaImage::new(resolution, resolution);
+                let _ = rgba.copy_from(&resized, 0, 0);
+                encoder
+                    .encode_frame(image::Frame::from_parts(rgba, 0, 0, delay))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(out)
+    }
+
+    /// The most bytes downloaded for an APNG sticker before conversion.
+    pub const MAX_STICKER_APNG_BYTES: u64 = 16 * 1024 * 1024;
+
+    /// Downloads an APNG sticker from its media URL, as upstream's preSend
+    /// does with `fetch(url)` before re-encoding it as a GIF attachment.
+    pub async fn fetch_sticker_apng(url: &str, limit: u64) -> Result<Vec<u8>, String> {
+        if !url.starts_with("https://") {
+            return Err("stickers may only be fetched over HTTPS".into());
+        }
+        let client = super::plugin_pack_client()?;
+        super::fetch_url_bytes(&client, url, limit).await
+    }
+
+    /// Converts `apng` to a GIF at `resolution`×`resolution` and writes it as
+    /// a staged `.gif` attachment that fits `upload_limit`, naming it after
+    /// `name` (`{stickerId}.gif`, as upstream's `new File([gif], ...)` does).
+    /// A file that doesn't fit is removed, and files left by earlier sends
+    /// that are over a day old are pruned.
+    pub fn stage_sticker_gif(
+        apng: &[u8],
+        name: &str,
+        resolution: u32,
+        upload_limit: u64,
+    ) -> Result<crate::chat::Staged, String> {
+        let gif = apng_to_gif(apng, resolution)?;
+        let safe: String = name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let safe = if safe.is_empty() {
+            "sticker".to_owned()
+        } else {
+            safe
+        };
+        let root = std::env::temp_dir().join("dislarp-fake-nitro-stickers");
+        std::fs::create_dir_all(&root)
+            .map_err(|error| format!("Could not prepare the sticker upload: {error}"))?;
+        // Uploads from earlier sends are only needed until Discord took them;
+        // prune the ones a day old so the temporary folder doesn't grow.
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            let cutoff = std::time::SystemTime::now()
+                .checked_sub(std::time::Duration::from_secs(24 * 60 * 60));
+            for entry in entries.flatten() {
+                let old = cutoff.is_some_and(|cutoff| {
+                    entry
+                        .metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .is_ok_and(|modified| modified < cutoff)
+                });
+                if !old {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            }
+        }
+        // One folder per send keeps the attachment's name exactly `id.gif`,
+        // as upstream's `new File([gif], `${id}.gif`)` does, without one
+        // pending upload overwriting another's file.
+        let directory = root.join(format!("upload-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| format!("Could not prepare the sticker upload: {error}"))?;
+        let path = directory.join(format!("{safe}.gif"));
+        std::fs::write(&path, gif)
+            .map_err(|error| format!("Could not write the sticker upload: {error}"))?;
+        match crate::chat::Staged::read(path.clone(), upload_limit) {
+            Ok(staged) => Ok(staged),
+            Err(error) => {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::fs::remove_dir(&directory);
+                Err(error)
+            }
+        }
     }
 }
 
@@ -888,7 +1851,120 @@ impl Plugin for FakeProfileThemesPlugin {
     }
 }
 
+/// Fake Profile Themes' settings and 3y3 codec bridge. The codec itself
+/// lives in `dislarp-discord`; these wrappers keep one implementation.
+pub mod fake_profile_themes {
+    use serde::{Deserialize, Serialize};
+
+    /// Upstream's only setting: which colour source wins when both a real
+    /// Nitro theme and a bio's 3y3 are present.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default, rename_all = "camelCase")]
+    pub struct Settings {
+        pub nitro_first: bool,
+    }
+
+    impl Default for Settings {
+        fn default() -> Self {
+            Self { nitro_first: true }
+        }
+    }
+
+    /// Sets the plugin's settings and keeps the decoder's precedence in step.
+    pub fn set(settings: Settings) {
+        super::fake_nitro::set_profile_themes_nitro_first(settings.nitro_first);
+    }
+
+    /// The settings in effect; read from the discord crate's flag so both
+    /// sides agree after either is changed.
+    pub fn settings() -> Settings {
+        #[cfg(feature = "discord")]
+        let nitro_first = dislarp_discord::fake_profile_themes::nitro_first();
+        #[cfg(not(feature = "discord"))]
+        let nitro_first = true;
+        Settings { nitro_first }
+    }
+
+    pub fn enabled() -> bool {
+        super::fake_nitro::profile_themes_enabled()
+    }
+
+    /// Encodes two colours as a bio's invisible 3y3 text.
+    pub fn encode(colors: [u32; 2]) -> String {
+        #[cfg(feature = "discord")]
+        {
+            dislarp_discord::fake_profile_themes::encode_theme_colors(colors)
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let message = format!("[#{:06x},#{:06x}]", colors[0], colors[1]);
+            let mut encoded = String::with_capacity(message.len() + 1);
+            encoded.push(' ');
+            for c in message.chars() {
+                let cp = c as u32;
+                if (0x20..=0x7f).contains(&cp) {
+                    encoded.push(char::from_u32(cp + 0xe0000).unwrap());
+                }
+            }
+            encoded
+        }
+    }
+
+    /// Decodes a bio's 3y3 colours, if it has any.
+    pub fn decode(bio: &str) -> Option<[u32; 2]> {
+        #[cfg(feature = "discord")]
+        {
+            dislarp_discord::fake_profile_themes::decode_theme_colors(bio)
+        }
+        #[cfg(not(feature = "discord"))]
+        {
+            let mut ascii = String::new();
+            for ch in bio.chars() {
+                let cp = ch as u32;
+                if (0xe0000..=0xe007f).contains(&cp) {
+                    ascii.push(char::from_u32(cp - 0xe0000).unwrap());
+                }
+            }
+            let bytes = ascii.as_bytes();
+            let mut start = 0;
+            while let Some(offset) = ascii[start..].find("[#") {
+                let at = start + offset + 2;
+                let mut i = at;
+                let mut colors = [0u32; 2];
+                let mut ok = true;
+                for (slot, color) in colors.iter_mut().enumerate() {
+                    let from = i;
+                    while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                        i += 1;
+                    }
+                    let digits = i - from;
+                    if digits == 0 || digits > 6 {
+                        ok = false;
+                        break;
+                    }
+                    *color = u32::from_str_radix(&ascii[from..i], 16).ok()?;
+                    if slot == 0 {
+                        if bytes.get(i) != Some(&b',') || bytes.get(i + 1) != Some(&b'#') {
+                            ok = false;
+                            break;
+                        }
+                        i += 2;
+                    }
+                }
+                if ok && bytes.get(i) == Some(&b']') {
+                    return Some(colors);
+                }
+                start = at;
+            }
+            None
+        }
+    }
+}
+
 /// Manifests for the remaining Phase 6 plugin pack.
+///
+/// Versions are the upstream plugin releases these re-implementations target,
+/// so a manifest can be compared against the original plugin without guessing.
 fn remaining_manifests() -> Vec<PluginManifest> {
     use PluginClass::*;
     use PluginPermission::*;
@@ -896,16 +1972,19 @@ fn remaining_manifests() -> Vec<PluginManifest> {
         PluginManifest {
             id: "clear-urls".into(),
             name: "ClearURLs".into(),
+            // The rules are bundled in `clear_urls_rules.json`; nothing is
+            // fetched, stored or sent, so the manifest grants no permission.
             version: "1.0.0".into(),
             class: Privacy,
-            permissions: vec![Network],
-            enabled_by_default: true,
+            permissions: vec![],
+            enabled_by_default: false,
             implemented: true,
         },
         PluginManifest {
             id: "send-stickers-as-links".into(),
             name: "Send Stickers As Links".into(),
-            version: "1.0.0".into(),
+            // Upstream's SendStickersAsLinks 2.3.6.
+            version: "2.3.6".into(),
             class: Risky,
             permissions: vec![Network, Storage],
             enabled_by_default: false,
@@ -914,16 +1993,21 @@ fn remaining_manifests() -> Vec<PluginManifest> {
         PluginManifest {
             id: "embed-more-images".into(),
             name: "Embed More Images".into(),
-            version: "1.0.0".into(),
+            // Upstream's Knew Embed More Images 1.14: local, extension-based
+            // previews with an optional format badge; it never leaves the
+            // machine, so it grants no network access. It only changes what
+            // the client draws and keeps the badge setting on this device.
+            version: "1.14".into(),
             class: Safe,
-            permissions: vec![Network],
+            permissions: vec![Ui],
             enabled_by_default: false,
             implemented: true,
         },
         PluginManifest {
             id: "better-chat-names".into(),
             name: "Better Chat Names".into(),
-            version: "1.0.0".into(),
+            // Break's BetterChatNames 1.9.3.
+            version: "1.9.3".into(),
             class: Safe,
             permissions: vec![Ui],
             enabled_by_default: false,
@@ -932,9 +2016,28 @@ fn remaining_manifests() -> Vec<PluginManifest> {
         PluginManifest {
             id: "staff-tag".into(),
             name: "Staff Tag".into(),
-            version: "1.0.0".into(),
+            // DevilBro's StaffTag 1.7.4.
+            version: "1.7.4".into(),
             class: Safe,
             permissions: vec![Ui],
+            enabled_by_default: false,
+            implemented: true,
+        },
+        PluginManifest {
+            id: "read-all-notifications-button".into(),
+            name: "ReadAllNotificationsButton".into(),
+            version: "1.0.0".into(),
+            class: Safe,
+            permissions: vec![Ui, Storage, Network],
+            enabled_by_default: false,
+            implemented: true,
+        },
+        PluginManifest {
+            id: "better-animations".into(),
+            name: "BetterAnimations".into(),
+            version: "1.0.0".into(),
+            class: Safe,
+            permissions: vec![Ui, Storage],
             enabled_by_default: false,
             implemented: true,
         },
@@ -1164,31 +2267,6 @@ pub fn sanitize_field(input: &str, max: usize) -> String {
     }
 }
 
-/// ClearURLs: strip the tracking parameters from one URL, using the
-/// built-in static rule list.
-pub fn clear_url(input: &str) -> String {
-    crate::links::untracked(input).unwrap_or_else(|| input.to_string())
-}
-
-/// ClearURLs: clean the http(s) URLs in a message text, leaving text
-/// without URLs, URLs inside code spans and code blocks, and malformed
-/// URLs untouched, and never panicking.
-pub fn clean_text(text: &str) -> String {
-    let urls = crate::links::urls_outside_code(text);
-    if urls.is_empty() {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (start, end) in urls {
-        out.push_str(&text[copied..start]);
-        out.push_str(&clear_url(&text[start..end]));
-        copied = end;
-    }
-    out.push_str(&text[copied..]);
-    out
-}
-
 /// Register all built-in plugins into a registry.
 pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(DirectFileDownloadPlugin::new()));
@@ -1197,7 +2275,13 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
     registry.register(Box::new(GifProviderSwitcherPlugin::new()));
     registry.register(Box::new(VoiceMessagesPlugin::new()));
     for m in remaining_manifests() {
-        registry.register(Box::new(SimplePlugin::new(m)));
+        if m.id == "read-all-notifications-button" {
+            registry.register(Box::new(ReadAllNotificationsPlugin::new(m)));
+        } else if m.id == "better-animations" {
+            registry.register(Box::new(BetterAnimationsPlugin::new(m)));
+        } else {
+            registry.register(Box::new(SimplePlugin::new(m)));
+        }
     }
     let fake_nitro = PluginManifest {
         id: "fake-nitro".into(),
@@ -1214,7 +2298,9 @@ pub fn register_builtins(registry: &mut PluginRegistry) {
         name: "Fake Profile Themes".into(),
         version: "1.0.0".into(),
         class: PluginClass::Risky,
-        permissions: vec![PluginPermission::Ui, PluginPermission::Network],
+        // 3y3 encode/decode and the profile editor/pickers live in the UI;
+        // upstream performs no network requests of its own.
+        permissions: vec![PluginPermission::Ui],
         enabled_by_default: false,
         implemented: true,
     };
@@ -1244,10 +2330,268 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         assert!(reg.is_implemented("direct-file-download"));
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "direct-file-download")
+            .cloned()
+            .expect("direct file download manifest");
+        // Same visible name as the original, and the download is plain
+        // network I/O plus the user's own Downloads folder: no Storage grant.
+        assert_eq!(manifest.name, "DirectFileDownload");
+        assert_eq!(manifest.permissions, vec![PluginPermission::Network]);
+    }
+
+    #[test]
+    fn fake_profile_themes_manifest_is_ui_only() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "fake-profile-themes")
+            .cloned()
+            .expect("fake profile themes manifest");
+        assert!(reg.is_implemented("fake-profile-themes"));
+        assert_eq!(manifest.name, "Fake Profile Themes");
+        assert_eq!(manifest.permissions, vec![PluginPermission::Ui]);
+    }
+
+    #[test]
+    fn clear_urls_default_is_opt_in() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert!(reg.is_implemented("clear-urls"));
+        // Upstream is opt-in: a fresh registry must not strip tracking.
+        assert!(!reg.is_enabled("clear-urls"), "ClearURLs is opt-in");
+        let manifest = reg
+            .list()
+            .into_iter()
+            .find(|m| m.id == "clear-urls")
+            .cloned()
+            .expect("clear-urls manifest");
+        assert_eq!(manifest.class, PluginClass::Privacy);
+        assert!(!manifest.enabled_by_default);
+        // Bundled rules only: no network fetch, no storage, no UI perms.
+        assert!(
+            manifest.permissions.is_empty(),
+            "clear-urls grants no network"
+        );
+    }
+
+    /// Manifest metadata against EVAL-C/D: upstream versions, the permissions
+    /// each implementation actually needs, and opt-in defaults.
+    #[test]
+    fn manifests_match_upstream_metadata() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        let expected: &[(&str, &str, &str, PluginClass, &[PluginPermission])] = &[
+            (
+                "clear-urls",
+                "ClearURLs",
+                "1.0.0",
+                PluginClass::Privacy,
+                &[],
+            ),
+            (
+                "send-stickers-as-links",
+                "Send Stickers As Links",
+                "2.3.6",
+                PluginClass::Risky,
+                &[PluginPermission::Network, PluginPermission::Storage],
+            ),
+            (
+                "embed-more-images",
+                "Embed More Images",
+                "1.14",
+                PluginClass::Safe,
+                &[PluginPermission::Ui],
+            ),
+            (
+                "better-chat-names",
+                "Better Chat Names",
+                "1.9.3",
+                PluginClass::Safe,
+                &[PluginPermission::Ui],
+            ),
+            (
+                "staff-tag",
+                "Staff Tag",
+                "1.7.4",
+                PluginClass::Safe,
+                &[PluginPermission::Ui],
+            ),
+            (
+                "read-all-notifications-button",
+                "ReadAllNotificationsButton",
+                "1.0.0",
+                PluginClass::Safe,
+                &[
+                    PluginPermission::Ui,
+                    PluginPermission::Storage,
+                    PluginPermission::Network,
+                ],
+            ),
+            (
+                "better-animations",
+                "BetterAnimations",
+                "1.0.0",
+                PluginClass::Safe,
+                &[PluginPermission::Ui, PluginPermission::Storage],
+            ),
+        ];
+        for (id, name, version, class, permissions) in expected {
+            let manifest = reg
+                .list()
+                .into_iter()
+                .find(|m| m.id == *id)
+                .cloned()
+                .unwrap_or_else(|| panic!("{id} manifest"));
+            assert_eq!(&manifest.name, name, "{id} name");
+            assert_eq!(&manifest.version, version, "{id} version");
+            assert_eq!(manifest.class, *class, "{id} class");
+            assert_eq!(&manifest.permissions, permissions, "{id} permissions");
+            assert!(!manifest.enabled_by_default, "{id} opt-in");
+        }
+    }
+
+    #[test]
+    fn read_all_notifications_is_registered_off_by_default() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        let id = crate::read_all_notifications::PLUGIN_ID;
+        assert_eq!(id, "read-all-notifications-button");
+        assert!(reg.is_implemented(id));
+        assert!(!reg.is_enabled(id), "ReadAllNotificationsButton is opt-in");
+    }
+
+    #[test]
+    fn read_all_notifications_and_better_animations_plugins_are_registered() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        // Both ids match the core modules' PLUGIN_ID constants, so the
+        // iced wiring (`plugins.is_enabled(id)`) and the registry agree.
+        assert_eq!(
+            crate::read_all_notifications::PLUGIN_ID,
+            "read-all-notifications-button"
+        );
+        assert_eq!(crate::better_animations::PLUGIN_ID, "better-animations");
+        for (id, name, permissions) in [
+            (
+                crate::read_all_notifications::PLUGIN_ID,
+                "ReadAllNotificationsButton",
+                vec![
+                    PluginPermission::Ui,
+                    PluginPermission::Storage,
+                    PluginPermission::Network,
+                ],
+            ),
+            (
+                crate::better_animations::PLUGIN_ID,
+                "BetterAnimations",
+                vec![PluginPermission::Ui, PluginPermission::Storage],
+            ),
+        ] {
+            assert!(reg.is_implemented(id), "{id} implemented");
+            assert!(!reg.is_enabled(id), "{id} off by default");
+            let manifest = reg
+                .list()
+                .into_iter()
+                .find(|m| m.id == id)
+                .cloned()
+                .unwrap_or_else(|| panic!("{id} manifest"));
+            assert_eq!(manifest.name, name);
+            assert_eq!(manifest.class, PluginClass::Safe);
+            assert_eq!(manifest.permissions, permissions, "{id} permissions");
+            assert!(!manifest.enabled_by_default, "{id} opt-in");
+        }
+    }
+
+    #[test]
+    fn read_all_notifications_plugin_toggles_the_module() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        let was_enabled = crate::read_all_notifications::enabled();
+        crate::read_all_notifications::set_enabled(false);
+        assert!(!crate::read_all_notifications::enabled());
+        reg.enable("read-all-notifications-button").unwrap();
+        assert!(crate::read_all_notifications::enabled());
+        reg.disable("read-all-notifications-button").unwrap();
+        assert!(!crate::read_all_notifications::enabled());
+        crate::read_all_notifications::set_enabled(was_enabled);
+    }
+
+    #[test]
+    fn plugin_settings_defaults_round_trip_through_json() {
+        // The UI persists each plugin's settings block with `cx.keep(name, &settings)`,
+        // which serialises to JSON and reads back on the next start. Every settings
+        // struct the registry exposes must therefore round-trip its defaults intact.
+        fn round_trip<T>(label: &str, value: &T)
+        where
+            T: Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
+        {
+            let json = serde_json::to_string(value).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let back: T =
+                serde_json::from_str(&json).unwrap_or_else(|e| panic!("{label} back: {e}"));
+            assert_eq!(&back, value, "{label} round-trips through JSON");
+        }
+        round_trip("fake_nitro", &fake_nitro::Settings::default());
+        round_trip(
+            "fake_profile_themes",
+            &fake_profile_themes::Settings::default(),
+        );
+        round_trip(
+            "send_stickers_as_links",
+            &crate::send_stickers_as_links::Settings::default(),
+        );
+        round_trip("staff_tag", &crate::staff_tag::Settings::default());
+        round_trip("chat_names", &crate::chat_names::Settings::default());
+        round_trip(
+            "read_all_notifications",
+            &crate::read_all_notifications::Settings::default(),
+        );
+        round_trip(
+            "better_animations",
+            &crate::better_animations::Settings::default(),
+        );
+        round_trip("extra_images", &crate::extra_images::Settings::default());
+        round_trip(
+            "message_logger",
+            &crate::message_logger::Settings::default(),
+        );
+        round_trip("translator", &crate::translator::Settings::default());
+        round_trip("gif_provider", &crate::gif_provider::Settings::default());
+        round_trip(
+            "voice_messages",
+            &crate::voice_messages::Settings::default(),
+        );
+    }
+
+    #[test]
+    fn every_registered_plugin_reports_its_manifest_implemented() {
+        let mut reg = PluginRegistry::new(None);
+        register_builtins(&mut reg);
+        assert_eq!(reg.plugins.len(), 14);
+        for (id, plugin) in &reg.plugins {
+            let manifest = plugin.manifest();
+            assert_eq!(&manifest.id, id, "registry key matches manifest id");
+            assert_eq!(
+                plugin.implemented(),
+                manifest.implemented,
+                "{id} implemented() matches its manifest"
+            );
+            assert!(plugin.implemented(), "{id} is really implemented");
+            assert!(!manifest.name.trim().is_empty(), "{id} has a visible name");
+        }
     }
 
     #[test]
     fn translator_plugin_is_implemented_and_off_by_default() {
+        // Auto-translation tests flip the global plugin on and off; hold the
+        // same lock so this default check can't observe them mid-flight.
+        let _guard = crate::translator::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         assert!(reg.is_implemented("translator"));
@@ -1303,8 +2647,10 @@ mod tests {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         let list = reg.list();
-        assert_eq!(list.len(), 12);
+        assert_eq!(list.len(), 14);
         assert!(list.iter().any(|m| m.id == "direct-file-download"));
+        assert!(list.iter().any(|m| m.id == "read-all-notifications-button"));
+        assert!(list.iter().any(|m| m.id == "better-animations"));
     }
 
     #[test]
@@ -1367,35 +2713,61 @@ mod tests {
 
     #[test]
     fn clear_url_strips_tracking() {
+        // Real ClearURLs rule cases from `links.rs`: global tracking
+        // parameters are removed, provider-scoped ones only on their host,
+        // and `rawRules` rewrite paths/fragments when the URL has a query.
         assert_eq!(
-            clear_url("https://example.com/x?utm_source=foo&id=1"),
+            crate::links::clear_urls().clean_url("https://example.com/x?utm_source=foo&id=1"),
             "https://example.com/x?id=1"
         );
         assert_eq!(
-            clear_url("https://example.com/x?fbclid=abc"),
-            "https://example.com/x"
+            crate::links::clear_urls()
+                .clean_url("https://example.com/x?fbclid=abc&gclid=1&other=3"),
+            "https://example.com/x?other=3"
         );
         assert_eq!(
-            clear_url("https://example.com/x?gclid=abc&dclid=abc"),
-            "https://example.com/x"
+            crate::links::clear_urls().clean_url("https://youtu.be/abc?si=Q1&t=30"),
+            "https://youtu.be/abc?t=30"
         );
         assert_eq!(
-            clear_url("https://example.com/x?mc_eid=abc&msclkid=abc&igshid=abc"),
-            "https://example.com/x"
+            crate::links::clear_urls().clean_url("https://x.com/a/status/1?s=20&t=abc"),
+            "https://x.com/a/status/1"
         );
-        // The built-in static rule list also has the click-id params.
         assert_eq!(
-            clear_url("https://example.com/x?gbraid=abc&yclid=abc"),
+            crate::links::clear_urls()
+                .clean_url("https://www.instagram.com/p/abc/?igshid=xyz&igsh=1"),
+            "https://www.instagram.com/p/abc/"
+        );
+        assert_eq!(
+            crate::links::clear_urls().clean_url(
+                "https://www.amazon.com/dp/exampleProduct/ref=sxin_0_pb?__mk_de_DE=x&keywords=tea"
+            ),
+            "https://www.amazon.com/dp/exampleProduct"
+        );
+        // Provider-scoped names are not stripped from unrelated hosts, and
+        // upstream has no global rule for `gbraid`/`igshid`.
+        assert_eq!(
+            crate::links::clear_urls().clean_url("https://example.com/x?igshid=abc"),
+            "https://example.com/x?igshid=abc"
+        );
+        assert_eq!(
+            crate::links::clear_urls().clean_url("https://example.com/x?gbraid=abc"),
+            "https://example.com/x?gbraid=abc"
+        );
+        // Provider exceptions keep their tracking parameters.
+        let github = "https://github.com/foo/bar?utm_source=x&fbclid=1";
+        assert_eq!(crate::links::clear_urls().clean_url(github), github);
+        assert_eq!(
+            crate::links::clear_urls().clean_url("https://example.com/x"),
             "https://example.com/x"
         );
-        assert_eq!(clear_url("https://example.com/x"), "https://example.com/x");
     }
 
     #[test]
     fn clear_url_keeps_normal_params() {
         // Generic names like `ref` and `source` are not tracking.
         assert_eq!(
-            clear_url("https://example.com/x?ref=1&source=2&id=5"),
+            crate::links::clear_urls().clean_url("https://example.com/x?ref=1&source=2&id=5"),
             "https://example.com/x?ref=1&source=2&id=5"
         );
     }
@@ -1403,38 +2775,53 @@ mod tests {
     #[test]
     fn clean_text_removes_tracking_params_from_urls() {
         assert_eq!(
-            clean_text("See https://example.com/x?utm_source=foo&id=1 now"),
+            crate::links::without_tracking("See https://example.com/x?utm_source=foo&id=1 now")
+                .into_owned(),
             "See https://example.com/x?id=1 now"
         );
     }
 
     #[test]
     fn clean_text_keeps_text_without_urls() {
-        assert_eq!(clean_text("no urls here"), "no urls here");
-    }
-
-    #[test]
-    fn clean_text_leaves_urls_in_code_spans_alone() {
         assert_eq!(
-            clean_text("Use `https://example.com/x?utm_source=foo&id=1` now"),
-            "Use `https://example.com/x?utm_source=foo&id=1` now"
+            crate::links::without_tracking("no urls here").into_owned(),
+            "no urls here"
         );
     }
 
     #[test]
-    fn clean_text_leaves_urls_in_code_blocks_alone() {
+    fn clean_text_cleans_urls_in_code_spans() {
+        // Upstream's `cleanMessage` regex is not Markdown-aware: code spans
+        // are cleaned, and the closing backtick is part of the matched URL
+        // (percent-encoded into the remaining parameter). Locked in `links.rs`.
         assert_eq!(
-            clean_text("```\nhttps://example.com/x?utm_source=foo&id=1\n```"),
-            "```\nhttps://example.com/x?utm_source=foo&id=1\n```"
+            crate::links::without_tracking("Use `https://example.com/x?utm_source=foo&id=1` now")
+                .into_owned(),
+            "Use `https://example.com/x?id=1%60 now"
+        );
+    }
+
+    #[test]
+    fn clean_text_cleans_urls_in_code_blocks() {
+        assert_eq!(
+            crate::links::without_tracking("```\nhttps://example.com/x?utm_source=foo&id=1\n```")
+                .into_owned(),
+            "```\nhttps://example.com/x?id=1\n```"
         );
     }
 
     #[test]
     fn clean_text_never_panics_on_malformed_urls() {
-        assert_eq!(clean_text("http://"), "http://");
-        assert_eq!(clean_text("https://"), "https://");
         assert_eq!(
-            clean_text("see https:// example.com"),
+            crate::links::without_tracking("http://").into_owned(),
+            "http://"
+        );
+        assert_eq!(
+            crate::links::without_tracking("https://").into_owned(),
+            "https://"
+        );
+        assert_eq!(
+            crate::links::without_tracking("see https:// example.com").into_owned(),
             "see https:// example.com"
         );
     }
@@ -1442,7 +2829,8 @@ mod tests {
     #[test]
     fn clean_text_keeps_trailing_punctuation() {
         assert_eq!(
-            clean_text("See https://example.com/x?utm_source=foo."),
+            crate::links::without_tracking("See https://example.com/x?utm_source=foo.")
+                .into_owned(),
             "See https://example.com/x."
         );
     }
@@ -1451,7 +2839,7 @@ mod tests {
     fn all_phase6_plugins_registered() {
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
-        assert_eq!(reg.list().len(), 12);
+        assert_eq!(reg.list().len(), 14);
         assert!(!reg.is_enabled("fake-nitro"));
         assert!(!reg.is_enabled("fake-profile-themes"));
         assert!(!reg.is_enabled("send-stickers-as-links"));
@@ -1463,7 +2851,9 @@ mod tests {
         assert!(!reg.is_enabled("better-chat-names"));
         assert!(!reg.is_enabled("staff-tag"));
         assert!(!reg.is_enabled("direct-file-download"));
-        assert!(reg.is_enabled("clear-urls"));
+        assert!(!reg.is_enabled("clear-urls"), "ClearURLs is opt-in");
+        assert!(!reg.is_enabled("read-all-notifications-button"));
+        assert!(!reg.is_enabled("better-animations"));
     }
 
     #[test]
@@ -1490,6 +2880,7 @@ mod tests {
 
     #[test]
     fn fake_nitro_plugins_toggle_override() {
+        let _guard = fake_lock();
         let mut reg = PluginRegistry::new(None);
         register_builtins(&mut reg);
         assert!(!crate::plugins::fake_nitro::enabled());
@@ -1504,9 +2895,15 @@ mod tests {
         assert!(!crate::plugins::fake_nitro::enabled());
         reg.acknowledge_risky("fake-profile-themes").unwrap();
         reg.enable("fake-profile-themes").unwrap();
-        assert!(crate::plugins::fake_nitro::enabled());
+        // Fake Profile Themes alone must never make the client treat the
+        // account as Nitro; it only reads 3y3 colours from bios.
+        assert!(!crate::plugins::fake_nitro::enabled());
+        assert!(crate::plugins::fake_nitro::profile_themes_enabled());
         reg.disable("fake-profile-themes").unwrap();
         assert!(!crate::plugins::fake_nitro::enabled());
+        assert!(!crate::plugins::fake_nitro::profile_themes_enabled());
+        crate::plugins::fake_nitro::set_fake_nitro(false);
+        crate::plugins::fake_nitro::set_fake_profile_themes(false);
     }
 
     #[test]
@@ -1927,6 +3324,382 @@ mod tests {
         assert_eq!(
             sha256_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    fn fake_lock() -> std::sync::MutexGuard<'static, ()> {
+        let guard = fake_nitro::FAKE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        fake_nitro::set_fake_nitro(false);
+        fake_nitro::set_fake_profile_themes(false);
+        fake_nitro::set(fake_nitro::Settings::default());
+        fake_nitro::set_profile_themes_nitro_first(true);
+        guard
+    }
+
+    #[test]
+    fn fake_nitro_settings_match_upstream_defaults() {
+        let s = fake_nitro::Settings::default();
+        assert!(s.enable_emoji_bypass);
+        assert_eq!(s.emoji_size, 48);
+        assert!(s.transform_emojis);
+        assert!(s.enable_sticker_bypass);
+        assert_eq!(s.sticker_size, 160);
+        assert!(s.transform_stickers);
+        assert!(!s.transform_compound_sentence);
+        assert!(s.enable_stream_quality_bypass);
+        assert!(s.use_hyper_links);
+        assert_eq!(s.hyper_link_text, "{{NAME}}");
+        assert!(!s.disable_embed_permission_check);
+        assert_eq!(fake_nitro::settings(), s);
+        // Serde defaults fill missing fields from any older layout.
+        let parsed: fake_nitro::Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, s);
+        let parsed: fake_nitro::Settings =
+            serde_json::from_str(r#"{"emojiSize":64,"useHyperLinks":false}"#).unwrap();
+        assert_eq!(parsed.emoji_size, 64);
+        assert!(!parsed.use_hyper_links);
+        assert!(parsed.enable_sticker_bypass, "missing fields default");
+        // Getters/setters on the settings struct.
+        let mut s = fake_nitro::Settings::default();
+        s.set_emoji_bypass(false);
+        s.set_sticker_bypass(false);
+        s.set_emoji_size(96);
+        s.set_sticker_size(512);
+        assert!(!s.emoji_bypass() && !s.sticker_bypass());
+        assert_eq!((s.emoji_size(), s.sticker_size()), (96, 512));
+        assert_eq!(s.hyperlink("wave"), "wave");
+        s.use_hyper_links = true;
+        s.hyper_link_text = "emote {{NAME}}!".into();
+        assert_eq!(s.hyperlink("wave"), "emote wave!");
+    }
+
+    #[test]
+    fn fake_profile_themes_alone_never_enables_fake_nitro() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_profile_themes(true);
+        assert!(!fake_nitro::enabled(), "FPT must not spoof Nitro");
+        assert!(fake_nitro::profile_themes_enabled());
+        assert!(!fake_nitro::emoji_bypass());
+        assert!(!fake_nitro::sticker_bypass());
+        assert!(!fake_nitro::stream_quality_bypass());
+        assert!(!fake_nitro::soundboard_available(false));
+        fake_nitro::set_fake_nitro(true);
+        assert!(fake_nitro::enabled());
+        fake_nitro::set_fake_profile_themes(false);
+        assert!(fake_nitro::enabled(), "FakeNitro stays on");
+        fake_nitro::set_fake_nitro(false);
+        assert!(!fake_nitro::enabled());
+    }
+
+    #[test]
+    fn fake_profile_themes_settings_default_nitro_first() {
+        let _guard = fake_lock();
+        let settings = fake_profile_themes::Settings::default();
+        assert!(settings.nitro_first);
+        assert_eq!(fake_profile_themes::settings(), settings);
+        let parsed: fake_profile_themes::Settings =
+            serde_json::from_str(r#"{"nitroFirst":false}"#).unwrap();
+        fake_profile_themes::set(parsed);
+        assert!(!fake_profile_themes::settings().nitro_first);
+        fake_profile_themes::set(fake_profile_themes::Settings::default());
+        let colors = [0x112233, 0x445566];
+        let encoded = fake_profile_themes::encode(colors);
+        assert!(encoded.starts_with(' '));
+        assert_eq!(fake_profile_themes::decode(&encoded), Some(colors));
+        assert_eq!(fake_profile_themes::decode("no colours"), None);
+    }
+
+    #[test]
+    fn fake_nitro_rewrites_emoji_links_honouring_settings_and_code() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_nitro(true);
+        let sendable = vec!["10".to_string()];
+        let text = "hi <:pog:2> and <:ok:10> and `<:code:3>` and \\<:esc:4>";
+        let out = fake_nitro::rewrite_emoji(text, &sendable);
+        assert!(out.contains(
+            "[pog](https://media.discordapp.net/emojis/2.png?size=48&name=pog&lossless=true)"
+        ));
+        assert!(out.contains("<:ok:10>"), "sendable stays a token");
+        assert!(out.contains("`<:code:3>`"), "code span untouched");
+        assert!(out.contains("\\<:esc:4>"), "escaped token untouched");
+        // Custom size, bare URL, custom link text.
+        fake_nitro::set(fake_nitro::Settings {
+            emoji_size: 160,
+            use_hyper_links: false,
+            ..Default::default()
+        });
+        let out = fake_nitro::rewrite_emoji("<a:dance:7>", &[]);
+        assert_eq!(
+            out,
+            "https://media.discordapp.net/emojis/7.gif?size=160&name=dance&lossless=true"
+        );
+        fake_nitro::set(fake_nitro::Settings {
+            hyper_link_text: "{{NAME}}!".into(),
+            ..Default::default()
+        });
+        assert_eq!(
+            fake_nitro::rewrite_emoji("hi <:pog:2>", &[]),
+            "hi [pog!](https://media.discordapp.net/emojis/2.png?size=48&name=pog&lossless=true)"
+        );
+        // Bypass off leaves the message alone.
+        fake_nitro::set(fake_nitro::Settings {
+            enable_emoji_bypass: false,
+            ..Default::default()
+        });
+        assert_eq!(fake_nitro::rewrite_emoji("<:pog:2>", &[]), "<:pog:2>");
+    }
+
+    #[test]
+    fn fake_nitro_receives_links_respecting_compound_and_embed_settings() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_nitro(true);
+        let url = "https://media.discordapp.net/emojis/2.png?size=48&name=pog&lossless=true";
+        let single = format!("[pog]({url})");
+        let (content, emoji) = fake_nitro::received_emoji(&single);
+        assert_eq!(content, ":pog:");
+        assert_eq!(emoji.len(), 1);
+        assert_eq!(emoji[0].id, "2");
+        assert!(!emoji[0].animated);
+        // Compound sentence is not transformed by default, but is when set.
+        let compound = format!("hello [pog]({url})");
+        let (content, emoji) = fake_nitro::received_emoji(&compound);
+        assert_eq!(content, compound);
+        assert!(emoji.is_empty());
+        assert!(!fake_nitro::should_ignore_embed(url, &compound));
+        fake_nitro::set(fake_nitro::Settings {
+            transform_compound_sentence: true,
+            ..Default::default()
+        });
+        let (content, emoji) = fake_nitro::received_emoji(&compound);
+        assert_eq!(content, "hello :pog:");
+        assert_eq!(emoji.len(), 1);
+        // Link wrapped in <> keeps its embed suppression, stays a link.
+        let wrapped = format!("<{url}>");
+        let (content, emoji) = fake_nitro::received_emoji(&wrapped);
+        assert_eq!(content, wrapped);
+        assert!(emoji.is_empty());
+        // Embed suppression matches transformed links only.
+        assert!(fake_nitro::should_ignore_embed(url, &single));
+        assert!(fake_nitro::should_ignore_embed(url, &compound));
+        // Emoji URL parsing: name hint, animated flag, fallback name.
+        let parsed =
+            fake_nitro::emoji_link("https://media.discordapp.net/emojis/9.gif?animated=true")
+                .unwrap();
+        assert!(parsed.animated);
+        assert_eq!(parsed.name, "FakeNitroEmoji");
+        assert!(fake_nitro::emoji_link("https://example.com/emojis/1.png").is_some());
+        assert!(fake_nitro::emoji_link("https://example.com/other").is_none());
+    }
+
+    #[test]
+    fn fake_nitro_sticker_plan_and_gates() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_nitro(true);
+        // Already sendable: same server, available PNG.
+        assert_eq!(
+            fake_nitro::plan_sticker(
+                "1",
+                "wave",
+                1,
+                true,
+                Some("10"),
+                Some("10"),
+                0,
+                false,
+                false,
+                0
+            ),
+            fake_nitro::StickerPlan::SendSticker
+        );
+        // Another server's PNG becomes a media link at the sticker size.
+        let plan = fake_nitro::plan_sticker(
+            "1",
+            "wave",
+            1,
+            true,
+            Some("20"),
+            Some("10"),
+            0,
+            false,
+            false,
+            0,
+        );
+        assert_eq!(
+            plan,
+            fake_nitro::StickerPlan::Link(
+                "[wave](https://media.discordapp.net/stickers/1.png?size=160&name=wave&lossless=true)"
+                    .into()
+            )
+        );
+        // APNG needs Attach Files and becomes an upload within the limit.
+        assert_eq!(
+            fake_nitro::plan_sticker(
+                "2",
+                "spin",
+                2,
+                true,
+                Some("20"),
+                Some("10"),
+                0,
+                false,
+                false,
+                0
+            ),
+            fake_nitro::StickerPlan::CancelNeedsAttach
+        );
+        assert!(matches!(
+            fake_nitro::plan_sticker(
+                "2",
+                "spin",
+                2,
+                true,
+                Some("20"),
+                Some("10"),
+                0,
+                false,
+                true,
+                0
+            ),
+            fake_nitro::StickerPlan::AnimatedUpload { .. }
+        ));
+        assert_eq!(
+            fake_nitro::plan_sticker(
+                "2",
+                "spin",
+                2,
+                true,
+                Some("20"),
+                Some("10"),
+                0,
+                false,
+                true,
+                10
+            ),
+            fake_nitro::StickerPlan::CancelUploadLimit
+        );
+        // Bypass off leaves locked stickers alone (the caller then refuses).
+        fake_nitro::set(fake_nitro::Settings {
+            enable_sticker_bypass: false,
+            ..Default::default()
+        });
+        assert_eq!(
+            fake_nitro::plan_sticker(
+                "1",
+                "wave",
+                1,
+                true,
+                Some("20"),
+                Some("10"),
+                0,
+                false,
+                false,
+                0
+            ),
+            fake_nitro::StickerPlan::SendSticker
+        );
+    }
+
+    #[test]
+    fn fake_nitro_hyperlink_only_requires_a_single_http_link() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_nitro(true);
+        // One hyperlink is the only thing upstream treats as hyperlink-only.
+        let one = "[wave](https://media.discordapp.net/stickers/1.png?size=160&name=wave)";
+        assert!(fake_nitro::is_hyperlink_only(one));
+        // Two links in a row are a compound sentence, not one hyperlink: the
+        // emoji must stay a link unless transform_compound_sentence is set.
+        let two = "[wave](https://media.discordapp.net/stickers/1.png?size=160&name=wave) \
+                  [pog](https://media.discordapp.net/emojis/2.png?name=pog)";
+        assert!(
+            !fake_nitro::is_hyperlink_only(two),
+            "two links are not one hyperlink"
+        );
+        let (content, emoji) = fake_nitro::received_emoji(two);
+        assert_eq!(content, two, "compound sentence is left alone");
+        assert!(emoji.is_empty());
+        // A non-http target is not a hyperlink for Discord either.
+        assert!(!fake_nitro::is_hyperlink_only(
+            "[wave](ftp://example.com/stickers/1.png)"
+        ));
+    }
+
+    #[test]
+    fn fake_nitro_embed_soundboard_and_stream_gates() {
+        let _guard = fake_lock();
+        fake_nitro::set_fake_nitro(true);
+        assert!(fake_nitro::should_confirm_embed(true, false));
+        assert!(!fake_nitro::should_confirm_embed(true, true));
+        assert!(!fake_nitro::should_confirm_embed(false, false));
+        assert!(fake_nitro::has_fake_nitro_content(
+            "hi https://media.discordapp.net/emojis/9.gif?size=48"
+        ));
+        assert!(fake_nitro::has_fake_nitro_content(
+            "[wave](https://media.discordapp.net/stickers/1.png?size=160&name=wave&lossless=true)"
+        ));
+        assert!(!fake_nitro::has_fake_nitro_content(
+            "https://cdn.discordapp.com/attachments/1/2/file.png"
+        ));
+        fake_nitro::set(fake_nitro::Settings {
+            disable_embed_permission_check: true,
+            ..Default::default()
+        });
+        assert!(!fake_nitro::should_confirm_embed(true, false));
+        assert!(fake_nitro::soundboard_available(false));
+        assert!(fake_nitro::stream_quality_allowed(false));
+        fake_nitro::set(fake_nitro::Settings {
+            enable_stream_quality_bypass: false,
+            ..Default::default()
+        });
+        assert!(!fake_nitro::stream_quality_allowed(false));
+        assert!(fake_nitro::stream_quality_allowed(true));
+        fake_nitro::set_fake_nitro(false);
+        assert!(!fake_nitro::soundboard_available(false));
+        assert!(!fake_nitro::should_confirm_embed(true, false));
+        assert!(fake_nitro::apng_to_gif(b"not a png", 160).is_err());
+    }
+
+    #[test]
+    fn fake_nitro_apng_upload_stages_named_gif_and_refuses_insecure_urls() {
+        let mut apng = Vec::new();
+        {
+            let mut encoder = png::Encoder::new(&mut apng, 4, 4);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_animated(2, 0).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.set_frame_delay(1, 10).unwrap();
+            writer.write_image_data(&[200; 4 * 4 * 4]).unwrap();
+            writer.set_frame_delay(1, 10).unwrap();
+            writer.write_image_data(&[100; 4 * 4 * 4]).unwrap();
+            writer.finish().unwrap();
+        }
+        let id = format!("sticker-{}", uuid::Uuid::new_v4());
+        let staged = fake_nitro::stage_sticker_gif(&apng, &id, 32, 1_000_000).unwrap();
+        assert_eq!(staged.name, format!("{id}.gif"));
+        assert!(staged.image);
+        let path = staged.path.clone();
+        let parent = path.parent().unwrap().to_path_buf();
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&parent);
+        // Too large is refused and its staged file removed.
+        let big = format!("big-{}", uuid::Uuid::new_v4());
+        assert!(fake_nitro::stage_sticker_gif(&apng, &big, 32, 8).is_err());
+        let root = std::env::temp_dir().join("dislarp-fake-nitro-stickers");
+        assert!(
+            !std::fs::read_dir(&root)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().contains(&big))
+        );
+        // Only HTTPS sticker URLs are fetched.
+        assert!(
+            block_on(fake_nitro::fetch_sticker_apng(
+                "http://media.discordapp.net/stickers/1.png",
+                10
+            ))
+            .is_err()
         );
     }
 }

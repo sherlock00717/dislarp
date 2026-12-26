@@ -53,6 +53,7 @@ fn an_unread_dm_shows_on_the_rail_above_the_servers_and_opens() {
         "the line leads the servers"
     );
     unread(&mut app, "riley", 2);
+    let requests = crate::friends::waiting(app.client.state()) as u64;
     assert_eq!(app.rail.items[0].kind, Kind::Dm);
     assert_eq!(
         (
@@ -62,7 +63,11 @@ fn an_unread_dm_shows_on_the_rail_above_the_servers_and_opens() {
         ("Riley", "2")
     );
     assert_eq!(app.rail.items[1].kind, Kind::Divider);
-    assert_eq!(app.rail.home.badge, "2", "the DM home counts its mentions");
+    assert_eq!(
+        app.rail.home.badge,
+        (requests + 2).to_string(),
+        "the DM home counts its mentions and friend requests"
+    );
     let _ = app.update(Message::Rail(Event::Dm("riley".into())));
     let state = app.client.state();
     assert_eq!(state.navigation, Navigation::DirectMessages);
@@ -70,9 +75,57 @@ fn an_unread_dm_shows_on_the_rail_above_the_servers_and_opens() {
 }
 
 #[test]
+fn the_preview_dm_home_shows_friends_and_requests_in_the_sidebar() {
+    use crate::sidebar::SideRow;
+    use dislarp_core::application::DmScreen;
+    let (mut app, _folder) = preview();
+    let _ = app.update(Message::Rail(crate::rail::Event::Home));
+    let _ = app.sync();
+    {
+        let state = app.client.state();
+        assert_eq!(state.navigation, Navigation::DirectMessages);
+        assert_eq!(state.dm_screen, Some(DmScreen::Friends));
+        assert_eq!(state.selected, None);
+    }
+    assert!(matches!(
+        app.sidebar.rows.first(),
+        Some(SideRow::Screens {
+            friends: true,
+            requests: false,
+            ..
+        })
+    ));
+    assert!(
+        app.sidebar
+            .rows
+            .iter()
+            .any(|row| matches!(row, SideRow::DmHeading)),
+        "the DM heading shows in the preview"
+    );
+    // Requests opens from the sidebar.
+    let _ = app.update(Message::Side(crate::sidebar::Event::Requests));
+    let _ = app.sync();
+    assert_eq!(app.client.state().dm_screen, Some(DmScreen::Requests));
+    assert!(matches!(
+        app.sidebar.rows.first(),
+        Some(SideRow::Screens {
+            friends: false,
+            requests: true,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn a_dm_being_read_stays_off_the_rail_and_out_of_the_home_count() {
     use crate::rail::{Event, Kind};
     let (mut app, _folder) = preview();
+    let requests = crate::friends::waiting(app.client.state()) as u64;
+    let waiting_badge = if requests == 0 {
+        String::new()
+    } else {
+        requests.to_string()
+    };
     let _ = app.update(Message::Rail(Event::Dm("riley".into())));
     let read = |app: &mut App, reading: bool| {
         change(app, |state| {
@@ -92,12 +145,15 @@ fn a_dm_being_read_stays_off_the_rail_and_out_of_the_home_count() {
     read(&mut app, true);
     assert_eq!(app.rail.items[0].kind, Kind::Divider, "no DM on the rail");
     assert!(!app.rail.home.unread);
-    assert_eq!(app.rail.home.badge, "");
+    assert_eq!(
+        app.rail.home.badge, waiting_badge,
+        "the read DM leaves the home count; friend requests remain"
+    );
     // Scrolled up or the window behind another, the message waits.
     read(&mut app, false);
     assert_eq!(app.rail.items[0].kind, Kind::Dm);
     assert!(app.rail.home.unread);
-    assert_eq!(app.rail.home.badge, "1");
+    assert_eq!(app.rail.home.badge, (requests + 1).to_string());
 }
 
 #[test]
@@ -162,8 +218,8 @@ fn a_folder_on_the_rail_holds_its_servers_until_opened_and_stays_so() {
     };
     let closed = kinds(&app);
     assert_eq!(closed.len(), 3, "the line, the folder and the add tile");
-    assert_eq!(
-        app.rail.items[1].name, "Friends, Co-op crew",
+    assert!(
+        app.rail.items[1].name.starts_with("Friends, Co-op crew"),
         "named by its servers"
     );
     assert!(
@@ -171,16 +227,15 @@ fn a_folder_on_the_rail_holds_its_servers_until_opened_and_stays_so() {
         "closed, it shows a server of its is open"
     );
     let _ = app.update(Message::Rail(Event::Folder("discord-folder:7".into())));
-    assert_eq!(
-        kinds(&app),
-        [
-            ("divider".into(), false),
-            ("discord-folder:7".into(), false),
-            ("friends".into(), true),
-            ("coop".into(), true),
-            ("+".into(), false),
-        ]
-    );
+    let mut opened = vec![
+        ("divider".to_string(), false),
+        ("discord-folder:7".to_string(), false),
+    ];
+    for id in ["friends", "coop", "design", "books", "music", "dev"] {
+        opened.push((id.to_string(), true));
+    }
+    opened.push(("+".to_string(), false));
+    assert_eq!(kinds(&app), opened);
     // Opened, it stays open the next time.
     let again = start(&folder, true);
     assert!(again.layout.open_folders.contains("discord-folder:7"));
@@ -319,20 +374,37 @@ fn an_unread_channel_past_the_lists_bottom_shows_discords_pill_which_goes_to_it(
 
 #[test]
 fn the_dm_search_keeps_the_dms_whose_names_hold_it() {
+    use crate::sidebar::SideRow;
     let (mut app, _folder) = preview();
     let _ = app.update(Message::Rail(crate::rail::Event::Home));
+    let dm_names = |app: &App| -> Vec<String> {
+        app.sidebar
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                SideRow::Room(room) if room.direct => Some(room.name.clone()),
+                _ => None,
+            })
+            .collect()
+    };
     assert!(!app.layout.dm_search_switcher, "the filter by default");
     assert!(!shows(&app, "Find or start a conversation"));
-    assert!(shows(&app, "Sam") && shows(&app, "Friday crew"));
+    let names = dm_names(&app);
+    assert!(
+        names.iter().any(|name| name == "Sam") && names.iter().any(|name| name == "Friday crew")
+    );
     let _ = app.update(Message::Side(crate::sidebar::Event::Filter("fri".into())));
-    assert!(shows(&app, "Friday crew"));
-    assert!(!shows(&app, "Riley"));
+    assert!(dm_names(&app).iter().any(|name| name == "Friday crew"));
+    assert!(!dm_names(&app).iter().any(|name| name == "Riley"));
     // It's the DM home's: a server shows all its channels, and home again
     // shows every DM.
     let _ = app.update(Message::Rail(crate::rail::Event::Server("coop".into())));
     assert!(shows(&app, "looking-for-group"), "the server's channels");
     let _ = app.update(Message::Rail(crate::rail::Event::Home));
-    assert!(shows(&app, "Riley"), "every DM again");
+    assert!(
+        dm_names(&app).iter().any(|name| name == "Riley"),
+        "every DM again"
+    );
 }
 
 #[test]
@@ -790,6 +862,7 @@ fn a_dms_nameplate_fills_its_row_to_the_edges() {
     use dislarp_core::chat::Nameplate;
     let (mut app, _folder) = preview();
     let _ = app.update(Message::Rail(crate::rail::Event::Home));
+    change(&mut app, |state| state.friend_requests.clear());
     // Sam wears a red nameplate, and their DM is the open one.
     change(&mut app, |state| {
         let room = state
@@ -1086,6 +1159,8 @@ fn a_capped_voice_channel_shows_its_limit_pill() {
 fn a_hidden_voice_channel_lists_who_is_in_it_and_joins_nothing() {
     let (mut app, _folder) = preview();
     voice_server(&mut app);
+    app.shell.frame.height = 1600.0;
+    crate::window_bar::fit_window(&mut app);
     change(&mut app, |state| {
         let staff = state
             .rooms

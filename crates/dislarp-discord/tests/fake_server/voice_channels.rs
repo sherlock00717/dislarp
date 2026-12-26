@@ -459,6 +459,7 @@ async fn sends_a_voice_message_upload_and_posts_it() {
             dislarp_discord::service::VoiceUpload {
                 nonce: &nonce,
                 silent: false,
+                reply: None,
                 ogg: ogg.clone(),
                 duration_secs: 2.5,
                 waveform: waveform.clone(),

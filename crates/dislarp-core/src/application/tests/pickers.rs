@@ -156,6 +156,7 @@ fn favourite_gifs_show_from_disk_and_stars_wait_for_discords() {
             audio: false,
             url: None,
             description: None,
+            fake: false,
         }],
         ..message("e:$1", false)
     };
@@ -1094,7 +1095,7 @@ fn an_unsendable_sticker_is_sent_as_its_link_when_the_plugin_is_on() {
             files: _,
         }]
             if room == "discord:10:21"
-                && body == "https://media.discordapp.net/stickers/5.webp?size=160&quality=lossless"
+                && body == "https://cdn.discordapp.com/stickers/5.png?size=160"
                 && reply == "d:3"
     ));
     // Leave the plugin's global state as it was.
@@ -1391,6 +1392,170 @@ fn another_servers_emoji_and_stickers_need_the_channels_leave() {
 
 #[test]
 #[cfg(feature = "discord")]
+fn fake_nitro_bypasses_picker_locks_per_feature() {
+    use crate::plugins::fake_nitro;
+    use dislarp_discord::{
+        marked::MarkedServer,
+        ready::{
+            Channel, Emoji, Overwrite, Server,
+            permission::{
+                ADD_REACTIONS, READ_MESSAGE_HISTORY, SEND_MESSAGES, USE_EXTERNAL_EMOJIS,
+                USE_EXTERNAL_STICKERS, VIEW_CHANNEL,
+            },
+        },
+        service::{Account, Snapshot, Status},
+        stickers::Sticker,
+    };
+    let _guard = fake_nitro::FAKE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    fake_nitro::set_fake_nitro(false);
+    fake_nitro::set(fake_nitro::Settings::default());
+    let mut app = connected();
+    let everyone = VIEW_CHANNEL
+        | SEND_MESSAGES
+        | READ_MESSAGE_HISTORY
+        | ADD_REACTIONS
+        | USE_EXTERNAL_EMOJIS
+        | USE_EXTERNAL_STICKERS;
+    let channel = |id: &str, deny| Channel {
+        id: id.into(),
+        name: id.into(),
+        overwrites: std::sync::Arc::new(vec![Overwrite {
+            id: "10".into(),
+            member: false,
+            allow: 0,
+            deny,
+        }]),
+        ..Default::default()
+    };
+    // No real Nitro; the open server is "Test" (#21 allows external, #22
+    // denies it), and "Other" has an emoji and a sticker.
+    app.apply(discord_event(Snapshot {
+        status: Status::Online,
+        user_id: Some("1".into()),
+        account: Some(Account {
+            username: String::new(),
+            name: "Alice".into(),
+            avatar: String::new(),
+            decoration: None,
+            nameplate: None,
+            premium_type: 0,
+            mfa_enabled: false,
+            has_email: true,
+            nsfw_allowed: false,
+            nsfw_commands_in_dms: false,
+        }),
+        servers: vec![
+            MarkedServer::from(Server {
+                id: "10".into(),
+                name: "Test".into(),
+                roles: std::collections::HashMap::from([("10".to_owned(), everyone)]).into(),
+                text_channels: vec![
+                    channel("21", 0),
+                    channel("22", USE_EXTERNAL_EMOJIS | USE_EXTERNAL_STICKERS),
+                ],
+                ..Default::default()
+            }),
+            MarkedServer::from(Server {
+                id: "30".into(),
+                name: "Other".into(),
+                emojis: vec![Emoji {
+                    id: "5".into(),
+                    name: "wave".into(),
+                    animated: false,
+                    available: true,
+                }]
+                .into(),
+                stickers: std::sync::Arc::new(vec![Sticker {
+                    id: "7".into(),
+                    name: "Hi".into(),
+                    format: 1,
+                    unavailable: false,
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+        ],
+        ..Default::default()
+    }));
+    app.dispatch(Action::Navigate(Navigation::Server("discord:10".into())));
+    let usable = |app: &mut Application, room: &str| {
+        app.dispatch(Action::SelectRoom(room.into()));
+        app.dispatch(Action::OpenStickers);
+        let emoji = app
+            .emoji_sets()
+            .into_iter()
+            .find(|set| set.id == "30")
+            .map(|set| set.emoji[0].usable);
+        let by_id = app
+            .emoji_by_id(&["5"].into_iter().collect())
+            .into_iter()
+            .next()
+            .map(|emoji| emoji.usable);
+        let sticker = app
+            .state
+            .stickers
+            .collections(app.discord_nitro())
+            .into_iter()
+            .find(|collection| collection.id == "30")
+            .map(|collection| collection.stickers[0].usable);
+        app.dispatch(Action::CloseStickers);
+        (emoji, by_id, sticker)
+    };
+    let off = fake_nitro::Settings {
+        enable_emoji_bypass: false,
+        enable_sticker_bypass: false,
+        ..fake_nitro::Settings::default()
+    };
+    fake_nitro::set_fake_nitro(true);
+    fake_nitro::set(off.clone());
+    assert_eq!(
+        usable(&mut app, "discord:10:21"),
+        (Some(false), Some(false), Some(false)),
+        "bypass off locks cross-guild items even where external is allowed"
+    );
+    assert_eq!(
+        usable(&mut app, "discord:10:22"),
+        (Some(false), Some(false), Some(false))
+    );
+    fake_nitro::set(fake_nitro::Settings {
+        enable_emoji_bypass: true,
+        enable_sticker_bypass: false,
+        ..off.clone()
+    });
+    assert_eq!(
+        usable(&mut app, "discord:10:22"),
+        (Some(true), Some(true), Some(false)),
+        "emoji bypass only unlocks emoji, ignoring Use External Emojis"
+    );
+    fake_nitro::set(fake_nitro::Settings {
+        enable_emoji_bypass: false,
+        enable_sticker_bypass: true,
+        ..off.clone()
+    });
+    assert_eq!(
+        usable(&mut app, "discord:10:22"),
+        (Some(false), Some(false), Some(true)),
+        "sticker bypass only unlocks stickers, ignoring Use External Stickers"
+    );
+    fake_nitro::set(fake_nitro::Settings::default());
+    assert_eq!(
+        usable(&mut app, "discord:10:22"),
+        (Some(true), Some(true), Some(true)),
+        "both bypasses unlock everything in chat"
+    );
+    fake_nitro::set_fake_nitro(false);
+    assert_eq!(
+        usable(&mut app, "discord:10:21"),
+        (Some(false), Some(false), Some(false)),
+        "plugin off: no bypass even where external is allowed"
+    );
+    fake_nitro::set(fake_nitro::Settings::default());
+}
+
+#[test]
+#[cfg(feature = "discord")]
 fn an_emoji_star_keeps_the_discord_accounts_favourites() {
     let mut app = connected();
     app.apply(Event::DiscordEmojis(crate::chat::DiscordEmojis {
@@ -1526,4 +1691,78 @@ fn a_sticker_star_is_the_discord_accounts_and_stops_at_its_limit() {
     assert_eq!(app.state.stickers.discord_favorites.len(), 250);
     assert!(app.state.notice.is_some());
     assert!(!app.state.stickers.is_favorite_sticker("7"));
+}
+
+#[test]
+fn a_failed_direct_sticker_link_returns_to_the_composer() {
+    let mut app = connected();
+    app.state.drafts.insert("dm".into(), "hello".into());
+    app.state.stickers.pending_direct_sticker =
+        Some(("dm".into(), "https://cdn.example/sticker.png".into()));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "https://cdn.example/sticker.png".into(),
+        result: Err("Discord refused the link".into()),
+    });
+    assert_eq!(
+        app.state.draft(),
+        "hello https://cdn.example/sticker.png",
+        "the failed link goes back into the composer"
+    );
+    assert!(app.state.stickers.pending_direct_sticker.is_none());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("Could not send directly.")
+    );
+    // Another message in the same room doesn't clear that link's pending
+    // result, only the link's own success does.
+    app.state.stickers.pending_direct_sticker =
+        Some(("dm".into(), "https://cdn.example/other.png".into()));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "ok".into(),
+        result: Ok(()),
+    });
+    assert_eq!(
+        app.state
+            .stickers
+            .pending_direct_sticker
+            .as_ref()
+            .map(|(_, url)| url.as_str()),
+        Some("https://cdn.example/other.png")
+    );
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "https://cdn.example/other.png".into(),
+        result: Ok(()),
+    });
+    assert!(app.state.stickers.pending_direct_sticker.is_none());
+    // A failure in another room doesn't touch this one's pending link.
+    app.state.stickers.pending_direct_sticker =
+        Some(("general".into(), "https://cdn.example/general.png".into()));
+    app.apply(Event::SendResult {
+        room: "dm".into(),
+        body: "ok".into(),
+        result: Ok(()),
+    });
+    assert_eq!(
+        app.state
+            .stickers
+            .pending_direct_sticker
+            .as_ref()
+            .map(|(_, url)| url.as_str()),
+        Some("https://cdn.example/general.png"),
+        "another room's pending link stays"
+    );
+    // Its own failure falls back too.
+    app.apply(Event::SendResult {
+        room: "general".into(),
+        body: "https://cdn.example/general.png".into(),
+        result: Err("refused".into()),
+    });
+    assert_eq!(
+        app.state.drafts.get("general").map(String::as_str),
+        Some("https://cdn.example/general.png")
+    );
+    assert!(app.state.stickers.pending_direct_sticker.is_none());
 }

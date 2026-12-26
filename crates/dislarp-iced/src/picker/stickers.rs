@@ -60,6 +60,17 @@ pub enum Item {
     },
 }
 
+/// Whether a sticker tile can be pressed: usable stickers always, and a
+/// locked sticker while the Send Stickers As Links plugin is on, matching
+/// upstream's global `isSendableSticker => true` patch. The actual click gate
+/// (upstream's patch bug) must use this, not `usable` alone.
+pub(crate) fn tile_clickable(usable: bool) -> bool {
+    dislarp_core::send_stickers_as_links::clickable(
+        usable,
+        dislarp_core::send_stickers_as_links::enabled(),
+    )
+}
+
 /// Whether the tile for this sticker gets the animated highlight badge:
 /// animated but not a Lottie.
 fn sticker_highlight(sticker: &Sticker) -> bool {
@@ -247,7 +258,7 @@ impl Picker {
         };
         // A sticker this account may not use is clickable only when the
         // Send Stickers As Links plugin is enabled.
-        if !*usable && !dislarp_core::send_stickers_as_links::enabled() {
+        if !tile_clickable(*usable) {
             return Task::none();
         }
         let id = id.clone();
@@ -402,7 +413,9 @@ impl<'a> View<'a> {
                         .padding(0)
                         .width(TILE)
                         .height(TILE)
-                        .on_press_maybe(usable.then_some(Message::Picker(Event::Pick(index))))
+                        .on_press_maybe(
+                            tile_clickable(*usable).then_some(Message::Picker(Event::Pick(index))),
+                        )
                         .style(lit_style(None, hover, 8.0));
                     let mut layers = stack![tile];
                     if picker.hover == Some(index) {
@@ -493,5 +506,20 @@ mod tests {
         assert!(sticker_highlight(&sticker(4)));
         assert!(!sticker_highlight(&sticker(1)));
         assert!(!sticker_highlight(&sticker(3)));
+    }
+
+    #[test]
+    fn a_locked_tile_is_clickable_only_when_the_plugin_is_on() {
+        use dislarp_core::send_stickers_as_links::set_enabled;
+        set_enabled(false);
+        assert!(tile_clickable(true));
+        assert!(!tile_clickable(false));
+        set_enabled(true);
+        assert!(tile_clickable(true));
+        assert!(
+            tile_clickable(false),
+            "plugin-enabled locked sticker must be clickable from the picker"
+        );
+        set_enabled(false);
     }
 }

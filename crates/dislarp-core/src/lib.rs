@@ -11,12 +11,18 @@ use anyhow::Context;
 #[cfg(feature = "discord")]
 pub use dislarp_discord;
 
+/// Parity tests for the rebuilt plugins: fixture-driven, offline, and gated
+/// to test builds so production crates stay untouched.
+#[cfg(test)]
+mod plugin_parity;
+
 pub mod application;
 mod audio_io;
 pub use audio_io::{set_windows_effects, silence_audio};
 pub mod backend;
 pub mod background_image;
 pub mod background_video;
+pub mod better_animations;
 pub mod blocks;
 pub mod call_details;
 #[cfg(feature = "matrix")]
@@ -83,6 +89,7 @@ pub mod picture;
 pub mod playback;
 pub mod plugins;
 pub mod push_to_talk;
+pub mod read_all_notifications;
 #[cfg(feature = "discord")]
 pub mod ring;
 pub mod runtime;

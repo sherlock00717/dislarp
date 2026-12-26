@@ -63,14 +63,43 @@ pub(crate) fn timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
     reveal_messages(ctx, list, ready, !bare)
 }
 
+/// The timeline's rows with no entry reveal, for a retained outgoing
+/// conversation that the switch overlay animates itself.
+pub(crate) fn held_timeline<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
+    timeline_content(ctx)
+}
+
 /// Messages fading in over their skeleton once `ready`, on the chat's
 /// solid ground; `fades` false (or Reduce Motion) shows them at once.
+/// With BetterAnimations on, the Messages surface's resolved preset runs
+/// around the timeline container (keyed by room and readiness so a new room
+/// or the loaded messages visibly enter), and a disabled module is instant.
 pub(crate) fn reveal_messages<'a>(
     ctx: crate::ctx::Ctx<'a>,
     list: Element<'a, Message>,
     ready: bool,
     fades: bool,
 ) -> Element<'a, Message> {
+    if dislarp_core::better_animations::enabled() {
+        if !fades || ctx.layout.reduced_motion() {
+            return list;
+        }
+        let Some(spec) = crate::theme_transition::messages_reveal_spec(
+            ctx.look.window.width,
+            ctx.look.window.height,
+            ctx.look.theme.chat,
+        ) else {
+            return list;
+        };
+        let key = crate::app::key(ctx.state.selected.as_deref().unwrap_or(""))
+            ^ (u64::from(ready)).rotate_left(17)
+            ^ 0x9e37_79b9_7f4a_7c15;
+        let revealed = crate::widgets::reveal(list, true, spec);
+        return iced::widget::keyed_column([(key, revealed)])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
+    }
     crate::widgets::motion::loaded(
         list,
         ready,
@@ -1130,4 +1159,68 @@ fn bubbled(ctx: crate::ctx::Ctx<'_>, message: &dislarp_core::chat::ChatMessage) 
             .package_layout(&ctx.look.theme.id)
             .and_then(|layout| layout.messages)
             == Some(dislarp_core::themes::layout::MessageStyle::Bubbles)
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    struct AnimationsOn;
+
+    impl AnimationsOn {
+        fn new() -> Self {
+            dislarp_core::better_animations::set(
+                dislarp_core::better_animations::Settings::default(),
+            );
+            dislarp_core::better_animations::set_enabled(true);
+            Self
+        }
+    }
+
+    impl Drop for AnimationsOn {
+        fn drop(&mut self) {
+            dislarp_core::better_animations::set_enabled(false);
+            dislarp_core::better_animations::set(
+                dislarp_core::better_animations::Settings::default(),
+            );
+        }
+    }
+
+    #[test]
+    fn the_messages_surface_reveals_the_timeline_only_with_the_plugin_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        dislarp_core::better_animations::set_enabled(false);
+        let (app, _folder) = {
+            let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local");
+            std::fs::create_dir_all(&local).expect(".local");
+            let folder = tempfile::tempdir_in(local).expect("test folder");
+            let app = crate::tests::start_unguarded(&folder, true);
+            (app, folder)
+        };
+        assert!(
+            crate::theme_transition::messages_reveal_spec(
+                app.window.width,
+                app.window.height,
+                app.theme.chat
+            )
+            .is_none(),
+            "off, the timeline stays instant"
+        );
+        let _on = AnimationsOn::new();
+        let spec = crate::theme_transition::messages_reveal_spec(
+            app.window.width,
+            app.window.height,
+            app.theme.chat,
+        )
+        .expect("Messages reveal is present while the plugin is on");
+        assert!(spec.enter_duration > std::time::Duration::ZERO);
+        assert!(!spec.enter.is_shown() || !spec.exit.is_shown());
+        // The wrapped timeline still builds and contains its list.
+        let view = reveal_messages(app.ctx(), text("hello").size(15).into(), true, true);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, view);
+        assert!(ui.find("hello").is_ok());
+    }
 }

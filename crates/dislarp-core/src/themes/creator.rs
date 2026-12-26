@@ -227,7 +227,7 @@ pub const FONTS: [BuiltInFont; 8] = [
 
 /// Eight accents that read well on dark and light grounds alike.
 pub const ACCENTS: [u32; 8] = [
-    0xffbf47, // marigold, Yap's own
+    0xffbf47, // marigold, Dislarp's own
     0xff6b6b, // coral
     0xff7ac6, // pink
     0xb18cff, // violet
@@ -437,7 +437,7 @@ const ROW_HOVER_LIGHT: u32 = 0x0a;
 const WASHES: [&str; 2] = ["hover", "row-hover"];
 
 /// The grounds and inks of a spec, before any is nudged: each ground a step
-/// of lightness in the ground's hue, as Yap's own steps go.
+/// of lightness in the ground's hue, as Dislarp's own steps go.
 fn ramp(spec: &Spec) -> Vec<(&'static str, u32)> {
     let dark = is_dark(spec);
     let [_, ground_chroma, ground_hue] = lch(spec.ground);
@@ -565,7 +565,11 @@ pub fn finish(spec: &Spec, colours: Vec<(&'static str, u32)>) -> Derived {
     let dark = is_dark(spec);
     let mut derived = Derived {
         dark,
-        base: if dark { "yap" } else { "catppuccin-latte" },
+        base: if dark {
+            "catppuccin-macchiato"
+        } else {
+            "catppuccin-latte"
+        },
         colours,
         dim: f32::from(spec.dim.min(100)) / 100.0 * 0.85,
         glass_opacity: if dark { 0.55 } else { 0.62 },

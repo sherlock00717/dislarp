@@ -109,7 +109,7 @@ impl SessionStore {
     }
 
     pub fn choose_storage(&self) -> Result<SecretStorage> {
-        if Entry::store_status().is_ok() {
+        if Entry::store_status().is_ok() && Entry::new(SERVICE, "probe").is_ok() {
             return Ok(SecretStorage::Keyring);
         }
         #[cfg(target_os = "linux")]

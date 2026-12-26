@@ -23,7 +23,11 @@ impl<'a> super::View<'a> {
     /// up, then each person with their camera and LIVE, the first eight
     /// and how many more. This account on another client is dimmed, without
     /// its marks.
-    pub(super) fn voice_channel_card(self, people: &'a [VoicePerson]) -> Element<'a, Message> {
+    pub(super) fn voice_channel_card(
+        self,
+        room: &str,
+        people: &'a [VoicePerson],
+    ) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let summary = dislarp_core::voice_roster::Roster::of(people).summary();
         let mut card = column![
@@ -40,17 +44,31 @@ impl<'a> super::View<'a> {
         .width(VOICE_CARD_WIDTH);
         for person in people.iter().take(VOICE_CARD_PEOPLE) {
             let opacity = if person.elsewhere { 0.5 } else { 1.0 };
-            let mut line = row![
-                self.cx
-                    .avatar(person.avatar.as_deref(), &person.name, 20.0, 10.0, opacity),
-                elide(person.name.as_str())
-                    .size(theme.type_size("names", 14.0))
-                    .font(theme.font("names", MEDIUM))
-                    .color(faded(theme.text, opacity)),
-            ]
-            .spacing(8)
-            .height(26)
-            .align_y(Alignment::Center);
+            let mut line =
+                row![
+                    self.cx
+                        .avatar(person.avatar.as_deref(), &person.name, 20.0, 10.0, opacity),
+                ]
+                .spacing(8)
+                .height(26)
+                .align_y(Alignment::Center);
+            let name = self.cx.person_name(
+                person.name.as_str(),
+                crate::people::NameInk::new(
+                    theme.type_size("names", 14.0),
+                    500,
+                    faded(theme.text, opacity),
+                ),
+            );
+            line = line.push(container(name).width(Length::Fill)).spacing(8);
+            if let Some(tag) = self.cx.app.staff_tag_for(
+                &person.id,
+                room,
+                false,
+                dislarp_core::staff_tag::TagPlace::VoiceList,
+            ) {
+                line = line.push(crate::message::staff_tag_chip(self.cx, &tag, opacity));
+            }
             if !person.elsewhere {
                 if person.video {
                     line = line.push(self.cx.look.glyph(Icon::Video, 16, theme.muted));
@@ -167,6 +185,14 @@ impl<'a> super::View<'a> {
                 },
                 opacity,
             ));
+        }
+        if let Some(tag) = self.cx.app.staff_tag_for(
+            &person.id,
+            room,
+            false,
+            dislarp_core::staff_tag::TagPlace::VoiceList,
+        ) {
+            name = name.push(crate::message::staff_tag_chip(self.cx, &tag, opacity));
         }
         let mut face = row![avatar, container(name).width(Length::Fill)]
             .spacing(8)

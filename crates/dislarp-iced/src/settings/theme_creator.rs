@@ -497,7 +497,7 @@ fn based(spec: &Spec, mut derived: core::Derived) -> core::Derived {
 }
 
 fn palette_of(derived: &core::Derived) -> (&'static str, palette::Theme) {
-    let base = palette::find(derived.base).unwrap_or(&palette::YAP_BUILT_IN);
+    let base = palette::find(derived.base).unwrap_or_else(palette::default_built_in);
     let mut theme = base.theme;
     theme.dark = derived.dark;
     for (token, colour) in &derived.colours {
@@ -788,7 +788,7 @@ impl Settings {
                 custom.folder.clone(),
             )
         } else {
-            let built_in = &palette::YAP_BUILT_IN;
+            let built_in = palette::default_built_in();
             (
                 built_in.id,
                 built_in.theme,

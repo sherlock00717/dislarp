@@ -100,7 +100,7 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         .map(|parent| {
             (
                 parent.id.clone(),
-                dislarp_core::chat_names::display(&parent.name).into_owned(),
+                dislarp_core::chat_names::display_for_room(parent, &parent.name).into_owned(),
                 parent.forum,
             )
         });
@@ -121,7 +121,7 @@ pub fn header(state: &AppState, was: &Header, link: u32) -> Header {
         && !state.preview
         && state.discord_user.is_some();
     Header {
-        name: dislarp_core::chat_names::display(&room.name).into_owned(),
+        name: dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
         direct: room.direct,
         one_to_one: room.person.is_some(),
         thread: room.parent.is_some(),

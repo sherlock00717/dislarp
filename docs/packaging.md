@@ -102,19 +102,47 @@ becomes `0.2.0nightly.20261020.5`, which pacman sorts after 0.1.0 and before
 sort it after 0.2.0. `sudo pacman -U` installs the file or its link; there's no
 repository, so `pacman -Syu` doesn't update it.
 
+## Debian, Fedora and openSUSE packages
+
+`scripts/package-deb` and `scripts/package-rpm`, run after
+`scripts/build-appimage`, pack what the AppImage holds for those
+distributions: `dislarp_VERSION_ARCH.deb` and `dislarp-VERSION-1.ARCH.rpm`
+beside the AppImage, each added to `SHA256SUMS.txt`. Both unpack the AppImage
+with its own `--appimage-extract` and install the binary, desktop file, icon,
+metainfo and notices as `scripts/package-arch` does. The `.deb` also gets a
+Debian `copyright` file in `usr/share/doc/dislarp`, where a Debian package's
+notices are read. `dpkg-deb` comes from the development shell's nixpkgs, for
+the `.deb`, and `rpmbuild` and `cpio` for the `.rpm`, so neither script needs
+the host's packaging tools. Both run the packaged binary's `--smoke-test`
+before they put the file in place.
+
+The version takes a tilde where the prerelease had a hyphen, as `3.0.1~pre`:
+a hyphen would name a Debian revision or end RPM's Version field, and both
+dpkg and rpm sort the tilde before the release it leads to, as SemVer sorts
+the prerelease. The `.deb`'s Depends name Debian's packages; libglib2.0-0t64
+and libasound2t64 are Debian 13's and Ubuntu 24.04's names, and Debian 12's
+libglib2.0-0 and libasound2 follow them as alternatives. The `.rpm`'s
+Requires are the shared libraries rpmbuild found in the binary, so each
+distribution's own package provides them and its glibc's versions set the
+floor. Neither script sets up a repository: `sudo apt install ./dislarp_*.deb`
+or `sudo dnf install ./dislarp-*.rpm` installs the file, and updates come with
+the next release's file.
+
 ## Stable releases
 
 A stable release is built on the maintainer's own machines, not on GitHub.
 After `scripts/set-version VERSION` and the release's commit, from that commit:
 
-- On x86_64 Linux with Nix: `scripts/build-appimage` and
-  `scripts/package-arch`, then `scripts/build-windows` in both Windows shells
+- On x86_64 Linux with Nix: `scripts/build-appimage`, `scripts/package-arch`,
+  `scripts/package-deb` and `scripts/package-rpm`, then `scripts/build-windows`
+  in both Windows shells
   ([above](#windows-zips-and-installer)). That makes the x86_64 AppImage and
-  its `.zsync` file, the Arch package, both Windows ZIPs and the x64
-  installer. No Windows machine is needed.
-- On an aarch64 Linux machine with Nix: `scripts/build-appimage`, for the
-  aarch64 AppImage and its `.zsync` file. This is the one file that needs ARM64
-  hardware; the ARM64 Windows ZIP is cross-built with the rest.
+  its `.zsync` file, the Arch, Debian and RPM packages, both Windows ZIPs and
+  the x64 installer. No Windows machine is needed.
+- On an aarch64 Linux machine with Nix: `scripts/build-appimage`,
+  `scripts/package-deb` and `scripts/package-rpm`, for the aarch64 AppImage,
+  its `.zsync` file and the arm64 packages. The AppImage is the one file that
+  needs ARM64 hardware; the ARM64 Windows ZIP is cross-built with the rest.
 
 A release can go out without the aarch64 AppImage. Then an aarch64 AppImage
 can't update to it: About says there's no AppImage for this version, and
@@ -140,7 +168,8 @@ run on one commit a tag of its own. `scripts/set-version` writes that version
 into `Cargo.toml` and `Cargo.lock` before building, so the app reports it and
 the packages and `SOURCE.txt` name it. Linux runners of each architecture run
 `scripts/build-appimage` for the x86_64 and aarch64 AppImages, start each
-with `--smoke-test`, and the x86_64 one runs `scripts/package-arch`. The
+with `--smoke-test`, the x86_64 one runs `scripts/package-arch`, and both run
+`scripts/package-deb` and `scripts/package-rpm`. The
 Linux build has no cache: it compiles in the Nix sandbox, which can't reach
 one. Two more jobs run `scripts/build-windows` in the x64 and ARM64 Windows
 shells, with cargo-xwin's MSVC files and the compiled Rust dependencies
@@ -151,7 +180,8 @@ installer from the x64 ZIP with `scripts/package-windows.py
 `dislarp.exe` the same way. The last job checks that every build zipped the
 same source snapshot (each zips it with the commit's time on every file, so
 they make the same file), and publishes the AppImages and their `.zsync`
-files, the Arch package, both Windows ZIPs, the installer, the source snapshot,
+files, the Arch, Debian and RPM packages, both Windows ZIPs, the installer,
+the source snapshot,
 `SHA256SUMS.txt` and its signature by the nightly key ([Signing
 releases](#signing-releases)) as a prerelease on that commit. The release's
 notes list the commits since the previous nightly, or the latest release, each
@@ -208,8 +238,10 @@ newer one comes. It also links to the website, the GitHub project and the
 Discord server, each button with its mark.
 
 The look is off until a person turns on Check for updates, so a fresh install
-makes no request to GitHub. On, Dislarp looks when it starts and every six
-hours while it runs, with one request for the list of releases
+makes no request to GitHub. Update checks are available on every channel
+(Stable, Nightly, Pre-release and Development build), not only development
+builds, and Check now works on all of them. On, Dislarp looks when it starts
+and every six hours while it runs, with one request for the list of releases
 (`api.github.com/repos/sherlock00717/dislarp/releases`) that carries only
 `Dislarp/VERSION` as its user agent and no account or identifier. A look nobody
 asked for tells of a newer release in a notification, once for each release
@@ -217,17 +249,17 @@ asked for tells of a newer release in a notification, once for each release
 release was skipped; clicking it opens About. Check now looks once, whatever
 the switch says, and doesn't notify. Nightlies count as newer only with
 Include nightly builds, so a stable install isn't offered one. A build from
-source is never offered an update: its version is that of the release it grew
-from, so every later release would look new. A nightly is offered the stable
-release that follows it.
+source is never offered an update (`update::decide` returns `FromSource`): its
+version is that of the release it grew from, so every later release would look
+new. A nightly is offered the stable release that follows it.
 
 `src/update.rs` compares versions as SemVer does and decides from the list
 what to offer, in functions the tests call without a network;
 `src/desktop.rs` keeps the last list for the session (its `Updates`), and
 `crates/dislarp-iced/src/updates.rs` asks for a look on its timer and shows
 what was found, which About draws (`settings/updates.rs`). The saved choices
-are `check_for_updates`,
-`update_nightlies` and `skipped_update` in `layout.json`.
+are `check_for_updates`, `update_nightlies`, `skipped_update` and
+`install_updates_automatically` in `layout.json`.
 
 It also works out how Dislarp was installed, from the program's path and the
 `APPIMAGE` and `FLATPAK_ID` variables: Scoop, Chocolatey, WinGet, the Microsoft
@@ -247,10 +279,16 @@ page has the rest.
 
 ### Updating itself
 
-Update and restart is shown only when this copy can replace itself, and
-installs only what a person asked for: there is no automatic install, and
-About's "Install updates automatically" switch stays greyed out and off.
-`src/update/install.rs` does the work, for two installs:
+Update and restart is shown only when this copy can replace itself. About also
+has an "Install updates automatically" switch (`install_updates_automatically`
+in `layout.json`): it is enabled when Check for updates is on, and off by
+default. When it is on, a look that finds a newer release this copy can
+install (`can_install`, and not skipped) downloads it without asking, verifies
+the signed sums, smoke-tests the AppImage, replaces it and restarts; login
+data and settings in the data folder are untouched. Automatic install is
+attempted once per release per run, so a failed attempt doesn't retry that
+release until the next start. Update and restart remains for installing by
+hand. `src/update/install.rs` does the work, for two installs:
 
 - **A Linux AppImage** that the person can write to. The release's AppImage
   streams to `.dislarp-update.part` beside the old one, hashed as it arrives.
@@ -288,6 +326,14 @@ The window ends with `dislarp_iced::Exit::Update`, and `main::finish_update`
 finishes it once the window, the tray icon and the session are gone. Test it
 with `cargo test --profile fast update`: the tests serve files from a
 local HTTP server, and on Unix start a script as the AppImage.
+
+### Testing updates locally
+
+For end-to-end tests, the `DISLARP_UPDATE_FEED` environment variable overrides
+the URL of the releases JSON that Dislarp fetches and allows plain HTTP for a
+local test server. Signatures are still required: the release's signed
+`SHA256SUMS.txt` must verify against a key the build trusts. The variable is
+meant for tests only; a normal run sets nothing.
 
 ### New tags
 

@@ -53,6 +53,10 @@ pub enum Target {
     User(String),
     Role(String),
     Channel(String),
+    /// A channel mention Discord draws apart from a normal channel mention
+    /// (a thread, voice or stage channel): Better Chat Names formats it only
+    /// while `patchUnrestricted` is on.
+    ChannelRestricted(String),
     Everyone,
 }
 
@@ -68,7 +72,9 @@ pub fn link(target: &Target) -> String {
     match target {
         Target::User(id) => format!("{USER_LINK}{id}"),
         Target::Role(id) => format!("{ROLE_LINK}{id}"),
-        Target::Channel(room) => format!("{CHANNEL_LINK}{room}"),
+        Target::Channel(room) | Target::ChannelRestricted(room) => {
+            format!("{CHANNEL_LINK}{room}")
+        }
         Target::Everyone => EVERYONE_LINK.to_owned(),
     }
 }
@@ -136,10 +142,11 @@ pub fn linked(markdown: &str, mentions: &[Mentioned], link_color: u32) -> String
         // otherwise be a link of its own. A channel's comes escaped already;
         // Better Chat Names formats it for display, then it is escaped again.
         let text = match &mention.target {
-            Target::Channel(_) => {
+            Target::Channel(_) | Target::ChannelRestricted(_) => {
                 let plain = unescaped(&mention.text);
                 let name = plain.strip_prefix('#').unwrap_or(&plain);
-                let shown = crate::chat_names::display(name);
+                let restricted = matches!(mention.target, Target::ChannelRestricted(_));
+                let shown = crate::chat_names::display_channel(name, restricted);
                 format!("#{}", crate::links::escape_markdown(&shown))
             }
             _ => crate::links::escape_markdown(&mention.text),
@@ -180,7 +187,12 @@ fn unescaped(text: &str) -> String {
 pub fn as_typed(body: &str, mentions: &[Mentioned]) -> String {
     let mut places: Vec<(usize, &str)> = mentions
         .iter()
-        .filter(|mention| matches!(mention.target, Target::Channel(_)))
+        .filter(|mention| {
+            matches!(
+                mention.target,
+                Target::Channel(_) | Target::ChannelRestricted(_)
+            )
+        })
         .flat_map(|mention| {
             mention
                 .at
@@ -600,7 +612,31 @@ mod tests {
         }];
         assert_eq!(
             linked("#ops\\-\\[new\\]", &punctuation, 0x112233),
-            "<font color=\"#112233\">[#Ops \\[new\\]](<dislarp:channel/discord:1:2>)</font>"
+            "<font color=\"#112233\">[#Ops \\[New\\]](<dislarp:channel/discord:1:2>)</font>"
+        );
+        crate::chat_names::set_enabled(false);
+    }
+
+    #[test]
+    fn restricted_channel_mentions_wait_for_patch_unrestricted() {
+        let _guard = crate::chat_names::test_guard();
+        crate::chat_names::set_enabled(true);
+        let mentions = [Mentioned {
+            text: "#off\\-topic".into(),
+            target: Target::ChannelRestricted("discord:1:2".into()),
+            color: None,
+            at: vec![0],
+        }];
+        crate::chat_names::set_patch_unrestricted(false);
+        assert_eq!(
+            linked("#off\\-topic", &mentions, 0x112233),
+            "<font color=\"#112233\">[#off\\-topic](<dislarp:channel/discord:1:2>)</font>",
+            "a thread/voice/stage mention is left as typed while the switch is off"
+        );
+        crate::chat_names::set_patch_unrestricted(true);
+        assert_eq!(
+            linked("#off\\-topic", &mentions, 0x112233),
+            "<font color=\"#112233\">[#Off Topic](<dislarp:channel/discord:1:2>)</font>"
         );
         crate::chat_names::set_enabled(false);
     }

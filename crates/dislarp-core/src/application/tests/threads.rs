@@ -190,6 +190,7 @@ fn discord_threads_show_beside_their_channel() {
                 audio: false,
                 url: None,
                 description: None,
+                fake: false,
             }],
             can_react: true,
             can_reply: true,

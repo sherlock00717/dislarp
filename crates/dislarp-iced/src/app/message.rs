@@ -56,6 +56,12 @@ pub enum Message {
         item: String,
         result: Result<Option<String>, String>,
     },
+    /// An outgoing message translated for `room` before sending by the
+    /// original's `$xx` prefixes or a channel's translate-on-send toggle.
+    OutgoingTranslated {
+        room: String,
+        result: Result<Option<String>, String>,
+    },
     /// A link in the timeline's text, and where the pointer is.
     Link(String, Point),
     /// The member list and its Activity panel (`members.rs`).
@@ -177,6 +183,8 @@ pub enum Message {
     /// Peeking at a row of the sidebar while Alt is held (`peek.rs`).
     Peek(crate::peek::Event),
     Modal(crate::bot_modal::Event),
+    /// The Message Logger's edit-history modal.
+    History(crate::message::history::Event),
     Forum(crate::forum::Event),
     BrowseChannels(crate::browse_channels::Event),
     Onboarding(crate::onboarding::Event),

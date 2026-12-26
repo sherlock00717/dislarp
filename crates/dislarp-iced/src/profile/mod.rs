@@ -480,13 +480,27 @@ pub fn profile_sync(app: &mut App) -> Task<Message> {
         .and_then(|view| live_of(state, &view.profile.id));
     let (made, remade) = make_shown(core, shown, state.profile.as_ref(), shown_live, link);
     app.profiles.shown = made;
-    let live = panel_view
-        .and(state.selected_room())
-        .map(|room| look::Live {
+    let live = panel_view.and(state.selected_room()).map(|room| {
+        if state.preview
+            && let Some(person) = room.person.as_deref()
+            && let Some(sample) = live_of(state, person)
+        {
+            return look::Live {
+                presence: sample.presence.or(room.presence),
+                activity: sample.activity.or_else(|| room.activity.clone()),
+                activities: if sample.activities.is_empty() {
+                    room.activities.clone()
+                } else {
+                    sample.activities
+                },
+            };
+        }
+        look::Live {
             presence: room.presence,
             activity: room.activity.clone(),
             activities: room.activities.clone(),
-        });
+        }
+    });
     app.profiles.panel = make_shown(core, panel, panel_view, live, link).0;
     {
         let mut cx = crate::ctx::cx!(app);
@@ -596,6 +610,9 @@ pub(crate) fn live_of(state: &dislarp_core::application::AppState, id: &str) -> 
     if id.is_empty() {
         return None;
     }
+    if state.preview && look::is_preview_sample(id) {
+        return preview_live_of(state, id);
+    }
     if state.discord_user.as_deref() == Some(id) {
         return Some(look::Live {
             presence: None,
@@ -631,6 +648,49 @@ pub(crate) fn live_of(state: &dislarp_core::application::AppState, id: &str) -> 
             activity: room.activity.clone(),
             activities: room.activities.clone(),
         })
+}
+
+/// What the preview knows of a sample person now: their member row, friend
+/// entry and DM together, so a card or a DM panel follows whichever has
+/// their presence and sample activity.
+fn preview_live_of(state: &dislarp_core::application::AppState, id: &str) -> Option<look::Live> {
+    let member = state
+        .members
+        .as_ref()
+        .and_then(|members| members.as_ref().ok())
+        .and_then(|members| members.iter().find(|member| member.id == id));
+    let friend = state.friends.iter().find(|friend| friend.id == id);
+    let room = state
+        .rooms
+        .iter()
+        .find(|room| room.direct && room.person.as_deref() == Some(id));
+    if member.is_none() && friend.is_none() && room.is_none() {
+        return None;
+    }
+    let activities = member
+        .map(|member| member.activities.clone())
+        .filter(|activities| !activities.is_empty())
+        .or_else(|| {
+            friend
+                .map(|friend| friend.activities.clone())
+                .filter(|activities| !activities.is_empty())
+        })
+        .or_else(|| {
+            room.map(|room| room.activities.clone())
+                .filter(|activities| !activities.is_empty())
+        })
+        .unwrap_or_default();
+    Some(look::Live {
+        presence: member
+            .and_then(|member| member.presence)
+            .or_else(|| friend.and_then(|friend| friend.presence))
+            .or_else(|| room.and_then(|room| room.presence)),
+        activity: member
+            .and_then(|member| member.activity.clone())
+            .or_else(|| friend.and_then(|friend| friend.activity.clone()))
+            .or_else(|| room.and_then(|room| room.activity.clone())),
+        activities,
+    })
 }
 
 /// The rows of a list that show at `(offset, height)`, and ten either side:

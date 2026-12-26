@@ -76,6 +76,8 @@ pub enum Event {
     Back,
     /// A trending or suggested term, searched for.
     Term(String),
+    /// The GIF provider switched in the picker ("discord", "tenor" or "giphy").
+    GifProvider(String),
     /// A press outside it.
     Close,
     /// The search a pause in typing GIFs' search lets go, by its count.
@@ -256,6 +258,7 @@ impl Picker {
                 | Event::Jump(_)
                 | Event::Back
                 | Event::Term(_)
+                | Event::GifProvider(_)
                 | Event::Pressed
         ) {
             cx.request(Request::Focus(Focus::Id(FIELD)));
@@ -338,6 +341,7 @@ impl Picker {
             Event::Back => self.gifs_back(cx),
             Event::Close => self.ask_close(cx),
             Event::Term(term) => self.gif_term(term, cx),
+            Event::GifProvider(provider) => self.gif_provider(provider, cx),
             Event::SearchDue(typed) => self.gifs_due(typed, cx),
             Event::Widened => {
                 // Kept for the next start, if the drag changed it.

@@ -632,3 +632,189 @@ fn says_a_pasted_tokens_session_stays_signed_in_until_linking_again() {
     app.dispatch(Action::LinkDiscord);
     assert!(!app.state.discord_session_kept);
 }
+
+#[test]
+#[cfg(feature = "discord")]
+fn refresh_logger_and_delete_recent_mention_reach_discord() {
+    let mut app = discord_server();
+    app.dispatch(Action::Open("discord:10:11".into()));
+    app.apply(Event::Timeline {
+        room: "discord:10:11".into(),
+        messages: timeline(vec![]),
+    });
+    let effects = app.dispatch(Action::RefreshLogger);
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::RefreshLogger))
+        )),
+        "a logger change asks Discord to republish the open channel, got {} commands",
+        effects.len()
+    );
+    let effects = app.dispatch(Action::DeleteRecentMention("m:1".into()));
+    assert!(
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Backend(Command::Discord(DiscordCommand::DeleteRecentMention(id)))
+                if id == "m:1"
+        )),
+        "deleting a mention asks Discord, got {} commands",
+        effects.len()
+    );
+}
+
+#[test]
+fn preview_friends_answer_requests_and_add_friends_locally() {
+    use crate::chat::{Friend, FriendRequest, Presence};
+    let friend = |id: &str, name: &str| Friend {
+        id: id.into(),
+        name: name.into(),
+        nickname: None,
+        avatar: None,
+        decoration: None,
+        presence: Some(Presence::Online),
+        activity: None,
+        activities: Default::default(),
+        since: None,
+        style: None,
+    };
+    let request = |id: &str, name: &str, incoming| FriendRequest {
+        id: id.into(),
+        name: name.into(),
+        avatar: None,
+        incoming,
+        spam: false,
+    };
+    let mut app = Application::default();
+    app.state.preview = true;
+    app.state.navigation = Navigation::DirectMessages;
+    app.state.dm_screen = Some(DmScreen::Friends);
+    app.state.friends = vec![friend("@sam:preview.local", "Sam")];
+    app.state.friend_requests = vec![
+        request("@jordan:preview.local", "Jordan", true),
+        request("@casey:preview.local", "Casey", false),
+    ];
+
+    // Accepting moves the sample request into the friends list without a
+    // backend command.
+    assert!(
+        app.dispatch(Action::Befriend("@jordan:preview.local".into()))
+            .is_empty()
+    );
+    assert!(
+        !app.state
+            .friend_requests
+            .iter()
+            .any(|request| request.id == "@jordan:preview.local")
+    );
+    let accepted = app
+        .state
+        .friends
+        .iter()
+        .find(|friend| friend.id == "@jordan:preview.local")
+        .expect("the accepted friend");
+    assert_eq!(accepted.name, "Jordan");
+    assert_eq!(
+        app.state.relation("@jordan:preview.local"),
+        Relation::Friend
+    );
+
+    // Ignoring removes another incoming request, and cancelling an outgoing
+    // one removes that; neither touches the friends list.
+    app.state
+        .friend_requests
+        .push(request("@lena:preview.local", "Lena", true));
+    assert!(
+        app.dispatch(Action::RemoveFriendRequest("@lena:preview.local".into()))
+            .is_empty()
+    );
+    assert!(
+        !app.state
+            .friend_requests
+            .iter()
+            .any(|request| request.id == "@lena:preview.local")
+    );
+    assert!(
+        !app.state
+            .friends
+            .iter()
+            .any(|friend| friend.id == "@lena:preview.local")
+    );
+    assert!(
+        app.dispatch(Action::RemoveFriendRequest("@casey:preview.local".into()))
+            .is_empty()
+    );
+    assert!(app.state.friend_requests.is_empty());
+
+    // Add Friend opens without a Discord account, and sending a request
+    // keeps it in the local list with no error from a backend.
+    assert!(app.state.add_friend.is_none());
+    assert!(app.dispatch(Action::OpenAddFriend).is_empty());
+    assert!(app.state.add_friend.is_some());
+    let effects = app.dispatch(Action::AddFriend(" @Erin ".into()));
+    assert!(effects.is_empty(), "no Discord command in preview");
+    let dialog = app.state.add_friend.as_ref().expect("the add dialog");
+    assert!(!dialog.sending);
+    assert!(matches!(&dialog.outcome, Some(Ok(name)) if name == "Erin"));
+    let sent = app
+        .state
+        .friend_requests
+        .iter()
+        .find(|request| request.id == "@erin:preview.local")
+        .expect("the outgoing request");
+    assert!(!sent.incoming && sent.name == "Erin");
+    // Sending the same username again keeps one request.
+    assert!(app.dispatch(Action::AddFriend("erin".into())).is_empty());
+    assert_eq!(app.state.friend_requests.len(), 1);
+
+    // Asking a stranger adds an outgoing request locally too.
+    assert!(
+        app.dispatch(Action::Befriend("@morgan:preview.local".into()))
+            .is_empty()
+    );
+    assert!(
+        app.state
+            .friend_requests
+            .iter()
+            .any(|request| request.id == "@morgan:preview.local" && !request.incoming)
+    );
+}
+
+#[test]
+fn preview_friend_profile_and_message_stay_local() {
+    use crate::chat::{Friend, Presence};
+    let mut app = Application::default();
+    app.state.preview = true;
+    app.state.navigation = Navigation::DirectMessages;
+    app.state.dm_screen = Some(DmScreen::Friends);
+    app.state.friends = vec![Friend {
+        id: "@sam:preview.local".into(),
+        name: "Sam".into(),
+        nickname: None,
+        avatar: None,
+        decoration: None,
+        presence: Some(Presence::Online),
+        activity: None,
+        activities: Default::default(),
+        since: None,
+        style: None,
+    }];
+
+    // A sample friend opens a profile with what the preview knows, without
+    // a DM room or a fetch from Discord.
+    let effects = app.dispatch(Action::ShowProfile {
+        user: "@sam:preview.local".into(),
+        large: false,
+    });
+    assert!(effects.is_empty());
+    let view = app.state.profile.as_ref().expect("the profile opens");
+    assert_eq!(view.profile.name, "Sam");
+    assert!(!view.loading);
+    app.state.profile = None;
+
+    // Clicking their row without a sample DM doesn't ask a backend to
+    // start one.
+    let effects = app.dispatch(Action::MessagePerson("@sam:preview.local".into()));
+    assert!(effects.is_empty());
+    assert_eq!(app.state.selected, None);
+}

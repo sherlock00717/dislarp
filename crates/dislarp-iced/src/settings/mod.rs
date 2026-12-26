@@ -16,7 +16,7 @@
 //! (`form.rs`); each page's module holds its view and what its controls
 //! do.
 
-mod appearance;
+pub(crate) mod appearance;
 mod desktop_icons;
 mod font;
 pub mod keybinds;
@@ -33,7 +33,6 @@ pub mod updates;
 
 pub use pages::{block_game, message_size, open_detected_games_menu, system_motion};
 pub mod voice;
-
 use crate::widgets::scroll_view;
 use dislarp_core::application::{Action, AppState};
 use dislarp_core::new_tags::{self, Page as NewPage};
@@ -41,6 +40,7 @@ use iced::{
     Alignment, Color, Element, Length, Task,
     widget::{Space, button, column, container, row, text},
 };
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     app::Message,
@@ -211,6 +211,13 @@ pub enum Drop {
     Keybind(usize),
 }
 
+/// Which background file is being prepared off the UI thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackgroundKind {
+    Image,
+    Video,
+}
+
 /// Settings while open.
 #[derive(Default)]
 pub struct Settings {
@@ -251,6 +258,12 @@ pub struct Settings {
     /// Why the last chosen background video was refused, until the next
     /// choice or a clear.
     pub background_video_error: Option<String>,
+    /// The background file being decoded and resized now, and the request's
+    /// generation; the progress popup shows only if it is still working
+    /// after a short wait.
+    pub background_prep: Option<BackgroundKind>,
+    pub background_prep_gen: u64,
+    pub background_progress: Option<BackgroundKind>,
     /// Last keybind overlap warning, if any.
     pub keybind_warning: Option<String>,
     /// Pending imported pack preview (install not yet confirmed).
@@ -271,17 +284,36 @@ pub struct Settings {
     pub plugin_risky_pending: Option<String>,
     /// A Privacy plugin waiting for the consent dialog's answer.
     pub plugin_privacy_pending: Option<String>,
-    /// A short note from the Plugins page, such as a cleared log.
-    pub plugin_note: Option<String>,
+    /// Notes shown under their own plugin's card, by plugin id. A note for
+    /// the Message Logger never appears under another plugin.
+    pub plugin_notes: HashMap<String, String>,
+    /// Which plugins' advanced sections are open, by plugin id.
+    pub plugin_advanced: HashSet<String>,
+    /// A destructive plugin action waiting for a Clear/Confirm answer.
+    pub plugin_confirm: Option<PluginConfirm>,
+    /// The plugin whose own settings window is open, by plugin id.
+    pub plugin_open: Option<String>,
+    /// Fake Profile Themes' local color picker fields (primary and accent,
+    /// as hex text), loaded when its settings window opens, and which
+    /// picker is open with the HSV its pad shows.
+    pub fake_theme_primary: String,
+    pub fake_theme_accent: String,
+    pub fake_theme_picker: Option<String>,
+    pub fake_theme_hsv: crate::widgets::Hsv,
+    /// Draft ids for the Message Logger's per-channel and per-message clears.
+    pub logger_clear_channel: String,
+    pub logger_clear_message: String,
     /// Translator's explicit translate box, its last result and its last
     /// error.
     pub plugin_translate_input: String,
     pub plugin_translate_result: Option<String>,
     pub plugin_translate_error: Option<String>,
-    /// Draft fields for adding a channel's Translator languages.
+    /// Draft fields for adding a channel's or server's Translator languages.
     pub translator_channel_id: String,
     pub translator_channel_source: String,
     pub translator_channel_target: String,
+    /// Which scope the draft adds: "channel" (default) or "server".
+    pub translator_language_scope: String,
     /// The keybind being recorded, and the keys pressed so far.
     pub record: Option<keybinds::Recording>,
     /// How many people blocked the Discord page lists.
@@ -303,6 +335,43 @@ impl Settings {
     pub fn section(&self) -> Section {
         self.section.unwrap_or(Section::Account)
     }
+
+    /// Remember a short note to show under that plugin's card, replacing any
+    /// note it had.
+    pub(crate) fn set_plugin_note(&mut self, plugin: &str, note: impl Into<String>) {
+        self.plugin_notes.insert(plugin.to_owned(), note.into());
+    }
+
+    /// The note under a plugin's card, if there is one.
+    pub(crate) fn plugin_note(&self, plugin: &str) -> Option<&str> {
+        self.plugin_notes.get(plugin).map(String::as_str)
+    }
+
+    /// Forget a plugin's note (the next change starts it again).
+    pub(crate) fn clear_plugin_note(&mut self, plugin: &str) {
+        self.plugin_notes.remove(plugin);
+    }
+
+    /// Open or close a plugin's advanced section.
+    pub(crate) fn toggle_plugin_advanced(&mut self, plugin: &str) {
+        if !self.plugin_advanced.remove(plugin) {
+            self.plugin_advanced.insert(plugin.to_owned());
+        }
+    }
+}
+
+/// A destructive plugin action waiting for the user to confirm it. Nothing
+/// is deleted until [`crate::settings::plugins::Event::ConfirmPlugin`] arrives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PluginConfirm {
+    ClearMessageLogger,
+    ClearLoggerChannel(String),
+    ClearLoggerMessage(String),
+    ClearTranslatorCache,
+    ClearGifProvider,
+    RemoveTranslatorChannel(String),
+    RemoveTranslatorServer(String),
+    RemovePack(String),
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +440,7 @@ impl Settings {
         self.section = Some(section);
         self.open = None;
         self.record = None;
+        self.plugin_open = None;
         if let Some(before) = before.filter(|before| *before != section) {
             leave_new(cx, before);
         }
@@ -481,6 +551,18 @@ impl Settings {
     /// Escape closes an open dropdown or colour picker, stops recording a
     /// key, then closes Settings.
     pub fn escape(&mut self, cx: &mut Cx<'_>) {
+        if self.plugin_confirm.take().is_some() {
+            cx.touch();
+            return;
+        }
+        if self.fake_theme_picker.take().is_some() {
+            cx.touch();
+            return;
+        }
+        if self.plugin_open.take().is_some() {
+            cx.touch();
+            return;
+        }
         if self.open.take().is_some() {
             return;
         }
@@ -751,6 +833,30 @@ impl<'a> Page<'a> {
         };
         let shown = crate::sheet::backdrop(theme, card, MARGIN, crate::app::settings(Event::Close));
         let mut layers = vec![shown];
+        if let Some(kind) = settings.background_progress {
+            let what = match kind {
+                BackgroundKind::Image => "image",
+                BackgroundKind::Video => "video",
+            };
+            let body = column![
+                text(format!("Preparing background {what}…"))
+                    .size(20)
+                    .font(BOLD)
+                    .color(theme.text),
+                text("Dislarp is decoding and resizing it to your window's size so it draws smoothly. Large files can take a moment.")
+                    .size(14)
+                    .color(theme.secondary),
+            ]
+            .spacing(12)
+            .padding(20);
+            let width = (self.cx.look.window.width - 32.0).min(440.0);
+            layers.push(crate::dialog::dialog(
+                theme,
+                body.into(),
+                width,
+                Message::Nothing,
+            ));
+        }
         if let Some(review) = settings.marketplace.review_dialog(self.cx.look) {
             let review = review.map(|event| crate::app::settings(Event::Marketplace(event)));
             let stock = settings.marketplace.protected_theme().unwrap_or(theme);
@@ -761,6 +867,12 @@ impl<'a> Page<'a> {
                 width,
                 crate::app::settings(Event::Marketplace(theme_marketplace::Event::CancelReview)),
             ));
+        }
+        if let Some(window) = self.plugin_window() {
+            layers.push(window);
+        }
+        if let Some(confirm) = self.plugin_confirm_dialog() {
+            layers.push(confirm);
         }
         if let Some(id) = settings.plugin_risky_pending.as_deref()
             && let Some(manifest) = self.cx.plugins.list().into_iter().find(|m| m.id == id)
@@ -809,13 +921,15 @@ impl<'a> Page<'a> {
             && let Some(manifest) = self.cx.plugins.list().into_iter().find(|m| m.id == id)
         {
             let disclosure = if manifest.id == "message-logger" {
-                "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages, with at most 20 earlier wordings per message, until Dislarp closes or you clear the log."
+                "Message Logger keeps deleted messages and earlier edits in memory on this device only. Nothing is sent to Discord or anywhere else. It holds at most 2000 messages until Dislarp closes or you clear the log."
             } else if manifest.id == "translator" {
-                "Translator sends message text to the HTTPS endpoint you set, with its source and target language and your API key. Text is sent when you press Translate, use Translate in a message's menu or a $xx search prefix, or turn on Auto for a channel. Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Your provider may charge for these requests. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. No key or endpoint is built in; you supply your own."
+                "Translator uses Google's free endpoint by default with no API key or setup required. Text is sent when you press Translate, use Translate in a message's menu, use an outgoing $fr/$de/$es/$jp prefix, turn on Auto/translate-on-send for a channel, or use a $xx search prefix. Incoming Auto is off by default, skips code blocks and URLs, and sends at most 10 messages and 5000 characters per minute. Translations are cached in memory (at most 50) on this device until Dislarp closes or you clear them. Google needs no key; DeepSeek and OpenAI-compatible need your own key, and LibreTranslate needs its endpoint. Settings are saved in layout.json."
             } else if manifest.id == "gif-provider-switcher" {
-                "GIF Provider Switcher lets the GIF picker use Tenor or Giphy with your own API key instead of Discord. When you pick one, the picker sends your search words and your API key to that provider over HTTPS, and Discord does not get those searches. Your provider choice and key are saved in layout.json on this device; GIF results stay in memory until the picker closes. No API key is built in; you supply your own."
+                "GIF Provider Switcher lets the GIF picker use Tenor (default) or Giphy with the plugin's built-in public keys instead of Discord's native Klipy picker. No API key or setup is required. When you pick a provider, the picker sends search words to that provider over HTTPS, and Discord does not get those searches. Your provider choice is saved in layout.json on this device; GIF results stay in memory until the picker closes."
+            } else if manifest.id == "clear-urls" {
+                "Clear URLs removes tracking parameters from links before you open them. It keeps no history and needs no account. Turning it on enables stripping in the running app immediately."
             } else if manifest.id == "voice-messages" {
-                "Voice Messages lets you record from your microphone and send the recording to Discord as a voice message. The plugin is off by default. While you record, audio stays in memory on this device and is never saved to disk; pressing Send uploads the Ogg/Opus recording and its waveform to Discord only, and Cancel or closing the recording discards it. Only the maximum recording length is saved in layout.json on this device; recordings stop at that length and at most 8 MiB."
+                "Voice Messages lets you record from your microphone and send the recording to Discord as a voice message. The plugin is off by default. While you record, audio stays in memory on this device and is never saved to disk; pressing Send uploads the Ogg/Opus recording and its waveform to Discord only, and Cancel or closing the recording discards it. Noise suppression and echo cancellation are on by default; the maximum length and these microphone settings are saved in layout.json on this device, with 0 meaning no limit."
             } else {
                 "This privacy plugin is off by default. It keeps its data on this device, and asks for consent before any content leaves the machine."
             };

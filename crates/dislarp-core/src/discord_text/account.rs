@@ -752,6 +752,34 @@ pub(super) fn command(
         }
         return None;
     }
+    if let Command::Discord(DiscordCommand::DeleteRecentMention(message_id)) = command {
+        match discord {
+            Ok(discord) => {
+                let (discord, events) = (discord.clone(), events.clone());
+                tokio::spawn(async move {
+                    let result = match discord.delete_recent_mention(&message_id).await {
+                        Ok(()) => Ok(()),
+                        Err(error) => {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                %message_id,
+                                "could not delete a recent mention"
+                            );
+                            Err(error.to_string())
+                        }
+                    };
+                    let _ = events.send(Event::RecentMentionDeleted { message_id, result });
+                });
+            }
+            Err(why) => {
+                let _ = events.send(Event::RecentMentionDeleted {
+                    message_id,
+                    result: Err(why.into()),
+                });
+            }
+        }
+        return None;
+    }
     if let Command::Discord(DiscordCommand::Threads {
         room,
         query,

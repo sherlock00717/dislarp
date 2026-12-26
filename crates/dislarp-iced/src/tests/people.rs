@@ -1861,3 +1861,157 @@ fn a_nitro_avatar_in_the_member_list_plays_only_while_its_row_is_pointed_at() {
     assert!(!wanted(&app), "let go once the pointer leaves");
     assert!(!plays(&app), "and its player with it");
 }
+
+#[test]
+fn preview_requests_accept_ignore_and_cancel_update_locally() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![friend("@sam:preview.local", "Sam", Presence::Online)];
+        state.friend_requests = vec![
+            FriendRequest {
+                id: "@ivy:preview.local".into(),
+                name: "Ivy".into(),
+                avatar: None,
+                incoming: true,
+                spam: false,
+            },
+            FriendRequest {
+                id: "@nina:preview.local".into(),
+                name: "Nina".into(),
+                avatar: None,
+                incoming: false,
+                spam: false,
+            },
+        ];
+    });
+    dm_screen(&mut app, DmScreen::Requests);
+    assert_eq!(friends::waiting(app.client.state()), 1);
+    assert!(shows(&app, "REQUESTS — 1"));
+    assert!(shows(&app, "SENT — 1"));
+    assert!(shows(&app, "Accept") && shows(&app, "Ignore") && shows(&app, "Cancel"));
+
+    interact(&mut app, |ui| {
+        ui.click("Accept").expect("Accept");
+    });
+    assert!(
+        app.client
+            .state()
+            .friend_requests
+            .iter()
+            .all(|request| request.name != "Ivy")
+    );
+    assert!(
+        app.client
+            .state()
+            .friends
+            .iter()
+            .any(|friend| friend.name == "Ivy"),
+        "accepting moves the request into the friends list"
+    );
+    assert_eq!(friends::waiting(app.client.state()), 0);
+    assert!(shows(&app, "SENT — 1"));
+
+    change(&mut app, |state| {
+        state.friend_requests.push(FriendRequest {
+            id: "@leo:preview.local".into(),
+            name: "Leo".into(),
+            avatar: None,
+            incoming: true,
+            spam: false,
+        });
+    });
+    assert!(shows(&app, "REQUESTS — 1"));
+    interact(&mut app, |ui| {
+        ui.click("Ignore").expect("Ignore");
+    });
+    assert!(
+        app.client
+            .state()
+            .friend_requests
+            .iter()
+            .all(|request| request.name != "Leo")
+    );
+    assert!(
+        !app.client
+            .state()
+            .friends
+            .iter()
+            .any(|friend| friend.name == "Leo"),
+        "ignoring leaves them off the friends list"
+    );
+    assert_eq!(friends::waiting(app.client.state()), 0);
+
+    interact(&mut app, |ui| {
+        ui.click("Cancel").expect("Cancel");
+    });
+    assert!(app.client.state().friend_requests.is_empty());
+    assert!(shows(&app, "No requests"));
+}
+
+#[test]
+fn preview_add_friend_page_sends_local_requests_without_errors() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![friend("@sam:preview.local", "Sam", Presence::Online)];
+        state.friend_requests.clear();
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    assert!(shows(&app, "Online — 1"));
+    interact(&mut app, |ui| {
+        ui.click("Add Friend").expect("the Add Friend button");
+    });
+    assert!(
+        shows(&app, "You can add friends with their Discord username."),
+        "the Add Friend page opens in preview"
+    );
+    let _ = app.update(Message::Friends(friends::Event::AddName("Erin".into())));
+    interact(&mut app, |ui| {
+        ui.click("Send Friend Request").expect("Send Friend Request");
+    });
+    let state = app.client.state();
+    assert!(
+        state
+            .friend_requests
+            .iter()
+            .any(|request| request.name == "Erin" && !request.incoming),
+        "the request stays in the local list"
+    );
+    assert!(state.notice.is_none(), "no backend error notice");
+    assert_eq!(app.friends.add_name, "", "the field clears for the next name");
+    assert!(shows(&app, "Sent Erin a friend request."));
+
+    // A second send clears again and keeps both requests.
+    let _ = app.update(Message::Friends(friends::Event::AddName("Maya".into())));
+    interact(&mut app, |ui| {
+        ui.click("Send Friend Request").expect("Send Friend Request");
+    });
+    assert_eq!(app.client.state().friend_requests.len(), 2);
+    assert_eq!(app.friends.add_name, "");
+    assert!(shows(&app, "Sent Maya a friend request."));
+
+    dm_screen(&mut app, DmScreen::Requests);
+    assert!(shows(&app, "SENT — 2"));
+    assert!(shows(&app, "Erin") && shows(&app, "Maya"));
+}
+
+#[test]
+fn preview_friend_row_without_a_dm_shows_their_profile() {
+    let (mut app, _folder) = preview();
+    change(&mut app, |state| {
+        state.friends = vec![friend("@ivy:preview.local", "Ivy", Presence::Online)];
+        state.friend_requests.clear();
+    });
+    dm_screen(&mut app, DmScreen::Friends);
+    let _ = app.update(Message::Friends(friends::Event::Message(
+        "@ivy:preview.local".into(),
+    )));
+    let view = app
+        .client
+        .state()
+        .profile
+        .as_ref()
+        .expect("the sample friend's profile opens");
+    assert_eq!(view.profile.name, "Ivy");
+    assert!(!view.loading, "nothing is fetched from a backend");
+    assert_eq!(app.client.state().selected, None, "no DM was started");
+}

@@ -1,4 +1,4 @@
-use super::{preview, start};
+use super::{preview, shows, start};
 use crate::{
     app::Message,
     settings::{self, Section},
@@ -143,6 +143,132 @@ fn a_built_in_chord_does_not_also_act_on_the_focused_message() {
         app.win.picker.get().map(|picker| picker.tab),
         Some(crate::picker::Tab::Emoji)
     );
+}
+
+#[test]
+fn keybinds_page_lists_every_default_shortcut_once() {
+    let (mut app, _folder) = preview();
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(crate::app::settings(settings::Event::Open(
+        Section::Keybinds,
+    )));
+    assert!(shows(&app, "Default Shortcuts"));
+    assert!(shows(&app, "Show Keyboard Shortcuts"));
+    assert!(shows(&app, "Ctrl + /"));
+    assert!(shows(&app, "Ctrl + Shift + M"));
+    assert!(shows(&app, "Record"));
+    assert!(shows(&app, "Reset"));
+    assert!(!shows(&app, "Default Keybinds"));
+    assert!(!shows(&app, "Rebindable Default Shortcuts"));
+    assert!(!shows(&app, "Shortcut Keybinds"));
+    assert!(!shows(&app, "Add a shortcut keybind"));
+}
+
+#[test]
+fn keybinds_page_shows_override_then_first_legacy_keybind() {
+    use dislarp_core::keybinds::{Key as CoreKey, Shortcut as CoreShortcut};
+    let key = |name: &str, scancode: u32| {
+        CoreShortcut::new(vec![CoreKey {
+            scancode,
+            name: name.to_owned(),
+            trigger: None,
+        }])
+        .expect("keys")
+    };
+    let (mut app, _folder) = preview();
+    app.layout.prefs.shortcut_keybinds = vec![
+        (Shortcut::Mute, Some(key("F5", 63))),
+        (Shortcut::Mute, Some(key("F6", 64))),
+        (Shortcut::Deafen, Some(key("F8", 66))),
+    ];
+    app.layout
+        .prefs
+        .default_shortcut_overrides
+        .insert(Shortcut::Mute, key("F7", 65));
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(crate::app::settings(settings::Event::Open(
+        Section::Keybinds,
+    )));
+    assert!(shows(&app, "F7"), "the override wins for Mute");
+    assert!(shows(&app, "F8"), "a legacy row still shows for Deafen");
+    assert!(!shows(&app, "F5"), "the overridden legacy row is not shown");
+    assert!(!shows(&app, "F6"), "later legacy rows are not listed again");
+    assert!(!shows(&app, "Ctrl + Shift + M"));
+    assert!(!shows(&app, "Ctrl + Shift + D"));
+}
+
+#[test]
+fn recording_and_resetting_a_default_shortcut_updates_override_and_legacy() {
+    use crate::settings::keybinds::{Event as KeybindEvent, Heard, Target, recorded};
+    use dislarp_core::keybinds::{Key as CoreKey, Shortcut as CoreShortcut};
+    use iced::keyboard::{
+        Key, Location, Modifiers,
+        key::{Code, Physical},
+    };
+    let key = |name: &str, scancode: u32| {
+        CoreShortcut::new(vec![CoreKey {
+            scancode,
+            name: name.to_owned(),
+            trigger: None,
+        }])
+        .expect("keys")
+    };
+    let (mut app, _folder) = preview();
+    app.layout.prefs.shortcut_keybinds = vec![(Shortcut::Mute, Some(key("F5", 63)))];
+    app.shell.frame.height = 2400.0;
+    crate::window_bar::fit_window(&mut app);
+    let _ = app.update(crate::app::settings(settings::Event::Open(
+        Section::Keybinds,
+    )));
+
+    let _ = app.update(crate::app::settings(settings::Event::Record(
+        Target::Default(Shortcut::Mute),
+        true,
+    )));
+    assert!(app.recording_keybind());
+    let physical = Physical::Code(Code::KeyD);
+    let d = recorded(&Key::Character("d".into()), physical, Location::Standard).expect("D key");
+    for pressed in [true, false] {
+        let _ = app.update(crate::app::settings(settings::Event::Heard(Heard::Key {
+            key: d.clone(),
+            pressed,
+            escape: false,
+        })));
+    }
+    assert!(!app.recording_keybind());
+    assert_eq!(
+        app.layout
+            .prefs
+            .default_shortcut_overrides
+            .get(&Shortcut::Mute)
+            .map(CoreShortcut::name),
+        Some("D".to_owned())
+    );
+    assert!(
+        app.layout.prefs.shortcut_keybinds.is_empty(),
+        "the legacy row is folded into the override"
+    );
+    assert_eq!(
+        shortcuts::pressed(&Key::Character("d".into()), physical, Modifiers::default()),
+        Some(Shortcut::Mute),
+        "the recorded override works"
+    );
+    assert!(shows(&app, "D"));
+
+    let _ = app.update(crate::app::settings(settings::Event::Keybind(
+        KeybindEvent::ResetDefault(Shortcut::Mute),
+    )));
+    assert!(
+        !app.layout
+            .prefs
+            .default_shortcut_overrides
+            .contains_key(&Shortcut::Mute)
+    );
+    assert!(app.layout.prefs.shortcut_keybinds.is_empty());
+    assert!(shows(&app, "Ctrl + Shift + M"));
+    assert!(!shows(&app, "F5"));
 }
 
 #[test]

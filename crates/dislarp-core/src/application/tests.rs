@@ -158,7 +158,7 @@ fn discord_server() -> Application {
         "properties": {"name": "Test", "default_message_notifications": 1},
         "roles": [
             {"id": "10", "name": "@everyone", "position": 0,
-             "permissions": bits(permission::VIEW_CHANNEL | permission::SEND_MESSAGES)},
+             "permissions": bits(permission::VIEW_CHANNEL | permission::SEND_MESSAGES | permission::SEND_VOICE_MESSAGES)},
             {"id": "20", "name": "Mods", "position": 2, "color": 0x3498db,
              "permissions": bits(permission::KICK_MEMBERS | permission::MANAGE_ROLES)},
             {"id": "30", "name": "Helpers", "permissions": "0", "position": 1},
@@ -310,6 +310,8 @@ mod ownership;
 mod people;
 mod pickers;
 mod polls;
+mod preview_demo;
+mod preview_profiles;
 #[cfg(feature = "discord")]
 mod profile_editor;
 mod profiles;

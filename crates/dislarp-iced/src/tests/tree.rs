@@ -91,6 +91,7 @@ fn cursor(app: &App) -> &str {
 
 const FRIENDS: &str = "server:friends";
 const COOP: &str = "server:coop";
+const DEV: &str = "server:dev";
 const TEXT: &str = "server:friends>heading:TEXT CHANNELS";
 const GENERAL: &str = "server:friends>general";
 
@@ -119,7 +120,8 @@ fn the_place_the_window_is_in_is_open_and_the_others_closed() {
 fn places_and_categories_open_and_close_and_their_lines_follow() {
     let (mut app, _folder) = tree_theme();
     // The last place ends the tree; Friends' rows run its line on.
-    assert_eq!(row(&app, COOP).branch, Some(true));
+    assert_eq!(row(&app, DEV).branch, Some(true));
+    assert_eq!(row(&app, COOP).branch, Some(false));
     assert_eq!(row(&app, FRIENDS).branch, Some(false));
     assert_eq!(row(&app, TEXT).guides, vec![true]);
     assert_eq!(row(&app, GENERAL).guides, vec![true, true]);
@@ -132,11 +134,11 @@ fn places_and_categories_open_and_close_and_their_lines_follow() {
     toggle(&mut app, COOP);
     assert!(open(&app, COOP));
     assert_eq!(app.layout.tree_open.get("coop"), Some(&true));
-    // Another place's channels, with nothing to drag: hung after its last
-    // line, so no line runs on beside them.
+    // Co-op crew is no longer the last place, so the line runs on beside
+    // its channels.
     let announcements = row(&app, "server:coop>announcements");
     assert!(matches!(announcements.kind, TreeKind::Other(_)));
-    assert_eq!(announcements.guides, vec![false, true]);
+    assert_eq!(announcements.guides, vec![true, true]);
 
     // Opening the window's own place again keeps no note of it.
     toggle(&mut app, FRIENDS);
@@ -204,19 +206,19 @@ fn the_keys_walk_the_tree() {
     press(&mut app, Named::Home);
     assert_eq!(cursor(&app), "dm");
     press(&mut app, Named::End);
-    assert_eq!(cursor(&app), COOP);
+    assert_eq!(cursor(&app), DEV);
     // Enter on another place goes there, which opens it.
     press(&mut app, Named::Enter);
     assert_eq!(
         app.client.state().navigation,
-        Navigation::Server("coop".into())
+        Navigation::Server("dev".into())
     );
-    assert!(open(&app, COOP));
+    assert!(open(&app, DEV));
     assert!(!open(&app, FRIENDS), "the place left closes");
     // Enter on a channel opens it.
     press(&mut app, Named::ArrowDown);
     press(&mut app, Named::ArrowDown);
-    let room = cursor(&app).trim_start_matches("server:coop>").to_owned();
+    let room = cursor(&app).trim_start_matches("server:dev>").to_owned();
     press(&mut app, Named::Enter);
     assert_eq!(app.client.state().selected.as_deref(), Some(room.as_str()));
     // Escape gives the keys back.

@@ -6,6 +6,8 @@
 //! once in, the verify banner stays over the conversation until the device
 //! is verified. Everything goes to the core.
 
+use std::time::Instant;
+
 use crate::widgets::scroll_view;
 use dislarp_core::application::{Action, AppState, DiscordLink};
 use iced::{
@@ -55,6 +57,10 @@ pub struct SignIn {
     pub starting: bool,
     /// The core's reset last taken in (`AppState::reset_version`).
     reset: u64,
+    /// Seconds the sign-in artwork has been animating, and the last tick
+    /// that moved it: the scene holds still before the first tick.
+    pub elapsed: f32,
+    pub last_tick: Option<Instant>,
 }
 
 impl Default for SignIn {
@@ -70,6 +76,8 @@ impl Default for SignIn {
             code: None,
             starting: false,
             reset: 0,
+            elapsed: 0.0,
+            last_tick: None,
         }
     }
 }
@@ -115,6 +123,10 @@ pub enum Event {
     Recovery(String),
     Recover,
     RefreshTrust,
+    /// Open an external page from the sign-in window (Discord, GitHub).
+    OpenPage(&'static str),
+    /// Advances the sign-in artwork's scene clock.
+    Tick(Instant),
 }
 
 impl std::fmt::Debug for Event {
@@ -135,13 +147,24 @@ impl std::fmt::Debug for Event {
             Event::Recovery(_) => "Recovery(..)",
             Event::Recover => "Recover",
             Event::RefreshTrust => "RefreshTrust",
+            Event::OpenPage(url) => return write!(formatter, "OpenPage({url:?})"),
+            Event::Tick(_) => "Tick",
         };
         formatter.write_str(name)
     }
 }
 
+/// Links shown in the sign-in window's footer.
+pub const DISCORD_URL: &str = "https://discord.gg/9sBGzAZxe";
+pub const GITHUB_URL: &str = "https://github.com/sherlock00717/dislarp";
+
 /// Whether this build signs in with Matrix; one without links Discord.
 pub const MATRIX: bool = cfg!(feature = "matrix");
+
+/// The live window's width and its side padding: `signin_motion::preview`
+/// draws a 340 px canvas, exactly `STAGE_WIDTH - 2 * STAGE_INSET`.
+const STAGE_WIDTH: f32 = 372.0;
+const STAGE_INSET: f32 = 16.0;
 
 /// Whether the window shows the workspace: signed in, or previewing.
 pub fn workspace(app: &App) -> bool {
@@ -208,6 +231,10 @@ impl SignIn {
                 cx.dispatch(Action::RefreshTrust);
                 return Task::none();
             }
+            Event::OpenPage(url) => crate::browser::open(url),
+            Event::Tick(now) => {
+                crate::signin_art::advance(&mut self.elapsed, &mut self.last_tick, now);
+            }
         }
         Task::none()
     }
@@ -262,14 +289,14 @@ impl SignIn {
             }
             _ => self.code = None,
         }
-        if MATRIX && !adding {
+        if !adding {
             self.restore_available = dislarp_core::chat::can_restore(root);
         }
     }
 }
 
-/// The sign-in screen: the wordmark, then the card, centred, on the
-/// rail's ground.
+/// The sign-in screen: the wordmark, then the welcome portal, centred, on
+/// the rail's ground.
 pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let state = cx.state;
@@ -289,20 +316,42 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     } else {
         discord_form(cx)
     };
-    let divider = bar(theme.line, 1, Length::Fill);
-    let mark = match cx.application_icon() {
-        Some(handle) => Pic::square(handle, 44.0),
-        None => Pic::square(cx.look.icons.own(Icon::Logo, 44), 44.0),
-    }
-    .boxed(72)
-    .style({
-        let raised = theme.raised;
-        move |_| rounded(raised, 24)
-    });
+    let phase = cx.sign_in.elapsed;
+    let scale = cx.scale;
+    // The brand mark in the header draws at its physical pixel size (so
+    // the compositor copies it 1:1), and the preview's logo at twice its
+    // drawn size, following the chosen application icon.
+    let brand_px = (48.0 * scale).ceil().max(16.0) as u32;
+    let preview_px = (112.0 * scale * 2.0).ceil().clamp(64.0, 512.0) as u32;
+    let brand_logo = cx
+        .application_icon_at(brand_px)
+        .unwrap_or_else(|| cx.look.icons.own(Icon::Logo, 48));
+    let preview_logo = cx
+        .application_icon_at(preview_px)
+        .unwrap_or_else(|| cx.look.icons.own(Icon::Logo, 224));
+    let brand_pic = crate::signin_motion::brand(phase, scale, brand_logo, 48.0);
+    let mark = crate::signin_motion::preview(phase, scale, preview_logo);
+    // The right-hand "live window": a framed stage that holds the animated
+    // preview, with a real status dot and the invitation to try it.
+    let stage_head = row![
+        container(Space::new().width(8).height(8)).style({
+            let live = theme.live;
+            move |_| rounded(live, 4)
+        }),
+        text("Live preview")
+            .size(12)
+            .font(BOLD)
+            .color(theme.secondary),
+        Space::new().width(Length::Fill),
+        text("No account needed").size(12).color(theme.muted),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
     let preview = column![
         mark,
         text("Just looking?")
-            .size(20)
+            .size(22)
             .font(BOLD)
             .color(theme.text)
             .align_x(Alignment::Center),
@@ -314,36 +363,170 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         action(
             theme,
             "Explore local preview",
-            Kind::Plain,
+            Kind::Ghost,
             (!state.busy).then_some(Message::SignIn(Event::Preview)),
         )
-        .wide(36.0),
+        .wide(40.0),
     ]
-    .spacing(12)
-    .width(220)
+    .spacing(8)
+    .width(Length::Fill)
+    .height(Length::Shrink)
     .align_x(Alignment::Center);
-    let card = container(
-        // Shrink, so the line between takes the height of what's beside it.
-        row![container(form).width(Length::Fill), divider, preview]
+    let stage = container(
+        column![stage_head, bar(theme.line, 1, Length::Fill), preview]
+            .spacing(6)
+            .width(Length::Fill)
+            .height(Length::Shrink)
+            .align_x(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 10.0,
+        right: STAGE_INSET,
+        bottom: 10.0,
+        left: STAGE_INSET,
+    })
+    .width(Length::Fixed(STAGE_WIDTH))
+    .height(Length::Shrink)
+    .style({
+        let ground = theme.sunken;
+        let edge = Color {
+            a: 0.18,
+            ..theme.accent
+        };
+        move |_| crate::style::outlined(ground, edge, 18)
+    });
+    let card_panel = container(
+        // Shrink, so the card takes the height of its taller column.
+        row![container(form).width(Length::Fill), stage]
             .spacing(32)
             .height(Length::Shrink)
             .align_y(Alignment::Center),
     )
-    .padding(32)
-    .max_width(760)
+    .padding(Padding {
+        top: 16.0,
+        right: 32.0,
+        bottom: 16.0,
+        left: 36.0,
+    })
+    .width(Length::Fill)
     .style({
         let chat = theme.chat;
+        let edge = Color {
+            a: 0.28,
+            ..theme.accent
+        };
         move |_| container::Style {
             shadow: card_shadow(),
-            ..rounded(chat, 12)
+            ..crate::style::outlined(chat, edge, 22)
         }
     });
+    let card = stack![card_panel, crate::signin_motion::sheen(phase, scale)];
+    // The brand and build info along the top, as the reference design has.
+    let brand = row![
+        brand_pic,
+        row![
+            text("Dis").size(24).font(BOLD).color(theme.text),
+            text("larp").size(24).font(BOLD).color(theme.accent),
+        ]
+        .spacing(0)
+        .align_y(Alignment::Center),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
+    let build_words = if cx.build.summary.is_empty() {
+        cx.build.headline.clone()
+    } else {
+        cx.build.summary.clone()
+    };
+    let build_pill = container(
+        row![
+            container(Space::new().width(9).height(9)).style(move |_| rounded(theme.live, 5)),
+            text(build_words).size(13).color(theme.secondary),
+        ]
+        .spacing(9)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 9.0,
+        right: 16.0,
+        bottom: 9.0,
+        left: 16.0,
+    })
+    .style({
+        let raised = theme.sunken;
+        let edge = Color {
+            a: 0.25,
+            ..theme.accent
+        };
+        move |_| crate::style::outlined(raised, edge, 999.0)
+    });
+    let header = container(
+        row![brand, Space::new().width(Length::Fill), build_pill]
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .padding(Padding {
+        top: 24.0,
+        right: 32.0,
+        bottom: 8.0,
+        left: 32.0,
+    })
+    .width(Length::Fill);
+    // Discord and GitHub along the bottom left, the build's motto on the right.
+    let discord: Element<'_, Message> = cx
+        .look
+        .icon_button(
+            Icon::Discord,
+            "Discord community",
+            Some(Message::SignIn(Event::OpenPage(DISCORD_URL))),
+        )
+        .size(30.0, 22)
+        .into();
+    let github: Element<'_, Message> = cx
+        .look
+        .icon_button(
+            Icon::GitHub,
+            "GitHub",
+            Some(Message::SignIn(Event::OpenPage(GITHUB_URL))),
+        )
+        .size(30.0, 22)
+        .into();
+    let footer = container(
+        column![
+            bar(theme.line, Length::Fill, 1),
+            row![
+                discord,
+                github,
+                Space::new().width(8),
+                text("Built for the community")
+                    .size(13)
+                    .color(theme.secondary),
+                Space::new().width(Length::Fill),
+                text("Dislarp  ·  Open Source  ·  Freedom")
+                    .size(13)
+                    .color(theme.secondary),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        ]
+        .spacing(12)
+        .width(Length::Fill),
+    )
+    .padding(Padding {
+        top: 12.0,
+        right: 32.0,
+        bottom: 20.0,
+        left: 32.0,
+    })
+    .width(Length::Fill);
     // That the GPU failed to start shows here too, above the card.
     let body = column![]
         .push(crate::banners::gpu_banner(cx))
         .push(card)
         .spacing(16)
-        .max_width(760);
+        .width(Length::Fill)
+        .max_width(920);
     let page = scroll_view(
         container(body)
             .padding(Padding {
@@ -354,39 +537,136 @@ pub fn view<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             })
             .width(Length::Fill)
             .center_x(Length::Fill)
-            .center_y(Length::Fixed((cx.look.window.height - 64.0).max(0.0))),
+            .center_y(Length::Fixed((cx.look.window.height - 180.0).max(0.0))),
     )
     .style(scrollbar(theme))
     .height(Length::Fill);
-    let wordmark = container(text("Dislarp").size(24).font(BOLD).color(theme.accent))
+    // The ambient background sits under the header, card and footer.
+    stack![
+        crate::signin_art::ambient(phase, scale),
+        container(column![header, page, footer])
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into()
+}
+
+/// The greeting badge above the form: a first visit is simply welcomed,
+/// while a saved Discord login that can be restored is welcomed back.
+pub(crate) fn greeting(restore_available: bool) -> &'static str {
+    if restore_available {
+        "Welcome back"
+    } else {
+        "Welcome"
+    }
+}
+
+/// The welcome eyebrow pill shared by both sign-in forms. A saved login's
+/// pill breathes its accent tint gently; the rest hold still.
+fn welcome_pill<'a>(cx: Ctx<'a>, returning: bool) -> Element<'a, Message> {
+    let theme = cx.look.theme;
+    // A 5 s breath, the halo's own cadence; no layout moves with it.
+    let breath = if returning {
+        0.5 - 0.5 * (cx.sign_in.elapsed * std::f32::consts::TAU / 5.0).cos()
+    } else {
+        0.0
+    };
+    let star = if returning {
+        Icon::StarFilled
+    } else {
+        Icon::Star
+    };
+    container(
+        row![
+            cx.look.glyph(star, 13, theme.accent),
+            text(greeting(returning))
+                .size(13)
+                .font(BOLD)
+                .color(theme.accent),
+        ]
+        .spacing(7)
+        .align_y(Alignment::Center),
+    )
+    .padding(Padding {
+        top: 6.0,
+        right: 12.0,
+        bottom: 6.0,
+        left: 12.0,
+    })
+    .style({
+        let ground = Color {
+            a: 0.12 + 0.05 * breath,
+            ..theme.accent
+        };
+        let edge = Color {
+            a: 0.28,
+            ..theme.accent
+        };
+        move |_| crate::style::outlined(ground, edge, 999.0)
+    })
+    .into()
+}
+
+/// A hairline divider across a form column.
+fn hairline<'a>(theme: &Theme) -> Element<'a, Message> {
+    container(bar(theme.line, Length::Fill, 1))
         .padding(Padding {
-            top: 24.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 32.0,
+            top: 2.0,
+            bottom: 2.0,
+            ..Padding::ZERO
         })
-        .height(64);
-    container(stack![column![wordmark, page]])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .style(move |_| fill(rail))
         .into()
+}
+
+/// A hairline divider with a quiet caption between the saved-session
+/// action and the password fields.
+fn or_divider<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
+    row![
+        bar(theme.line, Length::Fill, 1),
+        text(words).size(12).color(theme.secondary),
+        bar(theme.line, Length::Fill, 1),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .into()
 }
 
 /// Linking Discord, in a build without Matrix.
 fn discord_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     let theme = cx.look.theme;
     let state = cx.state;
+    let returning = cx.sign_in.restore_available;
+    let subtitle = if returning {
+        "Pick up where you left off, or link again."
+    } else {
+        "Link your Discord account with your phone."
+    };
     let mut form = column![
+        welcome_pill(cx, returning),
         title(theme, "Sign in to Dislarp"),
-        text("Link your Discord account with your phone.")
+        text(subtitle)
+            .size(15)
             .color(theme.secondary)
-            .align_x(Alignment::Center)
             .width(Length::Fill),
-        Space::new().height(12),
+        hairline(theme),
     ]
-    .spacing(8)
+    .spacing(12)
     .width(Length::Fill);
+    if returning && !state.busy {
+        form = form.push(
+            action(
+                theme,
+                "Continue with saved login",
+                Kind::Primary,
+                Some(Message::SignIn(Event::Restore)),
+            )
+            .wide(44.0)
+            .ring(true),
+        );
+    }
     if !state.busy {
         form = form.push(link_panel(cx));
     }
@@ -395,7 +675,7 @@ fn discord_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
     {
         form = form.push(
             text(notice.clone())
-                .size(15)
+                .size(14)
                 .color(if state.busy {
                     theme.secondary
                 } else {
@@ -405,6 +685,31 @@ fn discord_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
         );
     }
     form.into()
+}
+
+/// Where the Discord link panel's buttons go, so only one action is ever
+/// primary: the saved-login button above the panel takes it on a returning
+/// sign-in, and the token field's Link takes it when the field is open on
+/// a fresh one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LinkLayout {
+    /// The QR action sits in the primary slot above the risk note.
+    pub code_primary: bool,
+    /// The QR action sits in the fallback row.
+    pub code_fallback: bool,
+    /// The action that opens the token field shows.
+    pub token_fallback: bool,
+    /// The token field's Link is primary.
+    pub link_primary: bool,
+}
+
+pub(crate) fn link_layout(returning_primary: bool, token_open: bool) -> LinkLayout {
+    LinkLayout {
+        code_primary: !returning_primary && !token_open,
+        code_fallback: returning_primary || token_open,
+        token_fallback: !token_open,
+        link_primary: token_open && !returning_primary,
+    }
 }
 
 /// Discord's linking, phase by phase: the warning and its buttons (the
@@ -419,17 +724,28 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
             let warning = container(
                 row![
                     ctx.look.glyph(Icon::TriangleAlert, 18, theme.danger),
-                    text(
-                        "Discord doesn't allow apps like Dislarp on personal accounts. \
-                         Linking puts your account at some risk of being suspended."
-                    )
-                    .size(14)
-                    .color(theme.text)
+                    column![
+                        text("Account risk").size(13).font(BOLD).color(theme.danger),
+                        text(
+                            "Discord may suspend accounts that use third-party apps like \
+                             Dislarp. Link at your own risk.",
+                        )
+                        .size(14)
+                        .color(theme.text)
+                        .width(Length::Fill),
+                    ]
+                    .spacing(3)
                     .width(Length::Fill),
                 ]
-                .spacing(10),
+                .spacing(12)
+                .align_y(Alignment::Start),
             )
-            .padding(12)
+            .padding(Padding {
+                top: 12.0,
+                right: 12.0,
+                bottom: 12.0,
+                left: 12.0,
+            })
             .width(Length::Fill)
             .style({
                 let danger = theme.danger;
@@ -437,10 +753,14 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     crate::style::outlined(
                         Color { a: 0.1, ..danger },
                         Color { a: 0.35, ..danger },
-                        8.0,
+                        10.0,
                     )
                 }
             });
+            let returning_primary = form.restore_available && ctx.state.manage_accounts.is_none();
+            let layout = link_layout(returning_primary, form.token_open);
+            let again = link.is_some() && !form.token_open;
+            let code_label = if again { "Try again" } else { "Show QR code" };
             let mut panel = column![].spacing(12).width(Length::Fill);
             if ctx.state.discord_session_kept {
                 panel = panel.push(
@@ -453,31 +773,46 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                     .width(Length::Fill),
                 );
             }
+            if layout.code_primary {
+                panel = panel.push(
+                    action(
+                        theme,
+                        code_label,
+                        Kind::Primary,
+                        Some(Message::SignIn(Event::ShowCode)),
+                    )
+                    .wide(44.0)
+                    .ring(true),
+                );
+            }
             panel = panel.push(warning);
             if let Some(DiscordLink::Failed(note)) = link {
                 panel = panel.push(crate::form::error(theme, note.clone()).width(Length::Fill));
             }
-            let again = link.is_some() && !form.token_open;
-            let mut buttons = row![action(
-                theme,
-                if again { "Try again" } else { "Show the code" },
-                if form.token_open {
-                    Kind::Plain
-                } else {
-                    Kind::Primary
-                },
-                Some(Message::SignIn(Event::ShowCode)),
-            )]
-            .spacing(8);
-            if !form.token_open {
-                buttons = buttons.push(action(
-                    theme,
-                    "Use a token",
-                    Kind::Plain,
-                    Some(Message::SignIn(Event::OpenToken)),
-                ));
+            let mut fallbacks = row![].spacing(8);
+            if layout.code_fallback {
+                fallbacks = fallbacks.push(
+                    action(
+                        theme,
+                        code_label,
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::ShowCode)),
+                    )
+                    .height(40.0),
+                );
             }
-            panel = panel.push(buttons).push(
+            if layout.token_fallback {
+                fallbacks = fallbacks.push(
+                    action(
+                        theme,
+                        "Use a token",
+                        Kind::Plain,
+                        Some(Message::SignIn(Event::OpenToken)),
+                    )
+                    .height(40.0),
+                );
+            }
+            panel = panel.push(fallbacks).push(
                 text(
                     "Pasting a token from another app can make Discord sign that app \
                      out. The QR code is the safe way to link.",
@@ -487,6 +822,11 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                 .width(Length::Fill),
             );
             if form.token_open {
+                let link_kind = if layout.link_primary {
+                    Kind::Primary
+                } else {
+                    Kind::Plain
+                };
                 panel = panel.push(
                     column![
                         label(theme, "TOKEN"),
@@ -497,10 +837,12 @@ pub(crate) fn link_panel<'a>(ctx: crate::ctx::Ctx<'a>) -> Element<'a, Message> {
                             action(
                                 theme,
                                 "Link",
-                                Kind::Primary,
+                                link_kind,
                                 (!form.token.is_empty())
                                     .then_some(Message::SignIn(Event::LinkToken)),
-                            ),
+                            )
+                            .height(40.0)
+                            .ring(layout.link_primary),
                         ]
                         .spacing(8)
                         .align_y(Alignment::Center),
@@ -621,59 +963,79 @@ fn matrix_form<'a>(cx: Ctx<'a>) -> Element<'a, Message> {
             .on_input(|text| Message::SignIn(Event::Password(text)))
             .on_submit(Message::SignIn(Event::Login));
     }
+    let returning = cx.sign_in.restore_available;
     let mut form = column![
+        welcome_pill(cx, returning),
         title(theme, "Sign in to Dislarp"),
         text("Use your existing Matrix account.")
+            .size(15)
             .color(theme.secondary)
-            .align_x(Alignment::Center)
             .width(Length::Fill),
-        Space::new().height(12),
-        label(theme, "HOMESERVER"),
-        homeserver,
-        Space::new().height(4),
-        label(theme, "MATRIX ID"),
-        username,
-        Space::new().height(4),
-        label(theme, "PASSWORD"),
-        password,
-        Space::new().height(12),
-        action(
-            theme,
-            if state.busy {
-                "Connecting..."
-            } else {
-                "Sign in"
-            },
-            Kind::Primary,
-            open.then_some(Message::SignIn(Event::Login)),
-        )
-        .wide(44.0),
+        hairline(theme),
     ]
-    .spacing(8)
+    .spacing(10)
     .width(Length::Fill);
+    if returning && open {
+        form = form
+            .push(
+                action(
+                    theme,
+                    "Continue with saved login",
+                    Kind::Primary,
+                    Some(Message::SignIn(Event::Restore)),
+                )
+                .wide(44.0)
+                .ring(true),
+            )
+            .push(or_divider(theme, "or use your password"));
+    }
+    let sign_in_primary = !(returning && open);
+    form = form
+        .push(
+            column![
+                label(theme, "HOMESERVER"),
+                homeserver,
+                Space::new().height(2.0),
+                label(theme, "MATRIX ID"),
+                username,
+                Space::new().height(2.0),
+                label(theme, "PASSWORD"),
+                password,
+                Space::new().height(8.0),
+            ]
+            .spacing(8)
+            .width(Length::Fill),
+        )
+        .push(
+            action(
+                theme,
+                if state.busy {
+                    "Connecting..."
+                } else {
+                    "Sign in"
+                },
+                if sign_in_primary {
+                    Kind::Primary
+                } else {
+                    Kind::Plain
+                },
+                open.then_some(Message::SignIn(Event::Login)),
+            )
+            .wide(if sign_in_primary { 44.0 } else { 40.0 })
+            .ring(sign_in_primary),
+        );
     if let Some(notice) = &state.notice {
         form = form.push(
             text(notice.clone())
-                .size(15)
+                .size(14)
                 .color(theme.danger)
                 .width(Length::Fill),
         );
     }
-    if cx.sign_in.restore_available && open {
-        form = form.push(
-            action(
-                theme,
-                "Retry saved session",
-                Kind::Plain,
-                Some(Message::SignIn(Event::Restore)),
-            )
-            .wide(36.0),
-        );
-    }
     form.push(
         text("Sign in with your Matrix password. Single sign-on isn't available yet.")
-            .size(13)
-            .color(theme.muted)
+            .size(12)
+            .color(theme.secondary)
             .width(Length::Fill),
     )
     .into()
@@ -757,10 +1119,9 @@ pub fn verify_banner<'a>(cx: Ctx<'a>) -> Option<Element<'a, Message>> {
 /// The card's heading.
 fn title<'a>(theme: &Theme, words: &'a str) -> Element<'a, Message> {
     text(words)
-        .size(26)
+        .size(32)
         .font(BOLD)
         .color(theme.text)
-        .align_x(Alignment::Center)
         .width(Length::Fill)
         .into()
 }

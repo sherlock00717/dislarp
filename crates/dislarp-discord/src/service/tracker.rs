@@ -123,6 +123,8 @@ pub(super) struct Tracker {
     /// This gateway session, from READY; a voice state of this account with
     /// another is on another client.
     pub(super) session: Option<String>,
+    /// This account's Discord language from `user.locale`, such as `fr-FR`.
+    locale: String,
     /// This account's Nitro, as [`Account::premium_type`].
     premium: u8,
     /// Whether this account has two-factor authentication on.
@@ -261,6 +263,10 @@ impl Tracker {
         let mut tracker = Self {
             me,
             session: ready["session_id"].as_str().map(str::to_owned),
+            locale: ready["user"]["locale"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
             premium: premium_type(&ready["user"]),
             mfa: ready["user"]["mfa_enabled"].as_bool().unwrap_or_default(),
             email: ready["user"]["email"].is_string(),
@@ -694,15 +700,21 @@ impl Tracker {
                 // for none.
                 let email = data.get("email").map_or(self.email, Value::is_string);
                 let nsfw = data["nsfw_allowed"].as_bool().unwrap_or(self.nsfw_allowed);
+                let locale = data["locale"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| self.locale.clone());
                 let changed = premium != self.premium
                     || mfa != self.mfa
                     || email != self.email
                     || nsfw != self.nsfw_allowed
+                    || locale != self.locale
                     || shown(self) != before;
                 self.premium = premium;
                 self.mfa = mfa;
                 self.email = email;
                 self.nsfw_allowed = nsfw;
+                self.locale = locale;
                 changed
             }
             // An outage, with `unavailable`, keeps the server as last known
@@ -2348,6 +2360,7 @@ impl Tracker {
         Snapshot {
             status: Status::Online,
             user_id: Some(self.me.clone()),
+            locale: self.locale.clone(),
             account: names.user_name(&self.me).map(|name| Account {
                 name: name.to_owned(),
                 username: names.username(&self.me).unwrap_or_default().to_owned(),
@@ -2396,6 +2409,18 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn account_locale_comes_from_ready_and_user_updates() {
+        let ready = json!({"user": {"id": "1", "username": "me", "locale": "fr-FR"}});
+        let mut tracker = Tracker::from_ready("1".into(), &ready, Default::default());
+        assert_eq!(tracker.snapshot().locale, "fr-FR");
+        assert!(tracker.apply(&Event::UserUpdate, &json!({"id": "1", "locale": "de-DE"})));
+        assert_eq!(tracker.snapshot().locale, "de-DE");
+        // An update without a locale keeps the one already known.
+        tracker.apply(&Event::UserUpdate, &json!({"id": "1"}));
+        assert_eq!(tracker.snapshot().locale, "de-DE");
+    }
 
     /// The voice server says who is in the call where the gateway's voice
     /// states miss them; the gateway's state, once it comes, stands.

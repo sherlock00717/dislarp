@@ -349,3 +349,57 @@ fn a_rows_menu_and_its_authors_card_open_by_its_message_under_any_head() {
         "each menu as far from its author's name: {menus:?}"
     );
 }
+
+/// Message Logger rendering: a logged edit shows its earlier wording inline
+/// with an "(edited)" marker, and the marker opens the Message Edit History
+/// modal; clearing the history removes the earlier wording again.
+#[test]
+fn a_logged_edit_shows_inline_and_opens_the_history_modal() {
+    use crate::app::Message as UiMessage;
+    use dislarp_core::message_logger::{self, Settings};
+
+    let _start_guard = super::APP_START_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = tempfile::tempdir().expect("test folder");
+    let mut app = super::start_unguarded(&folder, true);
+    let item = app.timeline.messages[0].item.clone();
+    let author = app.timeline.messages[0].sender.clone();
+    let bot = app.timeline.messages[0].bot;
+    message_logger::set(Settings {
+        on: true,
+        ..Settings::OFF
+    });
+    message_logger::edited_at(
+        "",
+        &author,
+        bot,
+        &item,
+        "Original wording",
+        "Edited wording",
+        1_700_000_000_000,
+    );
+    change(&mut app, |state| {
+        let mut first = (*state.messages[0]).clone();
+        first.body = "Edited wording".into();
+        first.edited = true;
+        state.messages = Arc::new(vec![Arc::new(first)]);
+    });
+    assert!(
+        super::shows(&app, "Original wording"),
+        "inline earlier wording"
+    );
+    assert!(super::shows(&app, "(edited)"), "the clickable marker");
+    super::interact(&mut app, |ui| {
+        ui.click("(edited)").expect("the edit marker");
+    });
+    assert_eq!(app.history.item.as_deref(), Some(item.as_str()));
+    assert!(super::shows(&app, "Message Edit History"));
+    // Clearing the history removes the earlier wording from the row.
+    let _ = app.update(UiMessage::History(crate::message::history::Event::Close));
+    message_logger::clear_message(&item);
+    change(&mut app, |_| {});
+    assert!(!super::shows(&app, "Original wording"));
+    message_logger::set(Settings::OFF);
+    message_logger::clear();
+}

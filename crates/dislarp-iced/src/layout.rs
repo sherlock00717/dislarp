@@ -175,15 +175,44 @@ pub struct Layout {
     #[serde(default)]
     pub organization: dislarp_core::organization::OrganizationState,
     /// Message Logger switches, restored at startup.
+    #[serde(default)]
     pub message_logger: Option<dislarp_core::message_logger::Settings>,
     /// Send Stickers As Links switches, restored at startup.
+    #[serde(default)]
     pub send_stickers_as_links: Option<dislarp_core::send_stickers_as_links::Settings>,
-    /// Translator endpoint, key, languages and limits, restored at startup.
+    /// Translator settings (keyless Google by default, with optional
+    /// engine/endpoint/key), restored at startup.
+    #[serde(default)]
     pub translator: Option<dislarp_core::translator::Settings>,
-    /// GIF Provider Switcher provider, key and timeout, restored at startup.
+    /// GIF Provider Switcher provider and timeout (built-in public keys),
+    /// restored at startup.
+    #[serde(default)]
     pub gif_provider: Option<dislarp_core::gif_provider::Settings>,
     /// Voice Messages maximum length, restored at startup.
+    #[serde(default)]
     pub voice_messages: Option<dislarp_core::voice_messages::Settings>,
+    /// Fake Nitro's eleven switches and sizes, restored at startup.
+    #[serde(default)]
+    pub fake_nitro: Option<dislarp_core::plugins::fake_nitro::Settings>,
+    /// Fake Profile Themes' colour precedence, restored at startup.
+    #[serde(default)]
+    pub fake_profile_themes: Option<dislarp_core::plugins::fake_profile_themes::Settings>,
+    /// Better Chat Names' capitalisation, dash/emoji removal and overrides.
+    #[serde(default)]
+    pub better_chat_names: Option<dislarp_core::chat_names::Settings>,
+    /// Staff Tag's tag types, places and custom titles.
+    #[serde(default)]
+    pub staff_tag: Option<dislarp_core::staff_tag::Settings>,
+    /// Read All Notifications Button's clear button, confirm and batch options.
+    #[serde(default)]
+    pub read_all_notifications: Option<dislarp_core::read_all_notifications::Settings>,
+    /// Embed More Images' format-extension badge.
+    #[serde(default)]
+    pub embed_more_images: Option<dislarp_core::extra_images::Settings>,
+    /// Better Animations' general and per-surface settings; Appearance writes
+    /// the same `better_animations` key, and the window reads it back here.
+    #[serde(default)]
+    pub better_animations: Option<dislarp_core::better_animations::Settings>,
     /// Each place's searches, newest first, by server or DM id, as
     /// Discord's box keeps them (`search_popout::HISTORY`).
     pub search_history: HashMap<String, Vec<String>>,
@@ -366,10 +395,12 @@ pub struct Prefs {
     /// Programs and games never shown as the game played, while each is
     /// on: an executable or the name shown after Playing.
     pub blocked_games: Vec<BlockedGame>,
-    /// About: looking for releases, nightlies among them, the release
-    /// skipped, and the last told of in a notification.
+    /// About: looking for releases, nightlies among them, installing a new
+    /// version automatically as Dislarp starts, the release skipped, and the
+    /// last told of in a notification. Off until chosen.
     pub check_for_updates: bool,
     pub update_nightlies: bool,
+    pub install_updates_automatically: bool,
     pub skipped_update: Option<String>,
     pub announced_update: Option<String>,
 }
@@ -548,6 +579,94 @@ fn sanitize_background_turns_off_a_stored_video_that_cannot_be_drawn() {
 }
 
 #[test]
+fn prefs_keep_only_one_background_source() {
+    use dislarp_core::background_image::{BackgroundImage, BackgroundType};
+    use dislarp_core::background_video::BackgroundVideo;
+
+    let mut prefs = Prefs::default();
+    assert_eq!(prefs.background_type(), BackgroundType::None);
+
+    prefs.set_background_image(Some(BackgroundImage::new("/tmp/a.png")));
+    assert!(prefs.background_image.is_some());
+    assert!(prefs.background_video.is_none());
+    assert_eq!(prefs.background_type(), BackgroundType::Image);
+
+    // Choosing a video clears the image in both fields.
+    prefs.set_background_video(Some(BackgroundVideo::new("/tmp/a.mp4")));
+    assert!(prefs.background_image.is_none());
+    assert!(prefs.background_video.is_some());
+    assert_eq!(prefs.background_type(), BackgroundType::Video);
+
+    // Choosing an image again clears the video.
+    prefs.set_background_image(Some(BackgroundImage::new("/tmp/b.png")));
+    assert!(prefs.background_image.is_some());
+    assert!(prefs.background_video.is_none());
+
+    // Normalizing a legacy layout with both keeps only the video.
+    let mut both = Prefs {
+        background_image: Some(BackgroundImage::new("/tmp/a.png")),
+        background_video: Some(BackgroundVideo::new("/tmp/a.mp4")),
+        ..Prefs::default()
+    };
+    both.normalize_background();
+    assert!(both.background_image.is_none());
+    assert!(both.background_video.is_some());
+
+    // A disabled video doesn't shadow an enabled image.
+    let mut image = Prefs {
+        background_image: Some(BackgroundImage::new("/tmp/a.png")),
+        background_video: Some(BackgroundVideo::default()),
+        ..Prefs::default()
+    };
+    image.normalize_background();
+    assert!(image.background_image.is_some());
+    assert!(image.background_video.is_none());
+}
+
+#[test]
+fn sanitize_background_clears_one_of_two_stored_sources() {
+    use dislarp_core::background_image::BackgroundImage;
+    use dislarp_core::background_video::BackgroundVideo;
+    let folder = tempfile::tempdir().expect("a folder");
+    let image = folder.path().join("wall.png");
+    std::fs::write(
+        &image,
+        [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0],
+    )
+    .expect("image");
+    let video = folder.path().join("wall.mp4");
+    std::fs::write(&video, b"\0\0\0\x18ftypisom").expect("video");
+    let mut prefs = Prefs {
+        background_image: Some(BackgroundImage::new(image.to_string_lossy())),
+        background_video: Some(BackgroundVideo::new(video.to_string_lossy())),
+        ..Prefs::default()
+    };
+    prefs.sanitize_background();
+    assert!(prefs.background_image.is_none(), "both cannot stay usable");
+    assert!(
+        prefs
+            .background_video
+            .as_ref()
+            .is_some_and(dislarp_core::background_video::BackgroundVideo::is_usable)
+    );
+
+    // If the video's file is gone, the image survives instead.
+    let mut prefs = Prefs {
+        background_image: Some(BackgroundImage::new(image.to_string_lossy())),
+        background_video: Some(BackgroundVideo::new("/gone/wall.mp4")),
+        ..Prefs::default()
+    };
+    prefs.sanitize_background();
+    assert!(prefs.background_video.is_none());
+    assert!(
+        prefs
+            .background_image
+            .as_ref()
+            .is_some_and(dislarp_core::background_image::BackgroundImage::is_usable)
+    );
+}
+
+#[test]
 fn font_smoothing_reads_existing_layouts() {
     for (json, expected) in [
         (r#"{}"#, FontSmoothing::Grayscale),
@@ -580,6 +699,93 @@ impl Prefs {
             {
                 video.enabled = false;
             }
+        }
+        // A layout from before the choice was single, or edited by hand,
+        // must not draw both: keep at most one source, an enabled video
+        // winning over an image as it draws above it.
+        dislarp_core::background_image::exclusive(
+            &mut self.background_image,
+            &mut self.background_video,
+        );
+        self.normalize_background();
+    }
+
+    /// Clamp both background entries and enforce the single-source rule.
+    pub fn normalize_background(&mut self) {
+        if let Some(img) = &mut self.background_image {
+            img.normalize();
+        }
+        if let Some(video) = &mut self.background_video {
+            video.normalize();
+        }
+        dislarp_core::background_image::exclusive(
+            &mut self.background_image,
+            &mut self.background_video,
+        );
+    }
+
+    /// Chooses the background image (or clears it). A usable image clears
+    /// any video, so only one source is ever stored; persist both keys.
+    pub fn set_background_image(
+        &mut self,
+        image: Option<dislarp_core::background_image::BackgroundImage>,
+    ) {
+        let image = image.map(|mut img| {
+            img.normalize();
+            img
+        });
+        let usable = image
+            .as_ref()
+            .is_some_and(dislarp_core::background_image::BackgroundImage::is_usable);
+        self.background_image = image;
+        if usable {
+            self.background_video = None;
+        }
+        self.normalize_background();
+    }
+
+    /// Chooses the background video (or clears it). A usable video clears
+    /// any image, so only one source is ever stored; persist both keys.
+    pub fn set_background_video(
+        &mut self,
+        video: Option<dislarp_core::background_video::BackgroundVideo>,
+    ) {
+        let video = video.map(|mut video| {
+            video.normalize();
+            video
+        });
+        let usable = video
+            .as_ref()
+            .is_some_and(dislarp_core::background_video::BackgroundVideo::is_usable);
+        self.background_video = video;
+        if usable {
+            self.background_image = None;
+        }
+        self.normalize_background();
+    }
+
+    /// Which background source Settings shows: the enabled one, else the one
+    /// stored (even disabled), else none.
+    pub fn background_type(&self) -> dislarp_core::background_image::BackgroundType {
+        use dislarp_core::background_image::{BackgroundImage, BackgroundType};
+        if self
+            .background_image
+            .as_ref()
+            .is_some_and(BackgroundImage::is_usable)
+        {
+            BackgroundType::Image
+        } else if self
+            .background_video
+            .as_ref()
+            .is_some_and(dislarp_core::background_video::BackgroundVideo::is_usable)
+        {
+            BackgroundType::Video
+        } else if self.background_image.is_some() {
+            BackgroundType::Image
+        } else if self.background_video.is_some() {
+            BackgroundType::Video
+        } else {
+            BackgroundType::None
         }
     }
 
@@ -1249,6 +1455,45 @@ pub(crate) mod tests {
         HOLDING.set(true);
         held
     }
+}
+
+/// Old layout files with the former required `endpoint` and `api_key` fields
+/// still deserialize; new defaults are keyless Google and built-in GIF keys.
+#[test]
+fn old_translator_and_gif_settings_still_deserialize() {
+    let layout: Layout = serde_json::from_str(
+        r#"{
+            "translator": {
+                "endpoint": "https://translate.example.org/translate",
+                "api_key": "user-supplied-key",
+                "source_language": "auto",
+                "target_language": "fr",
+                "timeout_secs": 15,
+                "max_chars": 2000,
+                "channel_languages": {}
+            },
+            "gif_provider": {
+                "provider": "tenor",
+                "api_key": "user-supplied-key",
+                "timeout_secs": 20
+            }
+        }"#,
+    )
+    .expect("old layout deserializes");
+    let translator = layout.translator.expect("translator settings");
+    assert_eq!(
+        translator.endpoint,
+        "https://translate.example.org/translate"
+    );
+    assert_eq!(translator.api_key, "user-supplied-key");
+    assert_eq!(translator.target_language, "fr");
+    assert_eq!(translator.engine, dislarp_core::translator::Engine::Google);
+    assert_eq!(translator.prefixes.len(), 4);
+    assert_eq!(translator.exceptions, vec!["!".to_string()]);
+    let gif = layout.gif_provider.expect("gif settings");
+    assert_eq!(gif.provider, dislarp_core::gif_provider::Provider::Tenor);
+    assert_eq!(gif.api_key, "user-supplied-key");
+    assert_eq!(gif.timeout_secs, 20);
 }
 
 /// Settings → Advanced → Network, for places where Discord is blocked or

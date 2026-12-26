@@ -611,6 +611,106 @@ fn a_save_that_fails_part_way_keeps_what_was_written_and_reads_back_the_rest() {
     assert_eq!(change.bio.as_deref(), Some("hi"));
 }
 
+#[test]
+#[cfg(feature = "discord")]
+fn fake_nitro_never_grants_profile_customization_and_fpt_edits_fake_theme() {
+    use chat::OwnProfile;
+    let _guard = crate::plugins::fake_nitro::FAKE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let mut app = discord_server();
+    app.state.discord_user = Some("1".into());
+    // FakeNitro alone: still no Nitro, so no theme_colors are sent and the
+    // banner/picture/theme gates stay closed as Discord's client has them.
+    crate::plugins::fake_nitro::set_fake_nitro(true);
+    crate::plugins::fake_nitro::set_fake_profile_themes(false);
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            name: "Alice".into(),
+            ..Default::default()
+        }),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(!editor.nitro(), "FakeNitro must not fake premium=2");
+    assert!(!editor.may_write(ProfileText::ThemeTop));
+    assert!(!editor.may_picture(chat::ProfilePicture::Banner));
+    assert!(editor.may_write(ProfileText::Colour), "banner colour stays");
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::ThemeTop,
+        text: "#112233".into(),
+    });
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::ThemeBottom,
+        text: "#445566".into(),
+    });
+    assert!(
+        app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .change()
+            .is_none(),
+        "fake theme colours are never a save"
+    );
+    crate::plugins::fake_nitro::set_fake_nitro(false);
+
+    // Fake Profile Themes: main profile only, non-Nitro, writes the two
+    // fake colours locally and exposes their 3y3 encoding to copy.
+    let encoded = crate::plugins::fake_profile_themes::encode([0xaa0000, 0x00bb00]);
+    crate::plugins::fake_nitro::set_fake_profile_themes(true);
+    app.dispatch(Action::EditProfile);
+    app.apply(Event::OwnProfile {
+        server: None,
+        result: Ok(OwnProfile {
+            name: "Alice".into(),
+            bio: format!("hi {encoded}"),
+            fallback: chat::Profile {
+                theme: Some([0xaa0000, 0x00bb00]),
+                ..Default::default()
+            },
+            ..Default::default()
+        }),
+    });
+    let editor = app.state.profile_editor.as_ref().unwrap();
+    assert!(editor.fake_theme_editable());
+    assert_eq!(editor.theme(), Ok(Some([0xaa0000, 0x00bb00])));
+    assert_eq!(editor.theme_3y3(), encoded);
+    app.dispatch(Action::WriteProfile {
+        field: ProfileText::ThemeTop,
+        text: "#010203".into(),
+    });
+    assert!(
+        app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .change()
+            .is_none(),
+        "editor picks don't save pendingThemeColors"
+    );
+    assert_eq!(
+        app.state.profile_editor.as_ref().unwrap().theme_3y3(),
+        crate::plugins::fake_profile_themes::encode([0x010203, 0x00bb00])
+    );
+    // A server profile has no Fake Profile Theme section.
+    app.apply(Event::OwnProfile {
+        server: Some("discord:10".into()),
+        result: Ok(OwnProfile::default()),
+    });
+    app.dispatch(Action::EditServerProfile("discord:10".into()));
+    assert!(
+        !app.state
+            .profile_editor
+            .as_ref()
+            .unwrap()
+            .fake_theme_editable()
+    );
+    crate::plugins::fake_nitro::set_fake_profile_themes(false);
+    crate::plugins::fake_profile_themes::set(Default::default());
+}
+
 /// The editor names its board's games once, from the profile it reads, as
 /// the full profile does; the look comes with that profile too.
 #[cfg(feature = "discord")]

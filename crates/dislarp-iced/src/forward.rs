@@ -248,7 +248,7 @@ impl<'a> View<'a> {
             None if room.direct => self.cx.face(
                 Face::new(
                     room.avatar.as_deref(),
-                    dislarp_core::chat_names::display(&room.name),
+                    dislarp_core::chat_names::display_for_room(room, &room.name),
                     32.0,
                 )
                 .group(room_group_icon(room).as_ref().map(GroupIcon::as_face)),
@@ -289,7 +289,7 @@ impl<'a> View<'a> {
         let line = row![
             face,
             column![
-                text(dislarp_core::chat_names::display(&room.name))
+                text(dislarp_core::chat_names::display_for_room(room, &room.name))
                     .size(16)
                     .font(MEDIUM)
                     .color(theme.text)

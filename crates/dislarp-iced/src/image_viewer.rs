@@ -10,7 +10,10 @@
 //! icon opens here too, at 512 px, let go of as it closes.
 //!
 //! Saving a file, from here, a file's card or a menu, asks where with the
-//! system's dialog, suggesting only the file's own name.
+//! system's dialog, suggesting only the file's own name. A clicked allowed
+//! Discord CDN link with Direct File Download enabled instead streams
+//! straight into the desktop's Downloads folder, falling back to the browser
+//! if that fails (`download_to_downloads` / `fallback_url`).
 
 use std::{
     path::Path,
@@ -76,6 +79,9 @@ pub enum Event {
     Saved(String, usize, Option<std::path::PathBuf>),
     /// Where Save's dialog said to put a web file at its link.
     SavedLink(String, Option<std::path::PathBuf>),
+    /// A Direct File Download finished (`Some(path)`), or failed and should
+    /// fall back to the browser/system handler (`None`), for `url`.
+    Downloaded(String, Option<std::path::PathBuf>),
     /// A message's GIF's star: adds it to the favourite GIFs or takes it
     /// out.
     FavoriteGif(String, usize),
@@ -221,6 +227,16 @@ impl Viewed {
                     cx.dispatch(Action::SaveLink { url, path });
                 }
             }
+            Event::Downloaded(url, path) => match path {
+                Some(path) => {
+                    tracing::info!(path = %path.display(), "file downloaded");
+                }
+                None => {
+                    if let Some(target) = dislarp_core::direct_file_download::fallback_url(&url) {
+                        crate::browser::open(target);
+                    }
+                }
+            },
             Event::Copy(item, index) => cx.dispatch(Action::CopyAttachment { item, index }),
             Event::FavoriteGif(item, index) => {
                 cx.dispatch(Action::FavoriteMessageGif { item, index });
@@ -319,23 +335,22 @@ pub fn save(item: String, index: usize, state: &AppState) -> Task<Message> {
     )
 }
 
-/// Asks where to save the web file at `url`, suggesting its own name: what
-/// the Direct File Download plugin does for a clicked allowed CDN link.
+/// Downloads the web file at `url` straight into the desktop's Downloads
+/// folder, with no Save dialog, streaming and no size cap, as Vencord's
+/// Direct File Download plugin does with Electron's downloader. On any
+/// failure `Event::Downloaded` opens the URL with the system browser/handler.
 pub fn save_link(url: String, state: &AppState) -> Task<Message> {
     if state.preview {
         return Task::none();
     }
-    let name = suggested_name(dislarp_core::direct_file_download::file_name(&url));
+    let failed_url = url.clone();
     Task::perform(
         async move {
-            rfd::AsyncFileDialog::new()
-                .set_title("Save file")
-                .set_file_name(name)
-                .save_file()
+            dislarp_core::direct_file_download::download_to_downloads(&url)
                 .await
-                .map(|file| file.path().to_owned())
+                .ok()
         },
-        move |path| Message::Image(Event::SavedLink(url, path)),
+        move |path| Message::Image(Event::Downloaded(failed_url.clone(), path)),
     )
 }
 
@@ -662,7 +677,7 @@ pub fn media_act(app: &mut App, act: MenuAct, item: String, index: usize) -> Tas
             if app.plugins.is_enabled("direct-file-download")
                 && dislarp_core::direct_file_download::is_allowed_link(&link)
             {
-                Task::batch([focus, save(item, index, app.client.state())])
+                Task::batch([focus, save_link(link.to_string(), app.client.state())])
             } else {
                 crate::browser::open(&link);
                 focus

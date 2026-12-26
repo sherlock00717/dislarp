@@ -64,6 +64,9 @@ pub struct Roster {
     pub scroll: crate::sync::Scroll,
     /// The header's toggle hid the list.
     pub hidden: bool,
+    /// BetterAnimations' Members Sidebar: the list is leaving, still shown
+    /// while its close animation runs, and hides once `Closed` arrives.
+    pub closing: bool,
     /// A collapsed theme strip expands while the pointer is over it.
     pub collapsed_open: bool,
     /// The width the list had as its edge was pressed, while it's dragged.
@@ -203,6 +206,17 @@ impl RosterMotion {
 /// The member list beside the conversation, while it shows.
 pub fn view<'a>(roster: &'a Roster, cx: Ctx<'a>) -> Element<'a, Message> {
     let list = View { s: roster, cx }.members_view();
+    // BetterAnimations' Members Sidebar module: the list opens as a drawer
+    // from its edge with the accordion's pacing (or its preset, when set),
+    // and leaves the same way before the header's toggle hides it.
+    let list = crate::rail::anim::Animator::new().reveal_gone(
+        list,
+        !roster.closing,
+        dislarp_core::better_animations::Surface::MembersSidebar,
+        (width(cx.layout, cx.look.theme), cx.look.window.height),
+        cx.look.theme.chat,
+        Message::Members(Event::Closed),
+    );
     let mut layers = stack![list];
     if let Some(motion) = roster.motion.as_ref() {
         layers = layers.push(crate::widgets::motion::timed_fade(
@@ -436,6 +450,7 @@ impl Roster {
             activity_for: (std::sync::Arc::from([]), None),
             scroll: crate::sync::Scroll::new(height),
             hidden: false,
+            closing: false,
             collapsed_open: false,
             drag: None,
             tile_spot: Default::default(),
@@ -664,6 +679,14 @@ fn keeps_decoration(presence_dot: bool, content_allowed: bool) -> bool {
     presence_dot || !content_allowed
 }
 
+/// Whether Discord's native owner crown still shows. In the list views the
+/// Staff Tag plugin replaces it with its own owner/group-owner tag, as the
+/// original removes Discord's server/group owner label before inserting its
+/// tag.
+fn shows_native_owner_crown(staff_tag: Option<&dislarp_core::staff_tag::StaffTag>) -> bool {
+    !staff_tag.is_some_and(dislarp_core::staff_tag::StaffTag::replaces_native_owner_crown)
+}
+
 /// Where a member's presence dot sits on a face `face` wide: `dot` wide
 /// (16 px stock), `out` past its corner (Discord's 4 px, at 20, 20).
 fn dot_at(face: f32, dot: Option<f32>, out: Option<f32>) -> Point {
@@ -709,6 +732,8 @@ pub enum Event {
     MotionDone(std::time::Instant),
     /// The header's toggle: hide the list, or show it.
     Toggle,
+    /// The close animation finished; hide the list now.
+    Closed,
     /// The list's edge was dragged this far from where it was pressed, let
     /// go, or double-clicked, which gives it its own width back.
     Resize(f32),
@@ -817,9 +842,35 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::Toggle => {
+            // BetterAnimations' Members Sidebar: closing plays the
+            // accordion/drawer out first; `Closed` then hides the list.
+            if app.roster.closing {
+                app.roster.closing = false;
+                return app.ask();
+            }
+            if !app.roster.hidden
+                && crate::rail::anim::Animator::new()
+                    .spec(
+                        dislarp_core::better_animations::Surface::MembersSidebar,
+                        (1.0, 1.0),
+                        iced::Color::TRANSPARENT,
+                    )
+                    .is_some()
+            {
+                app.roster.closing = true;
+                return app.ask();
+            }
             app.roster.hidden = !app.roster.hidden;
             // Hidden, the list lets its lines and pictures go.
             Task::batch([app.sync(), app.ask()])
+        }
+        Event::Closed => {
+            if app.roster.closing {
+                app.roster.closing = false;
+                app.roster.hidden = true;
+                return Task::batch([app.sync(), app.ask()]);
+            }
+            Task::none()
         }
         Event::Collapsed(open) => {
             app.roster.collapsed_open = open;
@@ -1213,6 +1264,7 @@ impl<'a> View<'a> {
                 foot.size.map_or(48.0, |(_, height)| height) + 8.0
             });
         let motion = self.active_motion();
+        let anim = crate::rail::anim::Animator::new();
         // Leaving rows hold their places while they fade, each a member's
         // pitch, and the lines under them stay that much lower.
         let held_pitch = pitch(self.cx.look.theme, themed_rows.and_then(|rows| rows.gap));
@@ -1375,12 +1427,20 @@ impl<'a> View<'a> {
                 && matches!(line, MemberLine::Member(_))
                 && motion.entering.contains(&key(id))
             {
-                crate::widgets::motion::timed_fade(
+                let faded = crate::widgets::motion::timed_fade(
                     row,
                     motion.started,
                     self.cx.look.theme.chat,
                     false,
                     None,
+                );
+                // BetterAnimations' Members Sidebar: a member who just
+                // joined slides in with the accordion's pacing.
+                anim.reveal(
+                    faded,
+                    dislarp_core::better_animations::Surface::MembersSidebar,
+                    (24.0, row_height),
+                    self.cx.look.theme.chat,
                 )
             } else {
                 row
@@ -2070,10 +2130,26 @@ impl<'a> View<'a> {
         let mut name_line = row![name_layers]
             .width(Length::Fill)
             .align_y(Alignment::Center);
-        if look.owner {
+        let staff_channel = self.s.room.as_deref().or(self.cx.state.selected.as_deref());
+        let staff_tag = staff_channel.and_then(|channel| {
+            self.cx.app.staff_tag_for(
+                &look.id,
+                channel,
+                look.bot,
+                dislarp_core::staff_tag::TagPlace::MemberList,
+            )
+        });
+        if look.owner && shows_native_owner_crown(staff_tag.as_ref()) {
             let crown = rows.and_then(|rows| rows.crown_ink).unwrap_or(CROWN);
             name_line =
                 name_line.push(Pic::square(self.cx.look.icon(Icon::Crown, 14, crown), 14.0));
+        }
+        if let Some(tag) = &staff_tag {
+            name_line = name_line.push(crate::message::staff_tag_chip(
+                self.cx,
+                tag,
+                if offline { 0.5 } else { 1.0 },
+            ));
         }
         // As Slint's `ListedMemberTile`: the face on the raised paint with
         // the avatar shape's shadow, its border over the picture, and the
@@ -2660,10 +2736,25 @@ impl<'a> View<'a> {
                 opacity,
             ));
         }
+        let staff_channel = self.s.room.as_deref().or(self.cx.state.selected.as_deref());
+        let staff_tag = staff_channel.and_then(|channel| {
+            self.cx.app.staff_tag_for(
+                &look.id,
+                channel,
+                look.bot,
+                dislarp_core::staff_tag::TagPlace::MemberList,
+            )
+        });
         if look.bot {
             name_line = name_line.push(self.cx.bot_tag(opacity));
         }
-        if look.owner {
+        if let Some(tag) = &staff_tag {
+            // Replace Discord's native owner crown, as upstream removes its
+            // server/group owner label before inserting its own tag.
+            name_line = name_line.push(crate::message::staff_tag_chip(self.cx, tag, opacity));
+        }
+        let native_owner = shows_native_owner_crown(staff_tag.as_ref());
+        if look.owner && native_owner {
             let crown_ink = themed.and_then(|rows| rows.crown_ink).unwrap_or(CROWN);
             let crown = self.cx.look.icon(Icon::Crown, 14, crown_ink);
             name_line = name_line.push(Pic::square(crown, 14.0).opacity(opacity));
@@ -3150,7 +3241,7 @@ mod tests {
 
     use super::{
         dot_at, finished_ago, keeps_decoration, policy_palette, running_for, show_nameplate,
-        takes_name_ink,
+        shows_native_owner_crown, takes_name_ink,
     };
 
     #[test]
@@ -3242,6 +3333,38 @@ mod tests {
         assert_eq!(since(25), "for 25 min");
         assert_eq!(since(130), "for 2 hr");
         assert_eq!(since(3 * 1440), "for 3 d");
+    }
+
+    #[test]
+    fn shows_native_owner_crown_yields_only_to_owner_tags() {
+        use dislarp_core::staff_tag::{Settings, TagContext, TagType, resolve};
+        let settings = Settings::default();
+        let owner = resolve(
+            &TagContext {
+                user_id: "u",
+                channel_id: Some("c"),
+                guild_owner_id: Some("u"),
+                ..TagContext::default()
+            },
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(owner.tag_type, TagType::Owner);
+        assert!(owner.replaces_native_owner_crown());
+        assert!(!shows_native_owner_crown(Some(&owner)));
+        assert!(shows_native_owner_crown(None));
+        let admin = resolve(
+            &TagContext {
+                user_id: "u",
+                channel_id: Some("c"),
+                permissions: 1 << 3,
+                ..TagContext::default()
+            },
+            &settings,
+        )
+        .unwrap();
+        assert_eq!(admin.tag_type, TagType::Admin);
+        assert!(shows_native_owner_crown(Some(&admin)));
     }
 
     #[test]

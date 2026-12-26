@@ -1969,6 +1969,7 @@ async fn publish_timeline(
                             audio: false,
                             preview: cached.flatten(),
                             description: None,
+                            fake: false,
                         }];
                     }
                     MessageType::File(content) => {
@@ -1991,6 +1992,7 @@ async fn publish_timeline(
                             video: false,
                             audio: false,
                             description: None,
+                            fake: false,
                         }];
                     }
                     MessageType::Video(content) => {
@@ -2013,6 +2015,7 @@ async fn publish_timeline(
                             video: false,
                             audio: false,
                             description: None,
+                            fake: false,
                         }];
                     }
                     MessageType::Audio(content) => {
@@ -2035,6 +2038,7 @@ async fn publish_timeline(
                             video: false,
                             audio: false,
                             description: None,
+                            fake: false,
                         }];
                     }
                     _ => text.body().clone_into(&mut message.body),

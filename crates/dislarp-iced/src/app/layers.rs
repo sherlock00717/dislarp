@@ -2,19 +2,34 @@
 //! and the subscription that hands a field's Escape on all read it, so a
 //! new dialog is one [`Layer`] and one line in [`LAYERS`].
 
-use std::{cell::Cell, time::Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
-use dislarp_core::application::Action;
+use dislarp_core::{
+    application::Action,
+    better_animations::{
+        self, Axis, Easing as BetterEasing, Phase as BetterPhase, PresetSpec, Resolved, Surface,
+        Translation,
+    },
+};
 use iced::{
-    Task,
+    Color, Element, Rectangle, Task, Transformation, Vector,
+    advanced::{Renderer as _, Shell, widget::Operation},
     keyboard::{self, key},
+    mouse,
     widget::operation,
+    window,
 };
 
 use crate::{
     app::{App, Message},
     field, mfa, picker,
-    widgets::motion,
+    widgets::{
+        At, Hooks, Inner, Renderer, Stateless, Wrap, motion,
+        reveal::{Easing as RevealEasing, Pose, RevealSpec, progress},
+    },
 };
 
 /// Something open over the window. [`LAYERS`] holds them in the order they
@@ -30,6 +45,8 @@ pub enum Layer {
     SelectMenu,
     /// An app's form, unless its select menu is open over it.
     Modal,
+    /// The Message Logger's edit-history modal.
+    History,
     Viewer,
     Switcher,
     NewDm,
@@ -75,13 +92,14 @@ pub enum Layer {
 }
 
 /// Every layer, in the order they take keys and Escape.
-const LAYERS: [Layer; 44] = [
+const LAYERS: [Layer; 45] = [
     Layer::Inbox,
     Layer::Mfa,
     Layer::ManageAccounts,
     Layer::ConfirmDelete,
     Layer::SelectMenu,
     Layer::Modal,
+    Layer::History,
     Layer::Viewer,
     Layer::Switcher,
     Layer::NewDm,
@@ -267,6 +285,378 @@ impl Layer {
     }
 }
 
+/// The preinstalled BetterAnimations easing in the kit's reveal curves.
+fn reveal_easing(easing: &BetterEasing) -> RevealEasing {
+    use crate::widgets::reveal::{BezierMode, EasingStyle};
+    use dislarp_core::better_animations::{BezierMode as BetterMode, EasingStyle as BetterStyle};
+    match easing {
+        BetterEasing::Linear => RevealEasing::Linear,
+        BetterEasing::Ease => RevealEasing::Ease,
+        BetterEasing::Back { overshoot } => RevealEasing::Back {
+            overshoot: *overshoot,
+        },
+        BetterEasing::Elastic { amplitude, period } => RevealEasing::Elastic {
+            amplitude: *amplitude,
+            period: *period,
+        },
+        BetterEasing::Steps { amount } => RevealEasing::Steps { amount: *amount },
+        BetterEasing::Bezier { mode, style } => RevealEasing::Bezier {
+            mode: match mode {
+                BetterMode::In => BezierMode::In,
+                BetterMode::Out => BezierMode::Out,
+                BetterMode::InOut => BezierMode::InOut,
+            },
+            style: match style {
+                BetterStyle::Sine => EasingStyle::Sine,
+                BetterStyle::Quad => EasingStyle::Quad,
+                BetterStyle::Cubic => EasingStyle::Cubic,
+                BetterStyle::Quart => EasingStyle::Quart,
+                BetterStyle::Quint => EasingStyle::Quint,
+                BetterStyle::Circ => EasingStyle::Circ,
+                BetterStyle::Expo => EasingStyle::Expo,
+                BetterStyle::Bounce => EasingStyle::Bounce,
+            },
+        },
+    }
+}
+
+fn translation_offset(translation: Translation, enter: bool) -> Vector {
+    let pick = |from: f32, to: f32| if enter { from } else { to };
+    match translation {
+        Translation::Pixels { axis, from, to } => {
+            let value = pick(from, to);
+            match axis {
+                Axis::X => Vector::new(value, 0.0),
+                Axis::Y => Vector::new(0.0, value),
+                Axis::Z => Vector::ZERO,
+            }
+        }
+        Translation::Percent {
+            axis,
+            from_percent,
+            to_percent,
+        } => {
+            let value = pick(from_percent, to_percent) / 100.0 * 80.0;
+            match axis {
+                Axis::X => Vector::new(value, 0.0),
+                Axis::Y => Vector::new(0.0, value),
+                Axis::Z => Vector::ZERO,
+            }
+        }
+        Translation::Point { .. } => Vector::ZERO,
+        Translation::Edge {
+            axis,
+            from_sign,
+            to_sign,
+            overshoot_px,
+        } => {
+            let sign = pick(from_sign, to_sign);
+            let value = sign * (overshoot_px.max(0.0) + 28.0);
+            match axis {
+                Axis::X => Vector::new(value, 0.0),
+                Axis::Y => Vector::new(0.0, value),
+                Axis::Z => Vector::ZERO,
+            }
+        }
+    }
+}
+
+/// The start (enter) or end (exit) reveal pose for one resolved preset.
+fn preset_pose(spec: &PresetSpec, phase: BetterPhase) -> Pose {
+    use dislarp_core::better_animations::BackdropEffect;
+    let enter = phase == BetterPhase::Enter;
+    let pick = |pair: Option<(f32, f32)>, fallback: f32| match pair {
+        Some((from, to)) => {
+            if enter {
+                from
+            } else {
+                to
+            }
+        }
+        None => fallback,
+    };
+    let mut pose = Pose {
+        offset: spec.translate.map_or(Vector::ZERO, |translation| {
+            translation_offset(translation, enter)
+        }),
+        scale: pick(spec.scale, 1.0),
+        opacity: pick(spec.opacity, 1.0),
+        blur: pick(spec.blur_px, 0.0),
+    };
+    if let Some(backdrop) = spec.backdrop {
+        match backdrop {
+            BackdropEffect::Solid {
+                from_alpha,
+                to_alpha,
+                ..
+            } => {
+                let alpha = if enter { from_alpha } else { to_alpha };
+                pose.opacity *= (alpha / 0.7).clamp(0.0, 1.0);
+            }
+            BackdropEffect::Blur { from_px, to_px } => {
+                pose.blur = pose.blur.max(if enter { from_px } else { to_px });
+            }
+            BackdropEffect::Grayscale { from, to } => {
+                let amount = if enter { from } else { to };
+                pose.opacity *= (1.0 - amount).clamp(0.0, 1.0);
+            }
+        }
+    }
+    if spec.clip.is_some() && spec.opacity.is_none() && spec.scale.is_none() {
+        pose.opacity = 0.0;
+    }
+    if spec.rotation.is_some() && spec.scale.is_none() {
+        pose.scale *= 0.96;
+    }
+    pose
+}
+
+fn reveal_from_resolved(
+    enter: Option<&Resolved>,
+    exit: Option<&Resolved>,
+    fallback: RevealSpec,
+) -> RevealSpec {
+    let mut spec = fallback;
+    if let Some(resolved) = enter {
+        spec.enter = preset_pose(&resolved.spec, BetterPhase::Enter);
+        spec.enter_duration = Duration::from_millis(u64::from(resolved.config.duration));
+        spec.enter_easing = reveal_easing(&resolved.config.easing);
+    }
+    if let Some(resolved) = exit {
+        spec.exit = preset_pose(&resolved.spec, BetterPhase::Exit);
+        spec.exit_duration = Duration::from_millis(u64::from(resolved.config.duration));
+        spec.exit_easing = reveal_easing(&resolved.config.easing);
+    }
+    spec.delay = Duration::ZERO;
+    spec.stagger = Duration::ZERO;
+    spec.order = 0;
+    spec
+}
+
+/// The reveal spec for one BetterAnimations surface, when the plugin is
+/// on, the surface's module is enabled, and motion is allowed.
+pub(crate) fn surface_spec(surface: Surface, reduced: bool, ground: Color) -> Option<RevealSpec> {
+    if reduced || !better_animations::enabled() {
+        return None;
+    }
+    let settings = better_animations::settings();
+    let enter = better_animations::resolve(&settings, surface, BetterPhase::Enter);
+    let exit = better_animations::resolve(&settings, surface, BetterPhase::Exit);
+    if enter.is_none() && exit.is_none() {
+        return None;
+    }
+    let mut spec = reveal_from_resolved(
+        enter.as_ref(),
+        exit.as_ref(),
+        RevealSpec::new().ground(ground),
+    );
+    spec.ground = ground;
+    Some(spec)
+}
+
+/// A modal dialog's reveal: the Modals preset drives its transform and
+/// pacing, while the Backdrop preset contributes the scrim's fade/blur.
+pub(crate) fn dialog_spec(reduced: bool, ground: Color) -> Option<RevealSpec> {
+    let content = surface_spec(Surface::Modals, reduced, ground);
+    let backdrop = surface_spec(Surface::Backdrop, reduced, ground);
+    match (content, backdrop) {
+        (None, None) => None,
+        (Some(spec), None) => Some(spec),
+        (None, Some(spec)) => Some(spec),
+        (Some(mut spec), Some(backdrop)) => {
+            spec.enter.opacity = backdrop.enter.opacity;
+            spec.exit.opacity = backdrop.exit.opacity;
+            spec.enter.blur = spec.enter.blur.max(backdrop.enter.blur);
+            spec.exit.blur = spec.exit.blur.max(backdrop.exit.blur);
+            Some(spec)
+        }
+    }
+}
+
+/// The local reveal a popup's layer uses: its clock is kept by [`Opening`]
+/// rather than the widget tree, so its place in the stack can change.
+struct LayerReveal<'a, M> {
+    start: &'a Cell<Option<Instant>>,
+    closing: bool,
+    spec: RevealSpec,
+    gone: Option<M>,
+}
+
+impl<M> LayerReveal<'_, M> {
+    fn pose_at(&self, now: Instant) -> (f32, Pose) {
+        let start = *self.start.get().get_or_insert(now);
+        self.start.set(Some(start));
+        let elapsed = now.saturating_duration_since(start);
+        let delay = self.spec.delay_for();
+        let (from, to, duration, easing, pose) = if self.closing {
+            (
+                1.0,
+                0.0,
+                self.spec.exit_duration,
+                self.spec.exit_easing,
+                self.spec.exit,
+            )
+        } else {
+            (
+                0.0,
+                1.0,
+                self.spec.enter_duration,
+                self.spec.enter_easing,
+                self.spec.enter,
+            )
+        };
+        let openness = if elapsed < delay {
+            from
+        } else {
+            progress(from, to, duration, easing, elapsed - delay)
+        };
+        (openness, pose.at(openness))
+    }
+}
+
+fn layer_transformation(bounds: Rectangle, pose: Pose) -> Transformation {
+    let centre = bounds.center();
+    Transformation::translate(pose.offset.x, pose.offset.y)
+        * Transformation::translate(centre.x, centre.y)
+        * Transformation::scale(pose.scale)
+        * Transformation::translate(-centre.x, -centre.y)
+}
+
+fn layer_reveal<'a, M: Clone + 'a>(
+    layer: impl Into<Element<'a, M>>,
+    start: &'a Cell<Option<Instant>>,
+    closing: bool,
+    spec: RevealSpec,
+    gone: Option<M>,
+) -> Element<'a, M> {
+    Wrap::new(
+        layer,
+        LayerReveal {
+            start,
+            closing,
+            spec,
+            gone,
+        },
+    )
+    .into()
+}
+
+impl<M: Clone> Hooks<M> for LayerReveal<'_, M> {
+    type State = Stateless;
+
+    fn update(
+        &mut self,
+        _state: &mut Stateless,
+        event: &iced::Event,
+        _at: At,
+        shell: &mut Shell<'_, M>,
+        child: &mut Inner<'_, '_, M>,
+    ) {
+        let now = match event {
+            iced::Event::Window(window::Event::RedrawRequested(now)) => *now,
+            _ => Instant::now(),
+        };
+        let start = *self.start.get().get_or_insert(now);
+        self.start.set(Some(start));
+        let elapsed = now.saturating_duration_since(start);
+        let total = self
+            .spec
+            .delay_for()
+            .saturating_add(self.spec.duration_for(!self.closing));
+        if elapsed < total {
+            shell.request_redraw();
+        } else if self.closing
+            && let Some(gone) = &self.gone
+        {
+            shell.publish(gone.clone());
+        }
+        if !self.closing {
+            child.update(shell);
+        }
+    }
+
+    fn interaction(
+        &self,
+        _state: &Stateless,
+        _at: At,
+        child: mouse::Interaction,
+    ) -> mouse::Interaction {
+        if self.closing {
+            mouse::Interaction::None
+        } else {
+            child
+        }
+    }
+
+    fn overlays(&self) -> bool {
+        !self.closing
+    }
+
+    fn operate(
+        &mut self,
+        _state: &mut Stateless,
+        operation: &mut dyn Operation,
+        child: &mut dyn FnMut(&mut dyn Operation),
+    ) {
+        if !self.closing {
+            child(operation);
+        }
+    }
+
+    fn draw(
+        &self,
+        _state: &Stateless,
+        renderer: &mut Renderer,
+        at: At,
+        child: &mut dyn FnMut(&mut Renderer),
+    ) {
+        let (openness, pose) = self.pose_at(Instant::now());
+        if openness <= 0.0 {
+            return;
+        }
+        if pose.is_shown() {
+            child(renderer);
+            return;
+        }
+        let transform = layer_transformation(at.child, pose);
+        renderer.with_transformation(transform, |renderer| child(renderer));
+        let veil = pose.veil();
+        if veil > 0.0 && self.spec.ground.a > 0.0 {
+            let moved = at.child * transform;
+            motion::cover(renderer, moved, at.viewport, self.spec.ground, veil);
+        }
+    }
+}
+
+/// Which BetterAnimations surface a popup's layer follows.
+impl Popup {
+    fn surface(self) -> Surface {
+        match self {
+            Popup::FullProfile => Surface::Layers,
+            Popup::Layer(layer) => match layer {
+                Layer::Settings | Layer::ServerSettings | Layer::ChannelSettings => {
+                    Surface::Settings
+                }
+                Layer::HeaderPopover
+                | Layer::ProfileEditor
+                | Layer::ServerCard
+                | Layer::ExpressionCard
+                | Layer::TagCard
+                | Layer::Card
+                | Layer::RoleCard => Surface::Popouts,
+                _ => Surface::Modals,
+            },
+        }
+    }
+}
+
+fn popup_spec(popup: Popup, reduced: bool, ground: Color) -> Option<RevealSpec> {
+    match popup.surface() {
+        Surface::Modals => dialog_spec(reduced, ground),
+        surface => surface_spec(surface, reduced, ground),
+    }
+}
+
 impl App {
     /// Whether `layer` is open now.
     fn is_open(&self, layer: Layer) -> bool {
@@ -275,9 +665,13 @@ impl App {
             Layer::Inbox => self.inbox.is_some(),
             Layer::Mfa => self.client.app.mfa_prompt().is_some(),
             Layer::ManageAccounts => state.manage_accounts.is_some(),
-            Layer::ConfirmDelete => state.confirm_delete.is_some(),
+            Layer::ConfirmDelete => state
+                .confirm_delete
+                .as_deref()
+                .is_some_and(|item| !crate::dialogs::delete_closing_for(Some(item))),
             Layer::SelectMenu => state.select_menu.is_some(),
             Layer::Modal => state.interaction_modal.is_some() && state.select_menu.is_none(),
+            Layer::History => self.history.is_open(),
             Layer::Viewer => self.viewer.is_open(state) && self.win.menu.is_none(),
             Layer::Switcher => state.switcher.is_some(),
             Layer::NewDm => state.new_dm.is_some(),
@@ -295,11 +689,18 @@ impl App {
             Layer::ChannelSettings => self.channel_screen.is_open(),
             Layer::Forwarding => state.forwarding.is_some(),
             Layer::SwitchVoice => state.switch_voice.is_some(),
-            Layer::PersonDialog => state.person_dialog.is_some(),
+            Layer::PersonDialog => state.person_dialog.is_some() && self.person.closing.is_none(),
             Layer::Reactions => state.reactions.is_some(),
             Layer::AddFriend => state.add_friend.is_some(),
-            Layer::Leaving => self.leaving.is_some(),
-            Layer::Menu => self.win.menu.is_some(),
+            Layer::Leaving => self
+                .leaving
+                .as_deref()
+                .is_some_and(|link| !crate::dialogs::leaving_closing_for(Some(link))),
+            Layer::Menu => self
+                .win
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.leaving.is_none()),
             Layer::CallPopup => self.call.popup.is_some() || self.call.share_listing.is_some(),
             Layer::ClipFull => self.playback.clip_full,
             Layer::FullCall => crate::call::stage::full_shown(self),
@@ -435,11 +836,28 @@ impl App {
     ) -> iced::Element<'a, Message> {
         let bit = popup.bit();
         let style = self.theme.motion();
+        let reduced = self.layout.reduced_motion();
+        let better = popup_spec(popup, reduced, self.theme.chat);
+        // These two reveal and finish closing in their own views, so an
+        // outer reveal would animate them twice.
+        if matches!(popup, Popup::Layer(Layer::PersonDialog | Layer::Leaving)) && better.is_some() {
+            return layer;
+        }
         match self.opening.moving.iter().find(|each| each.bit == bit) {
-            Some(moving) if moving.closing => {
-                motion::leave(layer, &moving.start, Message::PopupGone(popup), style)
-            }
-            Some(moving) => motion::motion(layer, &moving.start, style),
+            Some(moving) if moving.closing => match better {
+                Some(spec) => layer_reveal(
+                    layer,
+                    &moving.start,
+                    true,
+                    spec,
+                    Some(Message::PopupGone(popup)),
+                ),
+                None => motion::leave(layer, &moving.start, Message::PopupGone(popup), style),
+            },
+            Some(moving) => match better {
+                Some(spec) => layer_reveal(layer, &moving.start, false, spec, None),
+                None => motion::motion(layer, &moving.start, style),
+            },
             None => layer,
         }
     }
@@ -612,6 +1030,10 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 self.modal.update(crate::bot_modal::Event::Close, &mut cx)
             }
+            Layer::History => {
+                self.history.item = None;
+                Task::none()
+            }
             Layer::NewDm => self.switcher_event(crate::switcher::Event::CloseNewDm),
             // The picker over a poll or the status editor goes first.
             Layer::Poll | Layer::StatusEditor if self.win.picker.is_open() => {
@@ -643,10 +1065,7 @@ impl App {
             }
             Layer::Leaving => crate::dialogs::leave(self, false),
             Layer::Boosts => crate::sidebar::update(self, crate::sidebar::Event::Boosts(false)),
-            Layer::Menu => {
-                self.win.menu = None;
-                crate::composer::refocus(self)
-            }
+            Layer::Menu => crate::menus::update(self, crate::menus::Event::Close),
             // A setting's choices beside the share menu go first, as a
             // menu's submenu does.
             Layer::CallPopup if crate::call::popups::share::close_side(self) => Task::none(),
@@ -702,11 +1121,187 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dislarp_core::better_animations::{AnimationConfig, Settings};
+    use iced::{Point, Size};
+
+    struct Saved {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        enabled: bool,
+        settings: Settings,
+    }
+
+    fn save() -> Saved {
+        let lock = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let enabled = better_animations::enabled();
+        let settings = better_animations::settings();
+        better_animations::set_enabled(false);
+        better_animations::set(Settings::default());
+        Saved {
+            _lock: lock,
+            enabled,
+            settings,
+        }
+    }
+
+    impl Drop for Saved {
+        fn drop(&mut self) {
+            better_animations::set_enabled(self.enabled);
+            better_animations::set(self.settings.clone());
+        }
+    }
 
     #[test]
     fn every_layer_is_listed_once() {
         for (at, layer) in LAYERS.iter().enumerate() {
             assert!(!LAYERS[at + 1..].contains(layer), "{layer:?} twice");
         }
+    }
+
+    #[test]
+    fn better_animations_wires_menu_and_dialog_reveals_and_falls_back() {
+        let _saved = save();
+        assert!(
+            surface_spec(Surface::ContextMenu, false, Color::BLACK).is_none(),
+            "plugin off has no BetterAnimations reveal"
+        );
+        assert!(dialog_spec(false, Color::BLACK).is_none());
+
+        better_animations::set_enabled(true);
+        let mut settings = Settings::default();
+        settings.set_config(
+            Surface::ContextMenu,
+            BetterPhase::Enter,
+            AnimationConfig {
+                duration: 137,
+                easing: BetterEasing::Linear,
+                ..Default::default()
+            },
+        );
+        settings.set_config(
+            Surface::ContextMenu,
+            BetterPhase::Exit,
+            AnimationConfig {
+                duration: 246,
+                easing: BetterEasing::Back { overshoot: 2.0 },
+                ..Default::default()
+            },
+        );
+        settings.set_config(
+            Surface::Modals,
+            BetterPhase::Enter,
+            AnimationConfig {
+                duration: 321,
+                easing: BetterEasing::Linear,
+                ..Default::default()
+            },
+        );
+        settings.set_config(
+            Surface::Modals,
+            BetterPhase::Exit,
+            AnimationConfig {
+                duration: 432,
+                easing: BetterEasing::Linear,
+                ..Default::default()
+            },
+        );
+        better_animations::set(settings);
+
+        let menu = surface_spec(Surface::ContextMenu, false, Color::BLACK).expect("menu reveal");
+        assert_eq!(menu.enter_duration, Duration::from_millis(137));
+        assert_eq!(menu.exit_duration, Duration::from_millis(246));
+        assert_eq!(menu.enter_easing, RevealEasing::Linear);
+        assert_eq!(menu.exit_easing, RevealEasing::Back { overshoot: 2.0 });
+        assert_eq!(menu.enter.opacity, 0.0);
+        assert!(menu.enter.scale < 1.0, "scale preset enters smaller");
+        assert!(menu.exit.scale < 1.0, "scale preset leaves smaller");
+        assert!(menu.exit.opacity == 0.0);
+        assert_eq!(menu.ground, Color::BLACK);
+
+        let dialog = dialog_spec(false, Color::BLACK).expect("dialog reveal");
+        assert_eq!(dialog.enter_duration, Duration::from_millis(321));
+        assert_eq!(dialog.exit_duration, Duration::from_millis(432));
+        assert_eq!(dialog.enter_easing, RevealEasing::Linear);
+        assert!(dialog.enter.opacity == 0.0, "backdrop starts clear");
+        assert!(dialog.exit.opacity == 0.0, "backdrop leaves clear");
+
+        assert!(
+            surface_spec(Surface::ContextMenu, true, Color::BLACK).is_none(),
+            "reduced motion is instant"
+        );
+        assert!(dialog_spec(true, Color::BLACK).is_none());
+
+        let mut disabled = better_animations::settings();
+        disabled
+            .modules
+            .get_mut(&Surface::ContextMenu)
+            .expect("menu module")
+            .enabled = false;
+        better_animations::set(disabled);
+        assert!(
+            surface_spec(Surface::ContextMenu, false, Color::BLACK).is_none(),
+            "a disabled module falls back"
+        );
+        assert!(
+            dialog_spec(false, Color::BLACK).is_some(),
+            "other surfaces stay wired"
+        );
+    }
+
+    #[test]
+    fn layer_reveal_closing_takes_no_input_and_eases_to_its_exit_pose() {
+        let spec = RevealSpec::new()
+            .duration(Duration::from_millis(100))
+            .easing(RevealEasing::Linear)
+            .pose(Pose::translated(10.0, 0.0));
+        let at = At {
+            bounds: Rectangle::new(Point::ORIGIN, Size::new(100.0, 100.0)),
+            child: Rectangle::new(Point::ORIGIN, Size::new(100.0, 100.0)),
+            cursor: mouse::Cursor::Unavailable,
+            viewport: Rectangle::new(Point::ORIGIN, Size::new(100.0, 100.0)),
+        };
+        let start = Cell::new(None);
+        let t0 = Instant::now();
+        {
+            let opening: LayerReveal<'_, ()> = LayerReveal {
+                start: &start,
+                closing: false,
+                spec,
+                gone: None,
+            };
+            assert_eq!(
+                opening.interaction(&Stateless, at, mouse::Interaction::Pointer),
+                mouse::Interaction::Pointer
+            );
+            assert!(opening.overlays());
+            let (open, pose) = opening.pose_at(t0);
+            assert_eq!(open, 0.0);
+            assert_eq!(pose.offset.x, 10.0);
+            let (open, pose) = opening.pose_at(t0 + Duration::from_millis(50));
+            assert!((open - 0.5).abs() < 1e-4);
+            assert!((pose.offset.x - 5.0).abs() < 1e-4);
+        }
+        start.set(None);
+        let closing: LayerReveal<'_, u8> = LayerReveal {
+            start: &start,
+            closing: true,
+            spec,
+            gone: Some(1),
+        };
+        assert_eq!(
+            closing.interaction(&Stateless, at, mouse::Interaction::Pointer),
+            mouse::Interaction::None
+        );
+        assert!(!closing.overlays());
+        let (open, pose) = closing.pose_at(t0);
+        assert_eq!(open, 1.0);
+        assert_eq!(pose.offset.x, 0.0);
+        let (open, pose) = closing.pose_at(t0 + Duration::from_millis(50));
+        assert!((open - 0.5).abs() < 1e-4);
+        assert!((pose.offset.x - 5.0).abs() < 1e-4);
+        let (open, pose) = closing.pose_at(t0 + Duration::from_millis(100));
+        assert_eq!(open, 0.0);
+        assert_eq!(pose.offset.x, 10.0);
     }
 }

@@ -19,6 +19,7 @@ fn videos_play_in_the_open_room_until_it_closes() {
         audio: name.ends_with(".wav"),
         url: None,
         description: None,
+        fake: false,
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -222,6 +223,7 @@ fn the_viewer_steps_through_a_messages_images() {
         audio: false,
         url: None,
         description: None,
+        fake: false,
     };
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -305,6 +307,7 @@ fn a_picture_with_an_address_is_copied_to_the_clipboard() {
         audio: false,
         url: url.map(Into::into),
         description: None,
+        fake: false,
     };
     app.apply(Event::Timeline {
         room: "dm".into(),

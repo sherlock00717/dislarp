@@ -189,7 +189,10 @@ fn browse_row<'a>(ctx: crate::ctx::Ctx<'a>, channel: &'a BrowsedChannel) -> Elem
         BrowsedKind::Announcement => Icon::Announcement,
         BrowsedKind::Category | BrowsedKind::Text => Icon::Hash,
     };
-    let shown = dislarp_core::chat_names::display(&channel.name);
+    let shown = dislarp_core::chat_names::display_channel(
+        &channel.name,
+        matches!(channel.kind, BrowsedKind::Voice),
+    );
     let mut words = column![
         elide(shown)
             .size(15)

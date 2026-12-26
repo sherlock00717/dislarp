@@ -184,7 +184,8 @@ pub fn shown(searching: &Searching, state: &AppState, history: &[String]) -> Opt
                 .map(|place| match place {
                     dislarp_core::application::Place::Room(room) => Row::Jump {
                         id: room.id.clone(),
-                        name: dislarp_core::chat_names::display(&room.name).into_owned(),
+                        name: dislarp_core::chat_names::display_for_room(room, &room.name)
+                            .into_owned(),
                         detail: if room.direct {
                             "Direct message".to_owned()
                         } else {
@@ -468,7 +469,7 @@ pub(crate) fn channels(
                 crate::search::in_channel(&room.name, room.parent.is_some()),
                 Face::Channel {
                     icon: crate::sidebar::room_icon(room),
-                    name: dislarp_core::chat_names::display(&room.name).into_owned(),
+                    name: dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
                 },
             )
         })

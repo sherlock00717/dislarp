@@ -369,7 +369,8 @@ impl Staged {
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| {
                 ["png", "jpg", "jpeg", "gif", "webp"].contains(&extension.to_lowercase().as_str())
-            });
+            })
+            || (crate::extra_images::enabled() && crate::extra_images::is_extra_image(&name));
         Ok(Self {
             path,
             name,
@@ -671,6 +672,8 @@ pub enum Permission {
     ManageMessages,
     /// Post polls, besides sending messages.
     SendPolls,
+    /// Send voice messages, besides attaching files.
+    SendVoiceMessages,
     /// Manage threads and forum posts, and give posts a forum's moderated
     /// tags.
     ManageThreads,
@@ -1475,6 +1478,8 @@ pub struct CustomEmoji {
     pub usable: bool,
     /// The address of its picture; see [`DiscordCommand::Pictures`].
     pub picture: String,
+    /// A FakeNitro-transformed emoji from a media link; its popout says so.
+    pub fake: bool,
 }
 
 /// A message a search found, and the room it's in.
@@ -1994,6 +1999,8 @@ pub struct Attachment {
     pub url: Option<Arc<str>>,
     /// Its alt text, which a screen reader reads in place of the picture.
     pub description: Option<String>,
+    /// A FakeNitro-received sticker link, whose popout says so.
+    pub fake: bool,
 }
 
 /// What [`Command::Video`] tells the video playing.
@@ -2243,6 +2250,10 @@ pub struct ChatMessage {
     pub id: String,
     /// The timeline item that actions apply to: `e:` event ID or `t:` transaction ID.
     pub item: String,
+    /// The Discord channel or thread this message belongs to, by room id;
+    /// none when unknown, as for Matrix messages. Contributes the channel
+    /// context for plugins such as Staff Tag even in an aside lane.
+    pub channel_id: Option<String>,
     /// The Discord app that owns interactive components, when one is known.
     pub application_id: Option<String>,
     /// The Discord interaction it answers, by its id.
@@ -2525,14 +2536,15 @@ pub enum Command {
         files: Vec<OutgoingFile>,
     },
     /// Send a voice message in `room`: the encoded Ogg/Opus recording, its
-    /// length in milliseconds, its waveform preview and whether it notifies
-    /// nobody. Discord only.
+    /// length in milliseconds, its waveform preview, whether it notifies
+    /// nobody and the item it replies to, if any. Discord only.
     SendVoice {
         room: String,
         ogg: Vec<u8>,
         duration_ms: u64,
         waveform: Vec<u8>,
         silent: bool,
+        reply: Option<String>,
     },
     Edit {
         room: String,
@@ -2748,6 +2760,9 @@ pub struct Gif {
     pub gif_src: String,
     pub width: u32,
     pub height: u32,
+    /// A still or short preview to show until `src` plays, as the provider
+    /// offers it (the original's `DiscordGif.preview`); empty when none came.
+    pub preview: String,
 }
 
 /// A trending search term in the GIF picker, with a GIF of it.
@@ -3212,6 +3227,9 @@ pub enum DiscordCommand {
         room: String,
         item: String,
     },
+    /// The Message Logger changed (a message's history was cleared or its
+    /// deleted highlight toggled): redraw the open channel's rows.
+    RefreshLogger,
     /// The GIF picker's home: trending terms with a GIF each, and a GIF for
     /// "Trending GIFs"; [`Event::GifCategories`] follows.
     GifCategories,
@@ -3271,6 +3289,20 @@ pub enum DiscordCommand {
         id: String,
         reply: Option<String>,
         quiet_reply: bool,
+    },
+    /// FakeNitro's animated sticker upload: download the APNG at `url`,
+    /// convert it to a GIF at the configured sticker size, and send it in
+    /// `room` as a `.gif` attachment named for `sticker_id`, as upstream's
+    /// preSend does for an animated sticker without Nitro. `upload_limit`
+    /// is the room's attachment size limit; `name` is kept for logging.
+    FakeNitroStickerUpload {
+        room: String,
+        sticker_id: String,
+        name: String,
+        url: String,
+        reply: Option<String>,
+        quiet_reply: bool,
+        upload_limit: u64,
     },
     /// The members of a Discord role in the room's server, as far as they're known;
     /// [`Event::RoleMembers`] follows.
@@ -3369,6 +3401,10 @@ pub enum DiscordCommand {
     /// from the server the query asks for: Discord's Mentions inbox;
     /// [`Event::RecentMentions`] follows.
     RecentMentions(MentionsQuery),
+    /// Delete one recent mention record, by message id, as the Clear button
+    /// in Discord's Mentions inbox does: `DELETE /users/@me/mentions/{id}`.
+    /// [`Event::RecentMentionDeleted`] follows.
+    DeleteRecentMention(String),
     /// A page of a Discord server channel's threads, by its room id, as its
     /// list of threads or forum shows them: the archived ones from the
     /// `offset`th, or with a `query`, those of any kind whose name it finds;
@@ -4936,6 +4972,12 @@ pub enum Event {
         query: MentionsQuery,
         result: Result<Vec<(String, ChatMessage)>, String>,
     },
+    /// [`DiscordCommand::DeleteRecentMention`]'s result for `message_id`,
+    /// or why Discord didn't clear it.
+    RecentMentionDeleted {
+        message_id: String,
+        result: Result<(), String>,
+    },
     /// [`DiscordCommand::StartThread`]'s thread, by room id, in the channel
     /// `room`, or why it didn't start.
     ThreadStarted {
@@ -6008,6 +6050,17 @@ enum Wake {
     Matrix(crate::matrix_chat::Wake),
     #[cfg(feature = "discord")]
     Discord(crate::discord_text::Wake),
+    /// A FakeNitro APNG sticker finished downloading and converting.
+    StickerUpload(Option<StickerUploadDone>),
+}
+
+/// The outcome of converting one FakeNitro APNG sticker into a staged GIF.
+struct StickerUploadDone {
+    room: String,
+    name: String,
+    reply: Option<String>,
+    quiet_reply: bool,
+    result: Result<PathBuf, String>,
 }
 
 pub async fn run(
@@ -6086,6 +6139,13 @@ pub async fn run(
         storage: "The Discord token is stored in the OS credential store.",
     });
 
+    // FakeNitro's APNG stickers convert off the actor loop and come back here
+    // to be sent as `.gif` attachments.
+    #[cfg(feature = "discord")]
+    let (sticker_uploads, mut sticker_upload_done) =
+        tokio::sync::mpsc::unbounded_channel::<StickerUploadDone>();
+    #[cfg(not(feature = "discord"))]
+    let (_, mut sticker_upload_done) = tokio::sync::mpsc::unbounded_channel::<StickerUploadDone>();
     // The actor waits on network events rather than polling the account or the UI.
     loop {
         #[cfg(feature = "matrix")]
@@ -6110,6 +6170,7 @@ pub async fn run(
                 changed = voice.states.changed(), if voice.states.has_changed().is_ok() => Wake::Voice(changed.is_ok()),
                 wake = matrix_wake => wake,
                 wake = discord_wake => wake,
+                upload = sticker_upload_done.recv() => Wake::StickerUpload(upload),
             }
         };
         match wake {
@@ -6216,6 +6277,57 @@ pub async fn run(
                         }
                         send_discord_accounts(&events);
                     }
+                    Command::Discord(DiscordCommand::FakeNitroStickerUpload {
+                        room,
+                        sticker_id,
+                        name,
+                        url,
+                        reply,
+                        quiet_reply,
+                        upload_limit,
+                    }) => {
+                        if discord.is_none() {
+                            let error = discord_error
+                                .as_deref()
+                                .unwrap_or(crate::discord_text::NOT_LINKED);
+                            let _ = events.send(Event::Error(error.to_owned()));
+                        } else {
+                            let done = sticker_uploads.clone();
+                            tokio::spawn(async move {
+                                let result = match crate::plugins::fake_nitro::fetch_sticker_apng(
+                                    &url,
+                                    crate::plugins::fake_nitro::MAX_STICKER_APNG_BYTES,
+                                )
+                                .await
+                                {
+                                    Ok(apng) => {
+                                        let resolution = crate::plugins::fake_nitro::sticker_size();
+                                        tokio::task::spawn_blocking(move || {
+                                            crate::plugins::fake_nitro::stage_sticker_gif(
+                                                &apng,
+                                                &sticker_id,
+                                                resolution,
+                                                upload_limit,
+                                            )
+                                        })
+                                        .await
+                                        .map_err(|error| {
+                                            format!("Could not prepare the sticker: {error}")
+                                        })
+                                        .and_then(|staged| staged.map(|staged| staged.path))
+                                    }
+                                    Err(error) => Err(error),
+                                };
+                                let _ = done.send(StickerUploadDone {
+                                    room,
+                                    name,
+                                    reply,
+                                    quiet_reply,
+                                    result,
+                                });
+                            });
+                        }
+                    }
                     command => match discord.as_mut() {
                         Some(discord) => discord.command(command, &events),
                         None => crate::discord_text::without(
@@ -6281,6 +6393,41 @@ pub async fn run(
                 if changed {
                     let _ = events.send(Event::Voice(voice.states.borrow_and_update().clone()));
                 }
+            }
+            Wake::StickerUpload(done) => {
+                #[cfg(feature = "discord")]
+                if let Some(done) = done {
+                    match done.result {
+                        Ok(path) => {
+                            if let Some(discord) = discord.as_mut() {
+                                discord.command(
+                                    Command::Send {
+                                        room: done.room,
+                                        body: String::new(),
+                                        reply: done.reply,
+                                        options: SendOptions {
+                                            quiet_reply: done.quiet_reply,
+                                            silent: false,
+                                        },
+                                        files: vec![OutgoingFile {
+                                            path,
+                                            spoiler: false,
+                                        }],
+                                    },
+                                    &events,
+                                );
+                            }
+                        }
+                        // Upstream logs a failed conversion and cancels with no modal.
+                        Err(error) => tracing::warn!(
+                            %error,
+                            sticker = %done.name,
+                            "could not convert the FakeNitro APNG sticker"
+                        ),
+                    }
+                }
+                #[cfg(not(feature = "discord"))]
+                let _ = done;
             }
             #[cfg(feature = "matrix")]
             Wake::Matrix(wake) => matrix.handle(wake, &voice, &events).await,
@@ -6709,6 +6856,7 @@ mod tests {
             id: id.into(),
             animated,
             picture: String::new(),
+            fake: false,
         };
         let usable = [
             emoji("pog", "5", false),
@@ -6732,6 +6880,7 @@ mod tests {
             id: id.into(),
             animated,
             picture: String::new(),
+            fake: false,
         };
         let usable = [emoji("pog", "5", false)];
         let text = "hi <:pog:5> <:ext:99> <a:ext2:100> plain";

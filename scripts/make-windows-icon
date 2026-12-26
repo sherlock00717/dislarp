@@ -1,19 +1,45 @@
 #!/usr/bin/env bash
 # Draws assets/icons/app/dislarp.ico from assets/icons/app/icon.svg, at each size
 # Windows asks for, from 16 px in the title bar to 256 px in Explorer.
-# The 16 px frame uses the simplified cat face, which stays readable at that size.
+# The 16 px frame uses the simplified mark, which stays readable at that size.
+# The 256 px frame goes in as PNG (Windows' toasts take the PNG bytes, and an
+# ICO may carry its 256 px frame that way); ImageMagick writes it as a DIB.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-sizes=(16 20 24 32 40 48 64 256)
+sizes=(16 20 24 32 40 48 64 128 256)
 pictures=()
 for size in "${sizes[@]}"; do
     source=assets/icons/app/icon.svg
     if [ "$size" -le 16 ]; then
-        source=assets/branding/variants/neon-synthwave/simplified.svg
+        source=assets/icons/app/simplified.svg
     fi
     magick -background none -density 1200 "$source" -resize "${size}x${size}" "PNG32:$work/$size.png"
     pictures+=("$work/$size.png")
 done
 magick "${pictures[@]}" assets/icons/app/dislarp.ico
+python3 - "$work" assets/icons/app/dislarp.ico <<'PY'
+import struct, sys
+work, path = sys.argv[1], sys.argv[2]
+png = open(f"{work}/256.png", "rb").read()
+data = open(path, "rb").read()
+count = struct.unpack_from("<H", data, 4)[0]
+entries = []
+for i in range(count):
+    entry = bytearray(data[6 + i * 16:6 + (i + 1) * 16])
+    size, start = struct.unpack_from("<II", entry, 8)
+    entries.append((entry, size, start, data[start:start + size]))
+out = bytearray(struct.pack("<HHH", 0, 1, count))
+offset = 6 + 16 * count
+payload = bytearray()
+for entry, size, start, frame in entries:
+    if entry[0] == 0:  # width 0 is 256 px
+        frame = png
+        size = len(frame)
+    struct.pack_into("<II", entry, 8, size, offset)
+    out += entry
+    payload += frame
+    offset += size
+open(path, "wb").write(out + payload)
+PY

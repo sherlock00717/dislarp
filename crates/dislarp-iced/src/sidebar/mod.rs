@@ -604,6 +604,10 @@ impl<'a> View<'a> {
         let viewport = self.s.scroll.within(total);
         let mut rows = Rows::new(total);
         let mut top = 0.0;
+        let anim = crate::rail::anim::Animator::new();
+        let side_width = width(self.cx.layout, theme);
+        // Rows in a category opening one after another, as an accordion.
+        let mut order: u32 = 0;
         for (index, row) in self.s.rows.iter().enumerate() {
             let height = row.height(theme, gap);
             let at = top;
@@ -631,7 +635,40 @@ impl<'a> View<'a> {
                 }
                 _ => shown,
             };
-            rows.push(key(&row.key()), at, height, shown);
+            // BetterAnimations: channels slip in on unread or selection
+            // changes and cascade into an expanded category; a thread
+            // sidebar's rows follow its accordion; a switch uses Channels.
+            let shown = match row {
+                SideRow::Room(room) => {
+                    use dislarp_core::better_animations::Surface;
+                    let (surface, size) = if room.thread {
+                        (Surface::ThreadSidebar, (18.0, height))
+                    } else if room.selected {
+                        (Surface::Channels, (side_width, height))
+                    } else {
+                        (Surface::ChannelList, (side_width, height))
+                    };
+                    let shown = anim.reveal_staggered(shown, surface, size, theme.sidebar, order);
+                    order = (order + 1).min(12);
+                    shown
+                }
+                SideRow::Heading { .. } => {
+                    order = 0;
+                    anim.reveal(
+                        shown,
+                        dislarp_core::better_animations::Surface::ChannelList,
+                        (side_width, height),
+                        theme.sidebar,
+                    )
+                }
+                _ => shown,
+            };
+            rows.push(
+                anim.key(key(&row.key()), sidebar_anim_state(row)),
+                at,
+                height,
+                shown,
+            );
         }
         if reserve > 0.0
             && let Some(foot) = self
@@ -750,6 +787,52 @@ impl<'a> View<'a> {
     }
 }
 
+/// A sidebar row's animation-relevant marks, hashed so BetterAnimations
+/// rebuilds the row when its selection, unread state, mentions, people in
+/// voice or folded heading changes.
+fn sidebar_anim_state(row: &SideRow) -> u64 {
+    use std::hash::Hash;
+    crate::rail::anim::state_of(|hasher| match row {
+        SideRow::Room(room) => {
+            room.selected.hash(hasher);
+            room.unread.hash(hasher);
+            room.badge.hash(hasher);
+            room.mentions.hash(hasher);
+            room.posts.hash(hasher);
+            room.voice.hash(hasher);
+            room.call.hash(hasher);
+            room.pinned.hash(hasher);
+            room.typing.hash(hasher);
+            room.thread.hash(hasher);
+            room.people.len().hash(hasher);
+            room.people
+                .first()
+                .map(|person| person.id.as_str())
+                .hash(hasher);
+        }
+        SideRow::Heading {
+            fold,
+            collapsed,
+            name,
+        } => {
+            fold.hash(hasher);
+            collapsed.hash(hasher);
+            name.hash(hasher);
+        }
+        SideRow::Screens {
+            friends,
+            requests,
+            badge,
+        } => {
+            friends.hash(hasher);
+            requests.hash(hasher);
+            badge.hash(hasher);
+        }
+        SideRow::Browse { open } => open.hash(hasher),
+        _ => 0u8.hash(hasher),
+    })
+}
+
 /// The sidebar's top-left corner: the theme's radius, or square while the
 /// window is see-through, as no ground lies under the corner then for the
 /// rounding to show against, and the desktop would show through it whole.
@@ -758,5 +841,34 @@ pub fn corner(theme: &crate::theme::Theme) -> f32 {
         0.0
     } else {
         theme.radius(12.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folded_heading_changes_key_and_plugin_off_keeps_the_stock_key() {
+        let heading = |collapsed| SideRow::Heading {
+            name: "Text".into(),
+            fold: "cat".into(),
+            collapsed,
+        };
+        let open = heading(false);
+        let closed = heading(true);
+        assert_ne!(sidebar_anim_state(&open), sidebar_anim_state(&closed));
+        let on = crate::rail::anim::Animator::for_settings(
+            dislarp_core::better_animations::Settings::default(),
+        );
+        assert_ne!(
+            on.key(crate::app::key(&open.key()), sidebar_anim_state(&open)),
+            on.key(crate::app::key(&closed.key()), sidebar_anim_state(&closed))
+        );
+        let off = crate::rail::anim::Animator::disabled();
+        assert_eq!(
+            off.key(crate::app::key(&open.key()), sidebar_anim_state(&open)),
+            crate::app::key(&open.key())
+        );
     }
 }

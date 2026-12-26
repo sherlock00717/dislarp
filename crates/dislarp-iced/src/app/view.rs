@@ -24,6 +24,28 @@ use super::{
 /// The zoom level's note, this far below the window's top or its bar.
 const ZOOM_NOTE_TOP: f32 = 12.0;
 
+/// The prepared first frame, fitted to the window, as a full-window layer.
+/// Used while a background video is paused or before its worker's first
+/// frame arrives; None leaves the theme's ground visible.
+fn still_layer<'a, M>(still: Option<iced::advanced::image::Handle>, opacity: f32) -> Element<'a, M>
+where
+    M: 'a,
+{
+    match still {
+        Some(still) => container(
+            iced::widget::image(still)
+                .content_fit(iced::ContentFit::Fill)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .opacity(opacity),
+        )
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into(),
+        None => Element::new(Space::new()),
+    }
+}
+
 impl App {
     pub fn view(&self) -> Element<'_, Message> {
         crate::widgets::flick::set_scroll_speed(
@@ -598,6 +620,9 @@ impl App {
         if let Some(modal) = crate::bot_modal::view(&self.modal, self.ctx()) {
             layers = layers.push(modal);
         }
+        if let Some(modal) = crate::message::history::view(&self.history, self.ctx()) {
+            layers = layers.push(self.popup(L(Layer::History), modal));
+        }
         if let Some(viewer) = crate::image_viewer::view(&self.viewer, self.ctx()) {
             layers = layers.push(viewer);
         }
@@ -684,50 +709,67 @@ impl App {
         &'a self,
         content: impl Into<Element<'a, Message>>,
     ) -> Element<'a, Message> {
+        // The CPU renderer keeps what lies under a changing layer when it's
+        // costly to draw: a theme's art or glass, or a background picture or
+        // video under a scrolling list (patch 32).
+        iced_tiny_skia::set_keep_backdrop(
+            dislarp_core::themes::package::art::ArtSurface::ALL
+                .iter()
+                .any(|&surface| self.themes.decorates(&self.theme.id, surface))
+                || self
+                    .layout
+                    .prefs
+                    .background_image
+                    .as_ref()
+                    .is_some_and(dislarp_core::background_image::BackgroundImage::is_usable)
+                || self
+                    .layout
+                    .prefs
+                    .background_video
+                    .as_ref()
+                    .is_some_and(dislarp_core::background_video::BackgroundVideo::is_usable),
+        );
         let mut layers = stack![];
-        // Window background image (Phase 6), behind everything.
-        if let Some(bg) = &self.layout.prefs.background_image
-            && bg.is_usable()
-        {
-            use iced::ContentFit;
-            let fit = match bg.fit {
-                dislarp_core::background_image::BackgroundImageFit::Cover => ContentFit::Cover,
-                dislarp_core::background_image::BackgroundImageFit::Contain => ContentFit::Contain,
-                dislarp_core::background_image::BackgroundImageFit::Stretch => ContentFit::Fill,
-                dislarp_core::background_image::BackgroundImageFit::Tile => ContentFit::None,
-                dislarp_core::background_image::BackgroundImageFit::Center => ContentFit::ScaleDown,
-            };
-            let img = iced::widget::image(iced::advanced::image::Handle::from_path(&bg.source))
-                .content_fit(fit)
-                .opacity(bg.opacity);
-            layers = layers.push(
-                iced::widget::container(img)
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            );
-        }
+        let ctx = self.ctx();
+        let size = self.window;
+        // Background images and videos are decoded once at the window's
+        // pixels, not at the source's full size, so a large file costs the
+        // window's resolution and not more.
+        let px_w = ctx.pixels(size.width.max(1.0).round() as u32);
+        let px_h = ctx.pixels(size.height.max(1.0).round() as u32);
+        // Only one window background is ever drawn: a video takes the
+        // place of an image (layout normalization also clears the other).
+        // The image is still drawn only when no video is usable, so a
+        // hand-edited layout with both never paints two backgrounds.
+        let video_bg = self
+            .layout
+            .prefs
+            .background_video
+            .as_ref()
+            .filter(|bg| bg.is_usable());
+        let image_bg = self
+            .layout
+            .prefs
+            .background_image
+            .as_ref()
+            .filter(|bg| bg.is_usable());
         // Window background video (Phase 9), behind everything.
-        if let Some(bg) = &self.layout.prefs.background_video
-            && bg.is_usable()
-        {
-            // The picture is decoded at the window's size once and kept by
-            // `Pictures::background_video`, so a view does not decode the
-            // video again or restart its player. If decoding fails nothing
-            // is drawn here and the theme or background image underneath
-            // is the fallback.
-            let size = self.window;
-            let (width, height) = (size.width.max(1.0) as u32, size.height.max(1.0) as u32);
-            // Cover scales the picture to the window; Contain does not.
-            let cover = matches!(
-                bg.fit,
-                dislarp_core::background_video::BackgroundVideoFit::Cover
-            );
+        if let Some(bg) = video_bg {
+            self.win.pictures.clear_background_image();
+            // The picture was prepared off the UI thread and is kept by
+            // `Pictures` for its source, so a view never decodes the video
+            // again (not on resize, not on a cache miss). Until it is ready
+            // the theme shows; `settle` requests its preparation.
+            let fit: crate::pictures::BackgroundFit = bg.fit.into();
             if let Some(picture) = self
                 .win
                 .pictures
-                .background_video(&bg.source, width, height, bg.looping)
+                .cached_background_video(&bg.source, bg.looping)
             {
-                let still = self.ctx().fit(&picture, width, height, cover);
+                let still =
+                    self.win
+                        .pictures
+                        .fit_background(&picture, px_w, px_h, fit, ctx.media_look());
                 // Pause on focus loss and when minimized, and honor the
                 // Animate / Reduced Motion setting. A paused video keeps
                 // its first frame as a still picture and asks for no
@@ -736,30 +778,57 @@ impl App {
                     dislarp_core::background_video::plays(self.shell.focused, self.shell.minimized)
                         && crate::pictures::plays(self);
                 if playing {
-                    let media = self.ctx().media_look();
-                    let animated = self
-                        .win
-                        .pictures
-                        .animated(
-                            &picture,
-                            size,
-                            iced::Rectangle::with_size(size),
-                            cover,
-                            media,
-                        )
-                        .opacity(bg.opacity)
-                        .still(still);
-                    layers = layers.push(animated);
-                } else if let Some(still) = still {
-                    let still = iced::widget::image(still)
-                        .content_fit(iced::ContentFit::Fill)
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .opacity(bg.opacity);
-                    layers = layers.push(container(still).width(Length::Fill).height(Length::Fill));
+                    let media = ctx.media_look();
+                    // Decoding happens on a worker; the UI thread only
+                    // swaps in the newest frame. `still` covers the moment
+                    // before the worker's first frame.
+                    match self.win.pictures.background_video_widget(
+                        &bg.source,
+                        &picture,
+                        (px_w, px_h),
+                        fit,
+                        media,
+                        still.clone(),
+                        size,
+                        bg.opacity,
+                    ) {
+                        Some(video) => layers = layers.push(video),
+                        None => layers = layers.push(still_layer(still, bg.opacity)),
+                    }
+                } else {
+                    // Paused: stop the decoder and draw the prepared first
+                    // frame, so an unfocused or minimized window costs no
+                    // decode and asks for no redraws.
+                    self.win.pictures.stop_background_video(
+                        &bg.source,
+                        &picture,
+                        (px_w, px_h),
+                        fit,
+                        ctx.media_look(),
+                    );
+                    layers = layers.push(still_layer(still, bg.opacity));
                 }
             }
+        } else if let Some(bg) = image_bg {
+            // Window background image (Phase 6), behind everything.
+            self.win.pictures.clear_background_video();
+            let fit: crate::pictures::BackgroundFit = bg.fit.into();
+            if let Some(handle) =
+                self.win
+                    .pictures
+                    .background_image(&bg.source, px_w, px_h, fit, ctx.media_look())
+            {
+                let img = iced::widget::image(handle)
+                    .content_fit(iced::ContentFit::Fill)
+                    .opacity(bg.opacity);
+                layers = layers.push(
+                    iced::widget::container(img)
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                );
+            }
         } else {
+            self.win.pictures.clear_background_image();
             self.win.pictures.clear_background_video();
         }
         layers = layers.push(crate::widgets::Below::new(
@@ -982,12 +1051,9 @@ impl App {
         let theme = theme.see_through(see.clear());
         self.win.icons.replace(self.themes.icons(&theme.id));
         self.themes.apply_sounds(&theme.id);
-        // The CPU renderer keeps what lies under a changing layer only under art or glass (patch 32).
-        iced_tiny_skia::set_keep_backdrop(
-            dislarp_core::themes::package::art::ArtSurface::ALL
-                .iter()
-                .any(|&surface| self.themes.decorates(&theme.id, surface)),
-        );
+        // The CPU renderer's kept backdrop is set as the view is built
+        // (`frame_layers`): art, glass or a background picture under the
+        // list are costly to draw again on every scroll frame.
         self.accent_started = std::time::Instant::now();
         // A reinstalled package keeps its id: take its cues afresh.
         crate::themes::forget_synced_cues();
@@ -1166,7 +1232,11 @@ fn topbar_server_workspaces(
         }
         dislarp_core::themes::chrome::Workspaces::Folders => {
             // Group by the local organization's folder when the server is
-            // in one, otherwise by the Discord folder.
+            // in one, otherwise by the Discord folder. Folders follow the
+            // rail's folder sort setting: manual `folder_order`, name,
+            // recency (first server in the rail's order), or unread (no
+            // unread data reaches the top bar, so it keeps the same stable
+            // name order).
             let mut groups: Vec<(String, Vec<&std::sync::Arc<dislarp_core::chat::ChatServer>>)> =
                 Vec::new();
             for server in servers {
@@ -1177,27 +1247,52 @@ fn topbar_server_workspaces(
                     groups.push((key, vec![server]));
                 }
             }
-            if org.server_sort == dislarp_core::organization::SortMode::Name {
-                groups.sort_by(|a, b| {
-                    let la = org
-                        .folders
-                        .get(&a.0)
-                        .map(|f| f.name.clone())
-                        .unwrap_or_else(|| a.1.last().expect("group").id.clone());
-                    let lb = org
-                        .folders
-                        .get(&b.0)
-                        .map(|f| f.name.clone())
-                        .unwrap_or_else(|| b.1.last().expect("group").id.clone());
-                    la.to_lowercase().cmp(&lb.to_lowercase())
-                });
+            let label = |key: &str, group: &[&std::sync::Arc<dislarp_core::chat::ChatServer>]| {
+                org.folders
+                    .get(key)
+                    .map(|f| f.name.clone())
+                    .unwrap_or_else(|| group.last().expect("group").id.clone())
+            };
+            match org.folder_sort {
+                dislarp_core::organization::SortMode::Manual => {
+                    let order = org.ordered_folder_ids();
+                    groups.sort_by_key(|(key, _)| {
+                        order.iter().position(|id| id == key).unwrap_or(usize::MAX)
+                    });
+                }
+                dislarp_core::organization::SortMode::Name
+                | dislarp_core::organization::SortMode::Unread => {
+                    groups.sort_by(|a, b| {
+                        label(&a.0, &a.1)
+                            .to_lowercase()
+                            .cmp(&label(&b.0, &b.1).to_lowercase())
+                            .then_with(|| a.0.cmp(&b.0))
+                    });
+                }
+                dislarp_core::organization::SortMode::Recent => {
+                    let position = |group: &[&std::sync::Arc<dislarp_core::chat::ChatServer>]| {
+                        group
+                            .iter()
+                            .filter_map(|server| {
+                                servers.iter().position(|listed| listed.id == server.id)
+                            })
+                            .min()
+                            .unwrap_or(usize::MAX)
+                    };
+                    groups.sort_by(|a, b| {
+                        position(&a.1)
+                            .cmp(&position(&b.1))
+                            .then_with(|| {
+                                label(&a.0, &a.1)
+                                    .to_lowercase()
+                                    .cmp(&label(&b.0, &b.1).to_lowercase())
+                            })
+                            .then_with(|| a.0.cmp(&b.0))
+                    });
+                }
             }
             for (key, group) in groups {
-                let label = org
-                    .folders
-                    .get(&key)
-                    .map(|f| f.name.clone())
-                    .unwrap_or_else(|| group.last().expect("group").id.clone());
+                let label = label(&key, &group);
                 let selected = group.iter().any(|s| current == Some(s.id.as_str()));
                 spaces.push((label, selected));
             }
@@ -1350,6 +1445,45 @@ mod chrome_tests {
                 ("b".into(), false),
                 ("c".into(), false)
             ]
+        );
+    }
+
+    #[test]
+    fn folder_workspaces_follow_the_folder_sort_setting() {
+        use dislarp_core::organization::SortMode;
+        let mut org = dislarp_core::organization::OrganizationState::new();
+        org.create_folder("one".into(), "Zeta".into());
+        org.create_folder("two".into(), "Alpha".into());
+        org.add_server_to_folder("one", "a".into()).unwrap();
+        org.add_server_to_folder("two", "b".into()).unwrap();
+        let servers = [
+            std::sync::Arc::new(server("a", None)),
+            std::sync::Arc::new(server("b", None)),
+        ];
+
+        org.folder_sort = SortMode::Manual;
+        org.folder_order = vec!["one".into(), "two".into()];
+        assert_eq!(
+            topbar_server_workspaces(&servers, Some("a"), Workspaces::Folders, &org),
+            [("Zeta".into(), true), ("Alpha".into(), false)]
+        );
+        org.folder_order = vec!["two".into(), "one".into()];
+        assert_eq!(
+            topbar_server_workspaces(&servers, Some("a"), Workspaces::Folders, &org),
+            [("Alpha".into(), false), ("Zeta".into(), true)]
+        );
+
+        org.folder_sort = SortMode::Name;
+        assert_eq!(
+            topbar_server_workspaces(&servers, Some("a"), Workspaces::Folders, &org),
+            [("Alpha".into(), false), ("Zeta".into(), true)]
+        );
+
+        org.folder_sort = SortMode::Recent;
+        assert_eq!(
+            topbar_server_workspaces(&servers, Some("a"), Workspaces::Folders, &org),
+            [("Zeta".into(), true), ("Alpha".into(), false)],
+            "the folder whose first server comes first in the rail wins"
         );
     }
 }

@@ -65,16 +65,13 @@ pub const MAX_CHARS: usize = 2000;
 /// The longest message the linked account may send, in characters, by its
 /// Nitro; see [`dislarp_discord::api::message_limit`].
 fn max_chars(discord: &Discord) -> usize {
-    let premium = if crate::plugins::fake_nitro::enabled() {
-        2
-    } else {
-        discord
-            .snapshots()
-            .borrow()
-            .account
-            .as_ref()
-            .map_or(0, |account| account.premium_type)
-    };
+    // FakeNitro does not alter message length.
+    let premium = discord
+        .snapshots()
+        .borrow()
+        .account
+        .as_ref()
+        .map_or(0, |account| account.premium_type);
     dislarp_discord::api::message_limit(premium)
 }
 

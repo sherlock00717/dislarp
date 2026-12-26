@@ -37,6 +37,7 @@ fn viewing(app: &mut crate::app::App) {
                 audio: false,
                 url: None,
                 description: None,
+                fake: false,
             }],
             ..Default::default()
         })]);
@@ -232,6 +233,7 @@ fn picture_at(name: &str, side: u32, placement: Placement, spoiler: bool) -> Att
         audio: false,
         url: Some(format!("https://example.com/{name}").into()),
         description: None,
+        fake: false,
     }
 }
 

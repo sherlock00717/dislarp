@@ -138,11 +138,11 @@ in polls, watch the votes come in, make your own and end them early.
 
 ### Themes
 
-Ten of them, Catppuccin and Tokyo Night among them, and Bonfire, which is
-Discord's own colors. Or make your own in the editor, and watch the window
-change as you type each color.
+Twenty-seven of them, Catppuccin and Tokyo Night among them, and Bonfire,
+which is Discord's own colors. Catppuccin Macchiato is the default. Or make
+your own in the editor, and watch the window change as you type each color.
 
-<img src="assets/images/features/themes.webp" alt="The same channel in each of the ten built-in themes, one after another.">
+<img src="assets/images/features/themes.webp" alt="The same channel in ten of the built-in themes, one after another.">
 
 ### Games on your profile
 
@@ -233,8 +233,8 @@ and tell me there.
 
 ### Not for you?
 
-- [Vesktop](https://vesktop.dev) if you want plugins. Dislarp has none yet
-  (they're coming, dw), and Vesktop ships with Vencord's.
+- [Vesktop](https://vesktop.dev) if you want Vencord's plugin ecosystem.
+  Dislarp ships 14 native built-in plugins of its own, but not Vencord's.
 - [Ripcord](https://cancel.fm/ripcord/) if you want something even plainer.
   It's native too, but closed source, and it does Slack on the side.
 
@@ -403,8 +403,9 @@ that.
 <br>
 
 Nope. They need a JavaScript runtime, and Dislarp's insides look nothing like
-what they expect. Dislarp will get plugins of its own, though, and open source
-Vencord ones could be ported once it does.
+what they expect. Dislarp has its own 14 built-in plugins under Settings →
+Plugins, written natively; open source Vencord and BetterDiscord plugins were
+studied for behavior, not executed.
 
 </details>
 

@@ -14,12 +14,61 @@ Third-party components, including the libraries listed in Cargo.lock and the
 vendored sources under vendor/, retain their own licenses and copyright
 notices, which are preserved in those directories and in assets/licenses/.
 
-Plugin concepts credited to Vencord (https://vencord.dev) and BetterDiscord
-(https://betterdiscord.app) plugin authors; re-implemented natively in Rust.
-ClearURLs is credited to adryd and thororen.
-See README.md for details.
-## Plugin credits (clean re-implementation)
+## Built-in plugin attribution
 
-- Better Chat Names: original BetterDiscord plugin by Break (v1.9.3), inspired by Niemiets DashToSpaceInChannelName. Clean Rust re-implementation in `crates/dislarp-core/src/chat_names.rs`; no original code copied.
-- Embed More Images: original BetterDiscord plugin by Knew (Knewest/embed-more-images, v1.14). Decoder support uses the Rust `image` crate; clean re-implementation.
-- Staff Tag: original BetterDiscord plugin by DevilBro (v1.7.4). Clean Rust re-implementation in `crates/dislarp-core/src/staff_tag.rs` and `Application::author_is_staff`.
+All 14 built-in plugins are shipped as native Rust re-implementations. Upstream
+sources were studied to understand behavior; no upstream plugin code or BDFDB
+library code is bundled. The one upstream plugin data file is the unmodified
+ClearURLs Rules database below. Where an upstream license is incompatible with
+Dislarp's GPL-3.0-or-later (notably GPL-2.0-only) or missing, the plugin is a
+clean-room behavioral re-implementation only. Some re-implementations cover
+only part of upstream's behavior or UI; current per-plugin status and remaining
+gaps are recorded in `docs/PLUGINS-AUDIT.md`.
+
+- ClearURLs — original Vencord plugin by adryd and thororen,
+  GPL-3.0-or-later (https://vencord.dev/plugins/ClearURLs/). Studied, not copied.
+  The ClearURLs Rules database (https://github.com/ClearURLs/Rules, LGPL-3.0)
+  is bundled unmodified as `crates/dislarp-core/src/clear_urls_rules.json`
+  (byte-identical to upstream `data.min.json`; 206 providers / 733 rules).
+  See that upstream repository for its LGPL-3.0 license and notice; no copy of
+  that license text is bundled under assets/licenses/.
+- DirectFileDownload — original Vencord plugin by I'm not playing in real life
+  (Devs.imnotplayinginreallife), GPL-3.0-or-later. Studied, not copied.
+- MessageLogger — original Vencord plugin by rushii, Ven, AutumnVN, Nickyux,
+  Kyuuhachi, sadan and f3tch, GPL-3.0-or-later. Studied, not copied.
+- VoiceMessages — original Vencord plugin by Ven, Vap and Nickyux,
+  GPL-3.0-or-later. Studied, not copied.
+- Translator — original BetterDiscord plugin by DevilBro (Mirco Wittrien),
+  GPL-2.0 (https://github.com/mwittrien/BetterDiscordAddons). Studied, not
+  copied.
+- GIF Provider Switcher (GifProviderSwitcher) — original Vencord plugin by
+  Lunascape and Ven, GPL-3.0-or-later. Studied, not copied.
+- Send Stickers As Links — original BetterDiscord plugin by Skamt
+  (https://github.com/Skamt/BDAddons), no license file. Clean-room behavioral
+  re-implementation only; do not copy or bundle its code or assets.
+- Staff Tag — original BetterDiscord plugin by DevilBro (Mirco Wittrien),
+  GPL-2.0. Studied, not copied.
+- Embed More Images — original BetterDiscord plugin by Knew
+  (https://github.com/Knewest/embed-more-images), Boost Software License 1.0.
+  Studied, not copied; re-implemented natively.
+- Better Chat Names — original BetterDiscord plugin by Break, inspired by
+  Niemiets' DashToSpaceInChannelName
+  (https://github.com/Break-Ben/BetterDiscordAddons), no license file.
+  Clean-room behavioral re-implementation only; do not copy or bundle its code
+  or assets.
+- FakeNitro — original Vencord plugin by ArjixWasTaken, D3SOX, Ven, fawn,
+  Captain, Nuckyz, AutumnVN and sadan, GPL-3.0-or-later. Studied, not copied.
+- FakeProfileThemes — original Vencord plugin by Alyxia Sother and Remty,
+  GPL-3.0-or-later; a port of Alyxia's Vendetta plugin. Studied, not copied.
+- BetterAnimations — original BetterDiscord plugin by okdevme / arg0NNY,
+  MIT License, Copyright (c) 2026 okdevme
+  (https://github.com/okdevme/BetterAnimations). Shipped as the built-in
+  BetterAnimations plugin (14 animation surfaces, 15 presets); it is a native
+  re-implementation and no upstream code or assets are bundled.
+- ReadAllNotificationsButton — original BetterDiscord plugin by DevilBro,
+  GPL-2.0. Shipped as the built-in ReadAllNotificationsButton plugin (rail
+  tile, mentions clear, scope/blacklist/batch settings); clean-room
+  behavioral re-implementation, studied and not copied.
+
+Plugin research and behavior specs are maintained for parity work; see
+`docs/PLUGINS-AUDIT.md` and `docs/PLUGIN-PARITY.md`.

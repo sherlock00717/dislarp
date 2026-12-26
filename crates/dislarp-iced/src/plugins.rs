@@ -57,15 +57,27 @@ pub fn voice_messages_from_plugins(plugins: &dislarp_core::plugins::PluginRegist
     dislarp_core::voice_messages::set_enabled(plugins.is_enabled("voice-messages"));
 }
 
-/// Set Better Chat Names, Embed More Images and Staff Tag from the registry.
+/// Set Better Chat Names, Embed More Images, Staff Tag, Read All
+/// Notifications and Better Animations from the registry.
 pub fn display_plugins_from_registry(plugins: &dislarp_core::plugins::PluginRegistry) {
     dislarp_core::chat_names::set_enabled(plugins.is_enabled("better-chat-names"));
     dislarp_core::extra_images::set_enabled(plugins.is_enabled("embed-more-images"));
     dislarp_core::staff_tag::set_enabled(plugins.is_enabled("staff-tag"));
+    dislarp_core::read_all_notifications::set_enabled(
+        plugins.is_enabled("read-all-notifications-button"),
+    );
+    dislarp_core::better_animations::set_enabled(plugins.is_enabled("better-animations"));
+    // Risky plugins only apply when they were acknowledged through the
+    // warning dialog; a saved toggle alone is not enough.
+    dislarp_core::plugins::fake_nitro::set_fake_nitro(risky_enabled(plugins, "fake-nitro"));
+    dislarp_core::plugins::fake_nitro::set_fake_profile_themes(risky_enabled(
+        plugins,
+        "fake-profile-themes",
+    ));
 }
 
-/// Apply the saved plugin sub-settings from layout at startup: the Message
-/// Logger switches (its on/off follows the saved plugin state), the Send
+/// Apply the saved plugin sub-settings from layout at startup: every plugin
+/// module's switches (its on/off follows the saved plugin state), the Send
 /// Stickers As Links switches, and the Translator settings and enabled state.
 pub fn apply_saved_plugin_settings(
     layout: &crate::layout::Layout,
@@ -80,7 +92,32 @@ pub fn apply_saved_plugin_settings(
     if let Some(settings) = &layout.send_stickers_as_links {
         dislarp_core::send_stickers_as_links::set(settings.clone());
     }
+    if let Some(settings) = &layout.fake_nitro {
+        dislarp_core::plugins::fake_nitro::set(settings.clone());
+    }
+    if let Some(settings) = &layout.fake_profile_themes {
+        dislarp_core::plugins::fake_profile_themes::set(settings.clone());
+    }
+    if let Some(settings) = &layout.better_chat_names {
+        dislarp_core::chat_names::set(settings.clone());
+    }
+    if let Some(settings) = &layout.staff_tag {
+        dislarp_core::staff_tag::set(settings.clone());
+    }
+    if let Some(settings) = &layout.read_all_notifications {
+        dislarp_core::read_all_notifications::set(settings.clone());
+    }
+    if let Some(settings) = &layout.embed_more_images {
+        dislarp_core::extra_images::set(settings.clone());
+    }
+    if let Some(settings) = &layout.better_animations {
+        dislarp_core::better_animations::set(settings.clone());
+    }
     display_plugins_from_registry(plugins);
+    // Translator's `$discord` target follows the account locale from the
+    // Discord snapshot (`show_snapshot` feeds it as READY arrives); startup
+    // keeps the existing/default locale until then instead of hardcoding
+    // the compiled-in HTTP locale.
     if let Some(settings) = &layout.translator {
         dislarp_core::translator::set(settings.clone());
     }
@@ -92,6 +129,8 @@ pub fn apply_saved_plugin_settings(
     {
         tracing::warn!(%error, "could not apply saved voice message settings");
     }
+    send_stickers_as_links_from_plugins(plugins);
+    fake_nitro_from_plugins(plugins);
     translator_from_plugins(plugins);
     gif_provider_from_plugins(plugins);
     voice_messages_from_plugins(plugins);
@@ -123,6 +162,119 @@ mod tests {
     }
 
     #[test]
+    fn all_fourteen_builtins_are_registered() {
+        let reg = registry();
+        let ids: Vec<&str> = reg.list().iter().map(|m| m.id.as_str()).collect();
+        let expected = [
+            "better-animations",
+            "better-chat-names",
+            "clear-urls",
+            "direct-file-download",
+            "embed-more-images",
+            "fake-nitro",
+            "fake-profile-themes",
+            "gif-provider-switcher",
+            "message-logger",
+            "read-all-notifications-button",
+            "send-stickers-as-links",
+            "staff-tag",
+            "translator",
+            "voice-messages",
+        ];
+        assert_eq!(ids.len(), 14);
+        for id in expected {
+            assert!(ids.contains(&id), "{id} is registered");
+        }
+        assert_eq!(reg.risky_plugins().len(), 3);
+        // Built-ins start off until the person enables them.
+        for id in expected {
+            assert!(!reg.is_enabled(id), "{id} starts disabled");
+        }
+        assert!(!strip_tracking_from_plugins(&reg));
+    }
+
+    #[test]
+    fn saved_risky_toggle_without_ack_does_not_enable() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path: std::path::PathBuf =
+            std::env::temp_dir().join(format!("dislarp-risky-{nanos}.json"));
+        let saved = r#"{
+            "enabled": {
+                "fake-nitro": true,
+                "fake-profile-themes": true,
+                "send-stickers-as-links": true
+            }
+        }"#;
+        std::fs::write(&path, saved).unwrap();
+        let mut reg = dislarp_core::plugins::PluginRegistry::new(Some(path.clone()));
+        dislarp_core::plugins::register_builtins(&mut reg);
+        // The stored toggles load, but without an acknowledgement they must
+        // not switch any risky override on.
+        assert!(reg.is_enabled("fake-nitro"));
+        assert!(!risky_enabled(&reg, "fake-nitro"));
+        assert!(!risky_enabled(&reg, "fake-profile-themes"));
+        assert!(!risky_enabled(&reg, "send-stickers-as-links"));
+        fake_nitro_from_plugins(&reg);
+        send_stickers_as_links_from_plugins(&reg);
+        display_plugins_from_registry(&reg);
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        assert!(!dislarp_core::plugins::fake_nitro::profile_themes_enabled());
+        assert!(!dislarp_core::send_stickers_as_links::enabled());
+        // Acknowledging the saved toggle is what lets it apply.
+        reg.acknowledge_risky("fake-nitro").unwrap();
+        fake_nitro_from_plugins(&reg);
+        assert!(dislarp_core::plugins::fake_nitro::enabled());
+        // Leave the shared overrides off for the tests beside this one.
+        dislarp_core::plugins::fake_nitro::set_fake_nitro(false);
+        dislarp_core::plugins::fake_nitro::set_fake_profile_themes(false);
+        dislarp_core::send_stickers_as_links::set_enabled(false);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn display_plugins_follow_registry_state() {
+        let mut reg = registry();
+        display_plugins_from_registry(&reg);
+        assert!(!dislarp_core::chat_names::enabled());
+        assert!(!dislarp_core::extra_images::enabled());
+        assert!(!dislarp_core::staff_tag::enabled());
+        assert!(!dislarp_core::read_all_notifications::enabled());
+        assert!(!dislarp_core::better_animations::enabled());
+        let ids = [
+            "better-chat-names",
+            "embed-more-images",
+            "staff-tag",
+            "read-all-notifications-button",
+            "better-animations",
+        ];
+        for id in ids {
+            reg.enable(id).unwrap();
+        }
+        display_plugins_from_registry(&reg);
+        assert!(dislarp_core::chat_names::enabled());
+        assert!(dislarp_core::extra_images::enabled());
+        assert!(dislarp_core::staff_tag::enabled());
+        assert!(dislarp_core::read_all_notifications::enabled());
+        assert!(dislarp_core::better_animations::enabled());
+        // FakeNitro and Fake Profile Themes stay off without acknowledgement,
+        // even while unrelated display plugins are on.
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        assert!(!dislarp_core::plugins::fake_nitro::profile_themes_enabled());
+        for id in ids {
+            reg.disable(id).unwrap();
+        }
+        display_plugins_from_registry(&reg);
+        assert!(!dislarp_core::chat_names::enabled());
+        assert!(!dislarp_core::extra_images::enabled());
+        assert!(!dislarp_core::staff_tag::enabled());
+        assert!(!dislarp_core::read_all_notifications::enabled());
+        assert!(!dislarp_core::better_animations::enabled());
+    }
+
+    #[test]
     fn mapping_is_identity() {
         assert!(!strip_tracking_from_clear_urls(false));
         assert!(strip_tracking_from_clear_urls(true));
@@ -148,6 +300,7 @@ mod tests {
         let mut reg = registry();
         let saved = dislarp_core::voice_messages::Settings {
             max_duration_secs: 45,
+            ..Default::default()
         };
         let layout = crate::layout::Layout {
             voice_messages: Some(saved),
@@ -237,10 +390,13 @@ mod tests {
         reg.acknowledge_risky("fake-profile-themes").unwrap();
         reg.enable("fake-profile-themes").unwrap();
         fake_nitro_from_plugins(&reg);
-        assert!(dislarp_core::plugins::fake_nitro::enabled());
+        // Fake Profile Themes alone must never grant FakeNitro's bypasses.
+        assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        assert!(dislarp_core::plugins::fake_nitro::profile_themes_enabled());
         reg.revoke_risky_acknowledgement("fake-profile-themes");
         fake_nitro_from_plugins(&reg);
         assert!(!dislarp_core::plugins::fake_nitro::enabled());
+        assert!(!dislarp_core::plugins::fake_nitro::profile_themes_enabled());
         reg.acknowledge_risky("send-stickers-as-links").unwrap();
         reg.enable("send-stickers-as-links").unwrap();
         send_stickers_as_links_from_plugins(&reg);
@@ -302,6 +458,8 @@ mod tests {
         let gif_settings = dislarp_core::gif_provider::Settings {
             provider: dislarp_core::gif_provider::Provider::Tenor,
             api_key: "user-supplied-key".into(),
+            tenor_api_key: "user-tenor-key".into(),
+            giphy_api_key: "user-giphy-key".into(),
             timeout_secs: 20,
         };
         let layout = crate::layout::Layout {
@@ -359,5 +517,21 @@ mod tests {
         dislarp_core::message_logger::set(dislarp_core::message_logger::Settings::OFF);
         dislarp_core::send_stickers_as_links::set(Default::default());
         dislarp_core::send_stickers_as_links::set_enabled(false);
+    }
+
+    #[test]
+    fn apply_saved_plugin_settings_preserves_account_translator_locale() {
+        let reg = registry();
+        let layout = crate::layout::Layout {
+            translator: Some(dislarp_core::translator::Settings::default()),
+            ..Default::default()
+        };
+        // The account locale from Discord's READY is not overwritten by the
+        // compiled-in client locale when saved plugin settings are applied.
+        dislarp_core::translator::set_discord_locale("fr-FR");
+        apply_saved_plugin_settings(&layout, &reg);
+        assert_eq!(dislarp_core::translator::discord_locale(), "fr-FR");
+        assert_eq!(dislarp_core::translator::resolve_target("$discord"), "fr");
+        dislarp_core::translator::set_discord_locale("en");
     }
 }

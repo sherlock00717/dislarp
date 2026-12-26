@@ -32,6 +32,32 @@ const ZOOM_NOTE: Duration = Duration::from_millis(1200);
 /// go of the window's last pieces as its event loop goes on.
 const RELEASE_AFTER: Duration = Duration::from_millis(500);
 
+/// How long a tooltip waits for the pointer to rest before it shows:
+/// BetterAnimations' Tooltips pacing when the plugin is on (`fallback`
+/// otherwise). iced's tooltip has no fade of its own, so the module's
+/// duration sets the wait.
+pub fn tooltip_delay(fallback: Duration) -> Duration {
+    dislarp_core::better_animations::duration_or(
+        fallback,
+        dislarp_core::better_animations::Surface::Tooltips,
+        dislarp_core::better_animations::Phase::Enter,
+    )
+}
+
+/// Whether a switch animation may start now: with BetterAnimations on,
+/// overlapping switch animations are refused during its cooldown after
+/// `last_switch_ms`; off, they always may.
+pub fn switch_ready(last_switch_ms: Option<u64>, now_ms: u64) -> bool {
+    if !dislarp_core::better_animations::enabled() {
+        return true;
+    }
+    dislarp_core::better_animations::switch_ready(
+        &dislarp_core::better_animations::settings(),
+        last_switch_ms,
+        now_ms,
+    )
+}
+
 /// How this start of Dislarp opens.
 pub struct Start {
     /// To the tray, with a saved session, as starting at sign-in does.
@@ -637,14 +663,16 @@ impl App {
             let (source, choice) = prefs.tray_artwork();
             tray.set_icon(self.client.root(), source, choice);
         }
-        if target == IconTarget::Application
-            && let Some(id) = self.shell.window
-        {
-            #[cfg(windows)]
-            return self.set_native_window_icon(id, self.desktop_unread());
-            #[cfg(not(windows))]
-            if let Some(icon) = self.window_icon() {
-                return window::set_icon(id, icon);
+        if target == IconTarget::Application {
+            desktop::desktop()
+                .set_system_icon(self.client.root(), &self.layout.prefs.application_icon);
+            if let Some(id) = self.shell.window {
+                #[cfg(windows)]
+                return self.set_native_window_icon(id, self.desktop_unread());
+                #[cfg(not(windows))]
+                if let Some(icon) = self.window_icon() {
+                    return window::set_icon(id, icon);
+                }
             }
         }
         Task::none()
@@ -1027,11 +1055,19 @@ impl App {
             .iter()
             .map(|room| room.mentions)
             .sum();
-        match waiting {
+        let title = match waiting {
             0 => "Dislarp".to_owned(),
             1..=99 => format!("({waiting}) Dislarp"),
             _ => "(99+) Dislarp".to_owned(),
-        }
+        };
+        // Better Chat Names formats the window title in a guild, as upstream
+        // patches Discord's document.title; DMs and the bare app name stay.
+        let in_guild = self
+            .client
+            .state()
+            .selected_room()
+            .is_some_and(|room| !room.direct);
+        dislarp_core::chat_names::display_title(&title, in_guild).into_owned()
     }
 
     /// The zoom, which iced multiplies the window's own scale by, and the
@@ -1149,4 +1185,52 @@ impl App {
 /// which rings; never elsewhere.
 fn flashes(call: bool, flash_taskbar: Option<bool>) -> bool {
     cfg!(windows) && !call && flash_taskbar.unwrap_or(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tooltips_wait_keeps_the_callers_fallback_while_the_plugin_is_off() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let fallback = Duration::from_millis(500);
+        dislarp_core::better_animations::set_enabled(false);
+        assert_eq!(tooltip_delay(fallback), fallback);
+
+        dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+        dislarp_core::better_animations::set_enabled(true);
+        let resolved = dislarp_core::better_animations::resolve(
+            &dislarp_core::better_animations::settings(),
+            dislarp_core::better_animations::Surface::Tooltips,
+            dislarp_core::better_animations::Phase::Enter,
+        )
+        .expect("the default Tooltips module has a pack animation");
+        assert_eq!(
+            tooltip_delay(fallback),
+            Duration::from_millis(u64::from(resolved.config.duration))
+        );
+        dislarp_core::better_animations::set_enabled(false);
+    }
+
+    #[test]
+    fn the_switch_cooldown_only_holds_while_the_plugin_is_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+        dislarp_core::better_animations::set_enabled(false);
+        assert!(
+            switch_ready(Some(1000), 1001),
+            "off, a switch is never held back"
+        );
+
+        dislarp_core::better_animations::set_enabled(true);
+        assert!(switch_ready(None, 1000));
+        assert!(!switch_ready(Some(1000), 1500));
+        assert!(switch_ready(Some(1000), 2000));
+        dislarp_core::better_animations::set_enabled(false);
+    }
 }

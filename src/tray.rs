@@ -131,7 +131,7 @@ pub(crate) fn taskbar_badge(size: u32, count: u8) -> Option<crate::icon::Rgba> {
     );
     let svg = svg.replacen(
         "</svg>",
-        &format!(r##"{badge} fill="#d12c43"/><path transform="translate({x} 18) scale(1.18)" d="{digit}{plus}" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##),
+        &format!(r##"<g transform="scale(3.282)">{badge} fill="#d12c43"/><path transform="translate({x} 18) scale(1.18)" d="{digit}{plus}" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></g></svg>"##),
         1,
     );
     crate::icon::rasterize(svg.as_bytes(), size)
@@ -659,16 +659,9 @@ mod tests {
         let plain = super::Artwork::Default.tray(32, false).unwrap();
         let unread = super::Artwork::Default.tray(32, true).unwrap();
         assert_eq!((plain.width, plain.height), (32, 32));
-        let magenta = |pixel: &[u8]| pixel == [0xff, 0x00, 0xff, 255];
+        let opaque = |pixel: &[u8; 4]| pixel[3] == 255;
         let red = |pixel: &[u8]| pixel == [0xf0, 0x54, 0x5e, 255];
-        assert!(
-            plain
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|pixel| magenta(pixel))
-        );
+        assert!(plain.pixels.as_chunks::<4>().0.iter().any(opaque));
         assert!(
             !plain
                 .pixels
@@ -677,14 +670,7 @@ mod tests {
                 .iter()
                 .any(|pixel| red(pixel))
         );
-        assert!(
-            unread
-                .pixels
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .any(|pixel| magenta(pixel))
-        );
+        assert!(unread.pixels.as_chunks::<4>().0.iter().any(opaque));
         // The dot is in the bottom-right corner.
         let corner = (24 * 32 + 24) * 4;
         assert!(red(&unread.pixels[corner..corner + 4]));

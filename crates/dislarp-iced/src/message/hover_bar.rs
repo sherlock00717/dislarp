@@ -143,6 +143,15 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     if message.can_forward && crate::forward::allowed(ctx.state) {
         buttons = buttons.push(button(Icon::Forward, "Forward", act(MenuAct::Forward)));
     }
+    // The Message Logger's Clear history, on a message it holds edits or
+    // deleted attachments for, as Vencord's message popover button.
+    if dislarp_core::message_logger::has_history(&message.item) {
+        buttons = buttons.push(button(
+            Icon::History,
+            "Clear history",
+            act(MenuAct::ClearMessageHistory),
+        ));
+    }
     buttons = buttons.push(if deletes {
         ctx.look.face_button(
             ctx.look.glyph(Icon::Trash, 20, theme.danger),
@@ -257,12 +266,17 @@ fn finish<'a>(
     let bar = mouse_area(action).on_enter(Message::Timeline(crate::timeline::Event::PointRow(
         shared, true,
     )));
+    // BetterAnimations' Messages surface: the bar enters with its resolved
+    // preset; its reveal state keeps a rebuild under the pointer from
+    // restarting it. Without the plugin it is instant.
+    let bar: Element<'a, Message> = bar.into();
+    let bar = crate::message::motion::inline(ctx, 260.0, bar);
     // The pointer on the bar is on its message, though the bar floats
     // over the row above: the bar keeps its moves from that row, and
     // from its own row's saying the pointer left. Not while a drag
     // selects, whose moves the text under it follows.
     if ctx.lanes.timeline.selecting {
-        bar.into()
+        bar
     } else {
         crate::widgets::Holds::new(bar).into()
     }

@@ -22,6 +22,7 @@ fn custom_emoji_are_requested_only_for_nearby_messages_and_stale_views_are_ignor
                 id: index.to_string(),
                 animated: false,
                 usable: true,
+                fake: false,
             }],
             ..message(&format!("e:${index}"), false)
         })
@@ -63,6 +64,7 @@ fn closed_channels_keep_metadata_without_pinning_previews() {
             audio: false,
             url: None,
             description: None,
+            fake: false,
         }],
         ..message(&format!("e:${index}"), false)
     };
@@ -567,5 +569,6 @@ fn dislarp_core_emoji(picture: &str) -> crate::chat::CustomEmoji {
         animated: false,
         usable: true,
         picture: picture.into(),
+        fake: false,
     }
 }

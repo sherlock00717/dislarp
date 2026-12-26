@@ -40,6 +40,16 @@ pub fn command(
         }
         return;
     }
+    if matches!(command, Command::Discord(DiscordCommand::RefreshLogger)) {
+        if let Ok(discord) = discord {
+            for channel in channels.open.iter_mut().chain(&mut channels.aside) {
+                if channel.loaded {
+                    publish(channel, discord, done, events);
+                }
+            }
+        }
+        return;
+    }
     if let Command::MarkRead { room, sync } = &command {
         if let (Ok(discord), Some((guild, channel))) = (discord, discord::parse_room(room)) {
             discord.mark_read(guild, channel, *sync);
@@ -308,8 +318,10 @@ pub fn command(
             duration_ms,
             waveform,
             silent,
+            reply,
         } => {
-            let result = channel.send_voice(discord, done, ogg, duration_ms, waveform, silent);
+            let result =
+                channel.send_voice(discord, done, ogg, duration_ms, waveform, silent, reply);
             publish(channel, discord, done, events);
             let _ = events.send(Event::VoiceSent {
                 room,

@@ -195,21 +195,19 @@ impl PrivateFile {
     }
 
     fn read_map(&self) -> Result<HashMap<String, String>> {
-        let bytes = fs::read(&self.path)
-            .map_err(|_| anyhow!("could not read the credentials file"))?;
+        let bytes =
+            fs::read(&self.path).map_err(|_| anyhow!("could not read the credentials file"))?;
         if bytes.is_empty() {
             return Ok(HashMap::new());
         }
-        serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow!("could not read the credentials file"))
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("could not read the credentials file"))
     }
 
     fn write_map(&self, map: &HashMap<String, String>) -> Result<()> {
         let bytes = serde_json::to_vec(map)
             .map_err(|_| anyhow!("could not encode the credentials file"))?;
         let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, &bytes)
-            .map_err(|_| anyhow!("could not write the credentials file"))?;
+        fs::write(&tmp, &bytes).map_err(|_| anyhow!("could not write the credentials file"))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -326,7 +324,7 @@ fn with_vault<T>(run: impl FnOnce(&dyn Vault) -> Result<T>) -> Result<T> {
     if crate::client::test_server().is_some() {
         return run(test_vault());
     }
-    if keyring::Entry::store_status().is_ok() {
+    if keyring::Entry::store_status().is_ok() && keyring::Entry::new(SERVICE, "probe").is_ok() {
         return run(&Os);
     }
     // The OS credential store is unavailable: keep credentials in a private file.

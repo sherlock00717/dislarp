@@ -21,7 +21,9 @@ impl Application {
     }
 
     pub(super) fn add_friend(&mut self, username: String) -> Vec<Effect> {
-        let username = username.trim().trim_start_matches('@').to_lowercase();
+        let trimmed = username.trim().trim_start_matches('@');
+        let username = trimmed.to_lowercase();
+        let preview = self.state.preview;
         let Some(dialog) = self
             .state
             .add_friend
@@ -35,9 +37,136 @@ impl Application {
         }
         dialog.sending = true;
         dialog.outcome = None;
+        if preview {
+            // No account or backend behind the preview: the request goes
+            // into this window's own list, and the dialog answers at once.
+            let display = trimmed.to_owned();
+            let id = format!("@{username}:preview.local");
+            let known = self.state.friends.iter().any(|friend| friend.id == id)
+                || self
+                    .state
+                    .friend_requests
+                    .iter()
+                    .any(|request| request.id == id);
+            if !known {
+                self.state.friend_requests.push(chat::FriendRequest {
+                    id,
+                    name: display.clone(),
+                    avatar: None,
+                    incoming: false,
+                    spam: false,
+                });
+                self.state.people_changed();
+            }
+            if let Some(dialog) = self.state.add_friend.as_mut() {
+                dialog.sending = false;
+                dialog.outcome = Some(Ok(display));
+            }
+            return vec![];
+        }
         vec![Effect::Backend(Command::Discord(
             DiscordCommand::AddFriend { username },
         ))]
+    }
+
+    /// Sends a friend request, or accepts one sent to this account. The
+    /// preview has no account to ask, so a request stays in its own lists.
+    pub(super) fn befriend(&mut self, user: String) -> Vec<Effect> {
+        if self.state.preview {
+            return self.preview_befriend(user);
+        }
+        // Discord takes no request to someone blocked.
+        match self.state.relation(&user) {
+            Relation::Stranger | Relation::Incoming if !self.state.is_blocked(&user) => {
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Friend {
+                    user,
+                    add: true,
+                }))]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// Accepts a friend request, or withdraws one this account sent. The
+    /// preview changes only its own lists.
+    pub(super) fn remove_friend_request(&mut self, user: String) -> Vec<Effect> {
+        if self.state.preview {
+            let before = self.state.friend_requests.len();
+            self.state
+                .friend_requests
+                .retain(|request| request.id != user);
+            if self.state.friend_requests.len() != before {
+                self.state.people_changed();
+            }
+            return vec![];
+        }
+        match self.state.relation(&user) {
+            Relation::Incoming | Relation::Outgoing => {
+                vec![Effect::Backend(Command::Discord(DiscordCommand::Friend {
+                    user,
+                    add: false,
+                }))]
+            }
+            _ => vec![],
+        }
+    }
+
+    /// How the preview answers a friend request: accepting moves an
+    /// incoming request into the friends list, and asking a stranger adds an
+    /// outgoing request. Nothing goes to a backend.
+    fn preview_befriend(&mut self, user: String) -> Vec<Effect> {
+        if let Some(index) = self
+            .state
+            .friend_requests
+            .iter()
+            .position(|request| request.id == user)
+        {
+            if !self.state.friend_requests[index].incoming {
+                return vec![];
+            }
+            let request = self.state.friend_requests.remove(index);
+            if !self.state.friends.iter().any(|friend| friend.id == request.id) {
+                self.state.friends.push(chat::Friend {
+                    id: request.id.clone(),
+                    name: request.name.clone(),
+                    nickname: None,
+                    avatar: request.avatar.clone(),
+                    decoration: None,
+                    presence: Some(chat::Presence::Online),
+                    activity: None,
+                    activities: Default::default(),
+                    since: None,
+                    style: None,
+                });
+            }
+            if !self.state.discord_friends.iter().any(|id| id == &request.id) {
+                let mut ids = self.state.discord_friends.to_vec();
+                ids.push(request.id);
+                self.state.discord_friends = Arc::from(ids);
+            }
+            self.state.people_changed();
+            return vec![];
+        }
+        if user.is_empty()
+            || self.state.is_blocked(&user)
+            || self.state.relation(&user) != Relation::Stranger
+        {
+            return vec![];
+        }
+        let name = self
+            .state
+            .person(&user)
+            .map(|person| person.name)
+            .unwrap_or_else(|| user.clone());
+        self.state.friend_requests.push(chat::FriendRequest {
+            id: user,
+            name,
+            avatar: None,
+            incoming: false,
+            spam: false,
+        });
+        self.state.people_changed();
+        vec![]
     }
 
     pub(super) fn set_custom_status(
@@ -270,8 +399,9 @@ impl Application {
                 .account
                 .as_ref()
                 .is_some_and(|account| account.premium_type > 0)
-                && !crate::plugins::fake_nitro::enabled()
             {
+                // Upstream limits FakeNitro's emoji bypass to CHAT and guild
+                // sticker intentions, deliberately not a custom status.
                 return Err("A custom emoji in a status needs Discord Nitro.");
             }
             return snapshot
@@ -293,6 +423,7 @@ impl Application {
                         emoji.animated,
                         chat::EMOJI_PICTURE_SIZE,
                     ),
+                    fake: false,
                 })
                 .ok_or("None of your servers has that emoji.");
         }
@@ -524,6 +655,56 @@ impl Application {
         }
     }
 
+    /// Deletes one recent mention record, by message id, from the account's
+    /// Mentions inbox, as Discord's Clear button does. The request goes out
+    /// once the account is linked; a preview or an unlinked account cannot
+    /// delete anything, and says so by doing nothing. The answer arrives as
+    /// `Event::RecentMentionDeleted`, which drops the row when Discord agreed.
+    pub(super) fn delete_recent_mention(&mut self, message_id: String) -> Vec<Effect> {
+        if self.state.preview || self.state.discord_user.is_none() {
+            return vec![];
+        }
+        if message_id.is_empty() {
+            return vec![];
+        }
+        tracing::info!(%message_id, "deleting a recent mention");
+        vec![Effect::Backend(Command::Discord(
+            DiscordCommand::DeleteRecentMention(message_id),
+        ))]
+    }
+
+    /// A recent mention deletion answered for `message_id`: the row goes when
+    /// Discord says it's gone, and stays when it doesn't. The window had
+    /// already hidden it locally while the request was on its way, so this is
+    /// what keeps the list's own copy honest between a refetch and that.
+    pub(super) fn recent_mention_deleted(
+        &mut self,
+        message_id: String,
+        result: Result<(), String>,
+    ) {
+        match result {
+            Ok(()) => {
+                let item = format!("d:{message_id}");
+                let kept: Vec<_> = self
+                    .state
+                    .recent_mentions
+                    .iter()
+                    .filter(|(_, message)| message.item != item)
+                    .cloned()
+                    .collect();
+                if kept.len() != self.state.recent_mentions.len() {
+                    self.state.recent_mentions = Arc::new(kept);
+                }
+            }
+            Err(error) => {
+                // Not deleted, and the window has already hidden it: say so
+                // instead of leaving the user believing it is gone.
+                self.state.notice = Some(format!("Could not clear a mention: {error}"));
+                tracing::warn!(%error, %message_id, "could not delete a recent mention");
+            }
+        }
+    }
+
     /// Shows what a Discord snapshot says about the account and its lists.
     #[cfg(feature = "discord")]
     pub(super) fn show_snapshot(
@@ -531,6 +712,11 @@ impl Application {
         snapshot: Arc<dislarp_discord::service::Snapshot>,
     ) -> Vec<Effect> {
         self.state.discord_online = snapshot.status == dislarp_discord::service::Status::Online;
+        // Translator's `$discord` target follows the account's own locale
+        // from READY, not the client's compiled-in HTTP locale.
+        if !snapshot.locale.is_empty() {
+            crate::translator::set_discord_locale(&snapshot.locale);
+        }
         if let Some(account) = &snapshot.account {
             self.state.account_username =
                 Some(account.username.clone()).filter(|name| !name.is_empty());

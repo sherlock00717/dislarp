@@ -16,6 +16,8 @@ use dislarp_core::{
     application::{Action, AppState, Navigation},
     chat::{ChatRoom, ChatServer, MarkKind, VoicePerson},
     discord,
+    organization::SortMode,
+    read_all_notifications::{self as read_all, ChannelState, GuildState, Target},
     themes::lists::{LabelPlace, PillMode, RailShape, RailTiles},
 };
 use iced::{
@@ -40,6 +42,11 @@ pub struct Rail {
     pub items: Vec<RailItem>,
     pub scroll: crate::sync::Scroll,
     dragging: Option<Drag>,
+    /// ReadAllNotificationsButton's right-click menu, at the press point.
+    read_all_menu: Option<iced::Point>,
+    /// Its confirmation question: `None` for a left click, `Some(target)`
+    /// for a menu choice.
+    read_all_confirm: Option<Option<Target>>,
 }
 
 struct Drag {
@@ -80,6 +87,8 @@ impl Rail {
             items: Vec::new(),
             scroll: crate::sync::Scroll::new(height),
             dragging: None,
+            read_all_menu: None,
+            read_all_confirm: None,
         }
     }
 }
@@ -180,6 +189,16 @@ pub enum Event {
     /// A middle click on a server or a folder marks it all read, as its
     /// menu's Mark as read does.
     MarkRead(String),
+    /// ReadAllNotificationsButton's "read all" tile was left clicked.
+    ReadAll,
+    /// Its tile was right clicked: the menu opens where it was pressed.
+    ReadAllMenu(iced::Point),
+    /// A target chosen from the "read all" menu.
+    ReadAllTarget(Target),
+    /// The read-all confirmation was answered.
+    ReadAllConfirm(bool),
+    /// The "read all" menu or confirmation was dismissed.
+    ReadAllClose,
 }
 
 /// The DM home's marks.
@@ -351,6 +370,60 @@ pub fn home(state: &AppState) -> Home {
     }
 }
 
+/// Servers in the order `mode` asks for: Name alphabetically, Unread with
+/// unread servers then mentions first, Recent in the core's recent order,
+/// and Manual in `manual` when a manual order exists, else the given order
+/// (a folder's own membership order).
+fn sort_server_list<'a>(
+    mut list: Vec<&'a Arc<ChatServer>>,
+    mode: SortMode,
+    manual: &[String],
+    recency: &[String],
+    marks: &impl Fn(&ChatServer) -> ServerMarks,
+) -> Vec<&'a Arc<ChatServer>> {
+    match mode {
+        SortMode::Manual => {
+            if !manual.is_empty() {
+                let mut ordered = Vec::with_capacity(list.len());
+                for id in manual {
+                    if let Some(pos) = list.iter().position(|server| &server.id == id) {
+                        ordered.push(list.remove(pos));
+                    }
+                }
+                ordered.extend(list);
+                return ordered;
+            }
+        }
+        SortMode::Name => {
+            list.sort_by(|a, b| {
+                a.name
+                    .to_lowercase()
+                    .cmp(&b.name.to_lowercase())
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        SortMode::Unread => {
+            list.sort_by(|a, b| {
+                let (a_marks, b_marks) = (marks(a), marks(b));
+                (usize::from(b_marks.unread), b_marks.mentions)
+                    .cmp(&(usize::from(a_marks.unread), a_marks.mentions))
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+        }
+        SortMode::Recent => {
+            let position = |server: &ChatServer| {
+                recency
+                    .iter()
+                    .position(|id| id == &server.id)
+                    .unwrap_or(usize::MAX)
+            };
+            list.sort_by_key(|server| position(server));
+        }
+    }
+    list
+}
+
 /// The rail's rows, from the core's state: the unread DMs (in the core's
 /// order, latest first), a line, then each server, and each folder with its
 /// servers after it while it's open.
@@ -376,7 +449,7 @@ pub fn rail(
         })
         .map(|room| RailItem {
             id: room.id.clone(),
-            name: dislarp_core::chat_names::display(&room.name).into_owned(),
+            name: dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
             icon: room.avatar.clone(),
             group_icon: room_group_icon(room),
             kind: Kind::Dm,
@@ -470,25 +543,16 @@ pub fn rail(
     // Local folders from Settings > Folders & DMs, laid over the rail as
     // local:<id>. They never change Discord's folders.
     let mut local_placed: HashSet<String> = HashSet::new();
-    let mut folder_ids: Vec<String> = org
-        .folder_order
-        .iter()
-        .filter(|id| org.folders.contains_key(*id))
-        .cloned()
-        .collect();
-    for id in org.folders.keys() {
-        if !folder_ids.contains(id) {
-            folder_ids.push(id.clone());
-        }
-    }
+    let mut folder_ids = org.ordered_folder_ids();
     match org.folder_sort {
-        dislarp_core::organization::SortMode::Name => folder_ids.sort_by(|a, b| {
+        SortMode::Name => folder_ids.sort_by(|a, b| {
             org.folders[a]
                 .name
                 .to_lowercase()
                 .cmp(&org.folders[b].name.to_lowercase())
+                .then_with(|| a.cmp(b))
         }),
-        dislarp_core::organization::SortMode::Unread => {
+        SortMode::Unread => {
             let score = |id: &String| {
                 org.folders[id]
                     .server_ids
@@ -502,9 +566,19 @@ pub fn rail(
                         (unread + one, mentions + count)
                     })
             };
-            folder_ids.sort_by_key(|id| std::cmp::Reverse(score(id)));
+            folder_ids.sort_by(|a, b| {
+                score(b)
+                    .cmp(&score(a))
+                    .then_with(|| {
+                        org.folders[a]
+                            .name
+                            .to_lowercase()
+                            .cmp(&org.folders[b].name.to_lowercase())
+                    })
+                    .then_with(|| a.cmp(b))
+            });
         }
-        dislarp_core::organization::SortMode::Recent => {
+        SortMode::Recent => {
             let position = |id: &String| {
                 org.folders[id]
                     .server_ids
@@ -513,20 +587,49 @@ pub fn rail(
                     .min()
                     .unwrap_or(usize::MAX)
             };
-            folder_ids.sort_by_key(position);
+            folder_ids.sort_by(|a, b| {
+                position(a)
+                    .cmp(&position(b))
+                    .then_with(|| {
+                        org.folders[a]
+                            .name
+                            .to_lowercase()
+                            .cmp(&org.folders[b].name.to_lowercase())
+                    })
+                    .then_with(|| a.cmp(b))
+            });
         }
-        dislarp_core::organization::SortMode::Manual => {}
+        SortMode::Manual => {}
     }
+    let all_recency: Vec<String> = state
+        .servers
+        .iter()
+        .map(|server| server.id.clone())
+        .collect();
+    let manual_server_order: Vec<String> = if org.server_order.is_empty() {
+        Vec::new()
+    } else {
+        org.manual_server_ids(&all_recency)
+    };
     for fid in folder_ids {
         let Some(folder) = org.folders.get(&fid) else {
             continue;
         };
-        let inside: Vec<&Arc<ChatServer>> = folder
+        let mut seen = HashSet::new();
+        let base: Vec<&Arc<ChatServer>> = folder
             .server_ids
             .iter()
+            .filter(|sid| seen.insert((*sid).clone()))
             .filter(|sid| !local_placed.contains(*sid))
             .filter_map(|sid| state.servers.iter().find(|server| &server.id == sid))
             .collect();
+        let inside = sort_server_list(
+            base,
+            org.server_sort,
+            &manual_server_order,
+            &all_recency,
+            &marks,
+        );
         for server in &inside {
             local_placed.insert(server.id.clone());
         }
@@ -577,36 +680,118 @@ pub fn rail(
             }
         }
     }
-    let mut ordered: Vec<&Arc<ChatServer>> = state
+    let top: Vec<&Arc<ChatServer>> = state
         .servers
         .iter()
         .filter(|server| !local_placed.contains(&server.id))
         .collect();
-    match org.server_sort {
-        dislarp_core::organization::SortMode::Manual => {
-            let all: Vec<String> = state
-                .servers
-                .iter()
-                .map(|server| server.id.clone())
-                .collect();
-            ordered = org
-                .manual_server_ids(&all)
-                .iter()
-                .filter_map(|id| ordered.iter().find(|server| &server.id == id).copied())
-                .collect();
+    // Keep a Discord folder's servers together while sorting: sorting the
+    // flattened list alone can split a folder into two rail tiles.
+    let mut groups: Vec<Vec<&Arc<ChatServer>>> = Vec::new();
+    let mut folder_groups: HashMap<String, usize> = HashMap::new();
+    for server in top {
+        if let Some(folder) = &server.folder {
+            if let Some(&at) = folder_groups.get(&folder.id) {
+                groups[at].push(server);
+            } else {
+                let at = groups.len();
+                folder_groups.insert(folder.id.clone(), at);
+                groups.push(vec![server]);
+            }
+        } else {
+            groups.push(vec![server]);
         }
-        dislarp_core::organization::SortMode::Name => {
-            ordered.sort_by_key(|server| server.name.to_lowercase());
-        }
-        dislarp_core::organization::SortMode::Unread => {
-            let mut scored: Vec<(&Arc<ChatServer>, ServerMarks)> =
-                ordered.into_iter().map(|s| (s, marks(s))).collect();
-            scored
-                .sort_by_key(|(_, m)| (std::cmp::Reverse(m.unread), std::cmp::Reverse(m.mentions)));
-            ordered = scored.into_iter().map(|(server, _)| server).collect();
-        }
-        dislarp_core::organization::SortMode::Recent => {}
     }
+    for group in &mut groups {
+        let taken = std::mem::take(group);
+        *group = sort_server_list(
+            taken,
+            org.server_sort,
+            &manual_server_order,
+            &all_recency,
+            &marks,
+        );
+    }
+    let group_name = |group: &Vec<&Arc<ChatServer>>| -> String {
+        group
+            .first()
+            .and_then(|server| {
+                server
+                    .folder
+                    .as_ref()
+                    .and_then(|folder| folder.name.as_ref().map(|name| name.to_lowercase()))
+            })
+            .unwrap_or_else(|| {
+                group
+                    .first()
+                    .map(|server| server.name.to_lowercase())
+                    .unwrap_or_default()
+            })
+    };
+    let group_id = |group: &Vec<&Arc<ChatServer>>| -> String {
+        group
+            .first()
+            .map(|server| server.id.clone())
+            .unwrap_or_default()
+    };
+    match org.server_sort {
+        SortMode::Manual => {
+            if !manual_server_order.is_empty() {
+                let rank = |group: &Vec<&Arc<ChatServer>>| {
+                    group
+                        .iter()
+                        .filter_map(|server| {
+                            manual_server_order.iter().position(|id| id == &server.id)
+                        })
+                        .min()
+                        .unwrap_or(usize::MAX)
+                };
+                groups.sort_by(|a, b| {
+                    rank(a)
+                        .cmp(&rank(b))
+                        .then_with(|| group_name(a).cmp(&group_name(b)))
+                        .then_with(|| group_id(a).cmp(&group_id(b)))
+                });
+            }
+        }
+        SortMode::Name => groups.sort_by(|a, b| {
+            group_name(a)
+                .cmp(&group_name(b))
+                .then_with(|| group_id(a).cmp(&group_id(b)))
+        }),
+        SortMode::Unread => {
+            let score = |group: &Vec<&Arc<ChatServer>>| {
+                group.iter().map(|server| marks(server)).fold(
+                    (0usize, 0u64),
+                    |(unread, mentions), one| {
+                        (unread + usize::from(one.unread), mentions + one.mentions)
+                    },
+                )
+            };
+            groups.sort_by(|a, b| {
+                score(b)
+                    .cmp(&score(a))
+                    .then_with(|| group_name(a).cmp(&group_name(b)))
+                    .then_with(|| group_id(a).cmp(&group_id(b)))
+            });
+        }
+        SortMode::Recent => {
+            let rank = |group: &Vec<&Arc<ChatServer>>| {
+                group
+                    .iter()
+                    .filter_map(|server| all_recency.iter().position(|id| id == &server.id))
+                    .min()
+                    .unwrap_or(usize::MAX)
+            };
+            groups.sort_by(|a, b| {
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| group_name(a).cmp(&group_name(b)))
+                    .then_with(|| group_id(a).cmp(&group_id(b)))
+            });
+        }
+    }
+    let ordered: Vec<&Arc<ChatServer>> = groups.into_iter().flatten().collect();
     let mut servers = ordered.into_iter().peekable();
     while let Some(server) = servers.next() {
         let Some(folder) = &server.folder else {
@@ -1056,16 +1241,18 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         if let Some(toward) = target.strip_prefix("local:") {
                             drop(org.move_folder_relative(folder, toward, before.unwrap_or(true)));
                             // A drag fixes the order, so show it as Manual.
-                            org.folder_sort = dislarp_core::organization::SortMode::Manual;
+                            org.folder_sort = SortMode::Manual;
                         }
                     } else if let Some(folder) = target.strip_prefix("local:") {
                         drop(org.move_server_to_folder(folder, &drag.server, None));
+                        org.server_sort = SortMode::Manual;
                     } else if let Some(folder) = org.folder_of_server(&target) {
                         drop(org.move_server_to_folder(
                             &folder,
                             &drag.server,
                             Some((&target, before.unwrap_or(false))),
                         ));
+                        org.server_sort = SortMode::Manual;
                     } else {
                         org.remove_server_from_local_folders(&drag.server);
                         if all.contains(&target) {
@@ -1075,7 +1262,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                                 &target,
                                 before.unwrap_or(false),
                             );
-                            org.server_sort = dislarp_core::organization::SortMode::Manual;
+                            org.server_sort = SortMode::Manual;
                         }
                     }
                     crate::layout::store(
@@ -1138,8 +1325,122 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             return crate::place_menus::open_place_menu(app, &id, at, false);
         }
         Event::MarkRead(id) => app.client.dispatch(Action::MarkRead(id)),
+        Event::ReadAll => {
+            if !read_all_enabled(app) {
+                return Task::none();
+            }
+            app.rail.read_all_menu = None;
+            let settings = read_all::settings();
+            let targets = read_all_targets(app, &settings, None);
+            if targets.is_empty() {
+                app.rail.read_all_confirm = None;
+                return Task::none();
+            }
+            if read_all::needs_confirm(&settings) {
+                app.rail.read_all_confirm = Some(None);
+                return Task::none();
+            }
+            app.rail.read_all_confirm = None;
+            mark_read_all(app, &targets);
+            return app.sync();
+        }
+        Event::ReadAllMenu(at) => {
+            if !read_all_enabled(app) {
+                return Task::none();
+            }
+            app.rail.read_all_confirm = None;
+            app.rail.read_all_menu = Some(at);
+            return Task::none();
+        }
+        Event::ReadAllTarget(target) => {
+            if !read_all_enabled(app) {
+                return Task::none();
+            }
+            app.rail.read_all_menu = None;
+            let settings = read_all::settings();
+            let targets = read_all_targets(app, &settings, Some(target));
+            if targets.is_empty() {
+                app.rail.read_all_confirm = None;
+                return Task::none();
+            }
+            if read_all::needs_confirm(&settings) {
+                app.rail.read_all_confirm = Some(Some(target));
+                return Task::none();
+            }
+            app.rail.read_all_confirm = None;
+            mark_read_all(app, &targets);
+            return app.sync();
+        }
+        Event::ReadAllConfirm(yes) => {
+            let pending = app.rail.read_all_confirm.take();
+            if !yes || !read_all_enabled(app) {
+                return Task::none();
+            }
+            let Some(target) = pending else {
+                return Task::none();
+            };
+            let settings = read_all::settings();
+            let targets = read_all_targets(app, &settings, target);
+            if !targets.is_empty() {
+                mark_read_all(app, &targets);
+                return app.sync();
+            }
+            return Task::none();
+        }
+        Event::ReadAllClose => {
+            app.rail.read_all_menu = None;
+            app.rail.read_all_confirm = None;
+            return Task::none();
+        }
     }
     app.sync()
+}
+
+/// Whether ReadAllNotificationsButton is on in the registry.
+fn read_all_enabled(app: &App) -> bool {
+    app.plugins.is_enabled(read_all::PLUGIN_ID)
+}
+
+/// The rooms a read-all action marks read: `None` is the left click's batch
+/// settings, `Some(target)` one of the right-click menu's target sets.
+fn read_all_targets(
+    app: &App,
+    settings: &read_all::Settings,
+    target: Option<Target>,
+) -> Vec<String> {
+    let state = app.client.state();
+    let rooms: Vec<&ChatRoom> = state.rooms.iter().map(|room| room.as_ref()).collect();
+    let guilds: Vec<GuildState> = state
+        .servers
+        .iter()
+        .map(|server| GuildState::from_server(server, &rooms))
+        .collect();
+    let dms: Vec<ChannelState> = state
+        .rooms
+        .iter()
+        .filter(|room| room.direct)
+        .map(|room| ChannelState::from_room(room))
+        .collect();
+    match target {
+        Some(target) => read_all::select(&guilds, &dms, target, settings),
+        None => read_all::left_click(&guilds, &dms, settings),
+    }
+}
+
+/// Dispatches MarkRead for every room `targets` names.
+fn mark_read_all(app: &mut App, targets: &[String]) {
+    for room in targets {
+        app.client.dispatch(Action::MarkRead(room.clone()));
+    }
+}
+
+/// The confirmation's English question for a pending read-all action.
+fn read_all_question(pending: Option<Target>) -> String {
+    match pending {
+        None => "Mark all unread as read?".to_owned(),
+        Some(Target::Dms) => "Mark DMs as read?".to_owned(),
+        Some(target) => format!("Mark {} as read?", target.label().to_lowercase()),
+    }
 }
 
 impl<'a> View<'a> {
@@ -1292,6 +1593,12 @@ impl<'a> View<'a> {
         let tiles = self.tiles();
         let rail_width = self.rail_width();
         let viewport = self.s.scroll;
+        let show_read_all = self.read_all_shown();
+        let read_all_height = if show_read_all {
+            self.read_all_height()
+        } else {
+            0.0
+        };
         let mut top = 0.0;
         let destination = self.destination();
         let mut rows = Rows::new(
@@ -1300,8 +1607,18 @@ impl<'a> View<'a> {
                 .iter()
                 .enumerate()
                 .map(|(i, item)| item.height(i, tiles))
-                .sum(),
+                .sum::<f32>()
+                + read_all_height,
         );
+        if show_read_all {
+            top = read_all_height;
+            if read_all_height >= viewport.offset - MARGIN
+                && 0.0 <= viewport.offset + viewport.height + MARGIN
+            {
+                rows.push(key("read-all"), 0.0, read_all_height, self.read_all_tile());
+            }
+        }
+        let anim = anim::Animator::new();
         for (index, item) in self.s.items.iter().enumerate() {
             let height = item.height(index, tiles);
             let at = top;
@@ -1312,16 +1629,26 @@ impl<'a> View<'a> {
                 continue;
             }
             // Each row reaches above its tile for the call speaker.
+            let shown = self.rail_row(
+                index,
+                item,
+                height,
+                destination.as_ref().filter(|drop| drop.item.id == item.id),
+            );
+            // BetterAnimations' Servers module: a tile that switches to
+            // selected, turns unread or joins the rail is rebuilt under a
+            // new key and enters with the preset (slide by default).
+            let shown = anim.reveal(
+                shown,
+                dislarp_core::better_animations::Surface::Servers,
+                (rail_width, height),
+                theme.rail,
+            );
             rows.push(
-                key(&item.id),
+                anim.key(key(&item.id), rail_anim_state(item)),
                 at - ABOVE,
                 height + ABOVE,
-                self.rail_row(
-                    index,
-                    item,
-                    height,
-                    destination.as_ref().filter(|drop| drop.item.id == item.id),
-                ),
+                shown,
             );
         }
         let list = scroll_view(rows)
@@ -1363,9 +1690,14 @@ impl<'a> View<'a> {
                         .height(1)
                         .into(),
                 };
+                let home = anim.reveal(
+                    self.home_tile(),
+                    dislarp_core::better_animations::Surface::Servers,
+                    (rail_width, TILE),
+                    theme.rail,
+                );
                 column![
-                    container(self.home_tile())
-                        .center_y(tiles.height + 2.0 * tiles.pad + self.label_height()),
+                    container(home).center_y(tiles.height + 2.0 * tiles.pad + self.label_height()),
                     divider,
                     list
                 ]
@@ -1374,9 +1706,13 @@ impl<'a> View<'a> {
             }
             None => {
                 let line = container(bar(theme.outline, 32, 1)).center_x(rail_width);
-                column![self.home_tile(), line, list]
-                    .spacing(GAP)
-                    .width(rail_width)
+                let home = anim.reveal(
+                    self.home_tile(),
+                    dislarp_core::better_animations::Surface::Servers,
+                    (rail_width, TILE),
+                    theme.rail,
+                );
+                column![home, line, list].spacing(GAP).width(rail_width)
             }
         };
         // As Slint: a theme's art at the rail's foot (a power light). The
@@ -1442,11 +1778,15 @@ impl<'a> View<'a> {
                 }
             }
         }
-        layers
-            .push(content)
-            .width(rail_width)
-            .height(Length::Fill)
-            .into()
+        if let Some(overlay) = self.read_all_overlay() {
+            layers = layers.push(content);
+            layers = layers
+                .push(controls::outside(Message::Rail(Event::ReadAllClose), false))
+                .push(overlay);
+        } else {
+            layers = layers.push(content);
+        }
+        layers.width(rail_width).height(Length::Fill).into()
     }
 
     /// A theme's text rail: the same navigation and menus as the tile rail,
@@ -1623,6 +1963,7 @@ impl<'a> View<'a> {
         let tiles = self.tiles();
         let height = themed_top_height(self.cx.themes.package_layout(&theme.id));
         let cell_width = self.tile_size().0.max(self.folder_size().0).max(40.0) + 20.0;
+        let anim = anim::Animator::new();
         let mut cells = row![container(self.home_tile()).width(cell_width).height(height)]
             .align_y(Alignment::Center)
             .spacing(0);
@@ -1663,9 +2004,14 @@ impl<'a> View<'a> {
                 continue;
             }
             cells = cells.push(
-                container(self.rail_row(index, item, height, None))
-                    .width(cell_width)
-                    .height(height),
+                container(anim.reveal(
+                    self.rail_row(index, item, height, None),
+                    dislarp_core::better_animations::Surface::Servers,
+                    (cell_width, height),
+                    theme.rail,
+                ))
+                .width(cell_width)
+                .height(height),
             );
         }
         let state = self.cx.state;
@@ -1814,6 +2160,115 @@ impl<'a> View<'a> {
             })
             .into()
         }
+    }
+
+    /// Whether the read-all tile shows: ReadAllNotificationsButton is on.
+    fn read_all_shown(self) -> bool {
+        !self.top_rail() && self.cx.plugins.is_enabled(read_all::PLUGIN_ID)
+    }
+
+    /// The read-all row's height, its tile and label plus the gap below.
+    fn read_all_height(self) -> f32 {
+        let gap = self
+            .tiles()
+            .map_or(GAP, |tiles| tiles.gap + 2.0 * tiles.pad);
+        self.tile_size().1 + self.label_height() + gap
+    }
+
+    /// The circular "read all" tile at the top of the server list: literal
+    /// lowercase text in a round tile, as upstream draws it.
+    fn read_all_tile(self) -> Element<'a, Message> {
+        let theme = self.cx.look.theme;
+        let (width, height) = self.tile_size();
+        let radius = width.min(height) / 2.0;
+        let pointed = self.cx.pointed.rail.as_deref() == Some("read-all");
+        let ground = if pointed {
+            theme.raised
+        } else {
+            crate::theme::mix(theme.raised, theme.rail, 0.83)
+        };
+        let ink = if pointed { theme.text } else { theme.secondary };
+        let face: Element<'a, Message> = container(
+            text("read all")
+                .size((width * 0.24).clamp(9.0, 12.0))
+                .font(BOLD)
+                .color(ink)
+                .align_x(Alignment::Center),
+        )
+        .center(width)
+        .center(height)
+        .style(move |_| rounded(ground, radius))
+        .into();
+        let face = crate::widgets::motion::interactive_cued(
+            face,
+            theme.motion(),
+            theme.accent,
+            radius,
+            theme.has_hover_cue(),
+            theme.has_press_cue(),
+        );
+        let marks = Marks {
+            pointed,
+            ..Marks::default()
+        };
+        let tile = self.tile_cell(
+            "read-all".into(),
+            ("read all".into(), controls::tip(theme, "Mark all as read")),
+            face,
+            (width, height, ABOVE),
+            marks,
+            Message::Rail(Event::ReadAll),
+        );
+        let spot = self.cx.pressed;
+        RightPress::new(tile, move |_| Message::Rail(Event::ReadAllMenu(spot.get()))).into()
+    }
+
+    /// The read-all right-click menu or confirmation, drawn over the rail.
+    fn read_all_overlay(self) -> Option<Element<'a, Message>> {
+        if !self.read_all_shown() {
+            return None;
+        }
+        let theme = self.cx.look.theme;
+        let rail_width = self.rail_width();
+        let menu_button = |label: String, message: Message| -> Element<'a, Message> {
+            iced::widget::button(container(text(label).size(13).color(theme.text)).padding([6, 10]))
+                .padding(0)
+                .width(Length::Fill)
+                .on_press(message)
+                .style(controls::lit_style(None, theme.wash(0.1), 4.0))
+                .into()
+        };
+        if let Some(pending) = self.s.read_all_confirm {
+            let question = read_all_question(pending);
+            let panel = container(
+                column![
+                    text(question).size(13).color(theme.text),
+                    menu_button("Confirm".into(), Message::Rail(Event::ReadAllConfirm(true)),),
+                    menu_button("Cancel".into(), Message::Rail(Event::ReadAllClose)),
+                ]
+                .spacing(2),
+            )
+            .padding(6)
+            .width(rail_width - 8.0)
+            .style(controls::tip_style(theme));
+            return Some(controls::placed(panel, 4.0, 80.0));
+        }
+        let at = self.s.read_all_menu?;
+        let rows: Vec<Element<'a, Message>> = Target::MENU
+            .iter()
+            .map(|(target, label)| {
+                menu_button(
+                    (*label).to_owned(),
+                    Message::Rail(Event::ReadAllTarget(*target)),
+                )
+            })
+            .collect();
+        let menu = container(column(rows).spacing(2))
+            .padding(4)
+            .width(192.0)
+            .style(controls::tip_style(theme));
+        let y = (at.y - 8.0).clamp(8.0, (self.cx.look.window.height - 200.0).max(8.0));
+        Some(controls::placed(menu, (rail_width - 4.0).max(4.0), y))
     }
 
     /// The DM home: the app's logo, as Discord puts its own there.
@@ -3102,7 +3557,7 @@ impl<'a> View<'a> {
                 row![
                     self.cx.look.glyph(icon, 16, theme.muted),
                     column![
-                        elide(dislarp_core::chat_names::display(&room.name))
+                        elide(dislarp_core::chat_names::display_for_room(room, &room.name))
                             .size(12)
                             .font(BOLD)
                             .color(theme.secondary),
@@ -3188,6 +3643,379 @@ impl<'a> View<'a> {
     }
 }
 
+/// A rail row's animation-relevant marks, hashed so BetterAnimations
+/// rebuilds a tile when its selection, unread state, mentions, call marks
+/// or open folder state changes.
+fn rail_anim_state(item: &RailItem) -> u64 {
+    use std::hash::Hash;
+    anim::state_of(|hasher| {
+        item.selected.hash(hasher);
+        item.unread.hash(hasher);
+        item.badge.hash(hasher);
+        item.call.hash(hasher);
+        item.unavailable.hash(hasher);
+        item.media
+            .map(|media| match media {
+                Media::Voice => 0u8,
+                Media::Video => 1,
+                Media::Screen => 2,
+            })
+            .hash(hasher);
+        item.busy.0.len().hash(hasher);
+        item.busy
+            .0
+            .first()
+            .map(|room| room.id.as_str())
+            .hash(hasher);
+        matches!(item.kind, Kind::Folder { open: true, .. }).hash(hasher);
+        matches!(item.kind, Kind::Nested { .. }).hash(hasher);
+    })
+}
+
+/// BetterAnimations' resolved presets, mapped one to one onto the reveal
+/// widget's [`RevealSpec`](crate::widgets::RevealSpec) and applied to the
+/// chrome surfaces these navigation views draw. With the plugin off (or a
+/// surface's module disabled) no integrator returns a spec, so every view
+/// falls back to its stock instant layout and element tree.
+pub(crate) mod anim {
+    use std::hash::{Hash, Hasher};
+    use std::time::Duration;
+
+    use dislarp_core::better_animations::{
+        self, AnimationStyle, Axis, BezierMode as CoreMode, Easing as CoreEasing,
+        EasingStyle as CoreStyle, Phase, PresetSpec, Surface, Translation,
+    };
+    use dislarp_iced_kit::widgets::reveal::{BezierMode as KitMode, EasingStyle as KitStyle};
+    use iced::{Color, Element, Vector};
+
+    use crate::widgets::{
+        Easing as KitEasing, Origin, Pose, RevealSpec, reveal as reveal_widget,
+        reveal_gone as reveal_gone_widget,
+    };
+
+    /// The gap between successive rows' starts when a section opens.
+    const STAGGER_MS: u64 = 14;
+
+    /// A settings snapshot for one view build: the global plugin switch is
+    /// read once, and only when it is on are the settings copied.
+    pub(crate) struct Animator {
+        settings: Option<better_animations::Settings>,
+    }
+
+    impl Animator {
+        pub(crate) fn new() -> Self {
+            Self {
+                settings: better_animations::enabled().then(better_animations::settings),
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn for_settings(settings: better_animations::Settings) -> Self {
+            Self {
+                settings: Some(settings),
+            }
+        }
+
+        #[cfg(test)]
+        pub(crate) fn disabled() -> Self {
+            Self { settings: None }
+        }
+
+        /// Whether the plugin is on: row keys only include animation state
+        /// while it is, so plugin-off keeps the exact stock tree.
+        #[cfg(test)]
+        pub(crate) fn is_on(&self) -> bool {
+            self.settings.is_some()
+        }
+
+        /// A row's list key. With the plugin on the state (selection,
+        /// unread, badge, open section) joins it, so a changed row is a new
+        /// node and its reveal plays; with it off the key is unchanged.
+        pub(crate) fn key(&self, base: u64, state: u64) -> u64 {
+            if self.settings.is_none() {
+                return base;
+            }
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (base, state).hash(&mut hasher);
+            hasher.finish()
+        }
+
+        /// The reveal spec for `surface`, or `None` when the plugin or the
+        /// surface's module is off.
+        pub(crate) fn spec(
+            &self,
+            surface: Surface,
+            size: (f32, f32),
+            ground: Color,
+        ) -> Option<RevealSpec> {
+            build(self.settings.as_ref()?, surface, size, ground)
+        }
+
+        /// `child` revealed with `surface`'s preset, entering when it is
+        /// newly built. Untouched when the plugin is off.
+        pub(crate) fn reveal<'a, M: 'a>(
+            &self,
+            child: impl Into<Element<'a, M>>,
+            surface: Surface,
+            size: (f32, f32),
+            ground: Color,
+        ) -> Element<'a, M> {
+            let child = child.into();
+            match self.spec(surface, size, ground) {
+                Some(spec) => reveal_widget(child, true, spec),
+                None => child,
+            }
+        }
+
+        /// Like [`Animator::reveal`], staggered by a row's place in the
+        /// section opening with it (capped so long lists stay brisk).
+        pub(crate) fn reveal_staggered<'a, M: 'a>(
+            &self,
+            child: impl Into<Element<'a, M>>,
+            surface: Surface,
+            size: (f32, f32),
+            ground: Color,
+            order: u32,
+        ) -> Element<'a, M> {
+            let child = child.into();
+            match self.spec(surface, size, ground) {
+                Some(spec) => reveal_widget(
+                    child,
+                    true,
+                    spec.stagger(Duration::from_millis(STAGGER_MS), order.min(12)),
+                ),
+                None => child,
+            }
+        }
+
+        /// `child` revealed with an explicit `shown`, for surfaces that
+        /// stay mounted while they leave (popovers, drawers).
+        #[allow(dead_code)]
+        pub(crate) fn reveal_shown<'a, M: 'a>(
+            &self,
+            child: impl Into<Element<'a, M>>,
+            shown: bool,
+            surface: Surface,
+            size: (f32, f32),
+            ground: Color,
+        ) -> Element<'a, M> {
+            let child = child.into();
+            match self.spec(surface, size, ground) {
+                Some(spec) => reveal_widget(child, shown, spec),
+                None => child,
+            }
+        }
+
+        /// `child` revealed with an explicit `shown`, publishing `gone`
+        /// once an exit has finished (or immediately when the plugin is
+        /// off, so the caller's close is never needed on the fallback).
+        pub(crate) fn reveal_gone<'a, M: 'a>(
+            &self,
+            child: impl Into<Element<'a, M>>,
+            shown: bool,
+            surface: Surface,
+            size: (f32, f32),
+            ground: Color,
+            gone: M,
+        ) -> Element<'a, M> {
+            let child = child.into();
+            match self.spec(surface, size, ground) {
+                Some(spec) => reveal_gone_widget(child, shown, spec, gone),
+                None => child,
+            }
+        }
+    }
+
+    fn kit_mode(mode: CoreMode) -> KitMode {
+        match mode {
+            CoreMode::In => KitMode::In,
+            CoreMode::Out => KitMode::Out,
+            CoreMode::InOut => KitMode::InOut,
+        }
+    }
+
+    fn kit_style(style: CoreStyle) -> KitStyle {
+        match style {
+            CoreStyle::Sine => KitStyle::Sine,
+            CoreStyle::Quad => KitStyle::Quad,
+            CoreStyle::Cubic => KitStyle::Cubic,
+            CoreStyle::Quart => KitStyle::Quart,
+            CoreStyle::Quint => KitStyle::Quint,
+            CoreStyle::Circ => KitStyle::Circ,
+            CoreStyle::Expo => KitStyle::Expo,
+            CoreStyle::Bounce => KitStyle::Bounce,
+        }
+    }
+
+    /// The reveal widget's curve for a resolved BetterAnimations easing.
+    pub(crate) fn curve(easing: &CoreEasing) -> KitEasing {
+        match easing {
+            CoreEasing::Linear => KitEasing::Linear,
+            CoreEasing::Ease => KitEasing::Ease,
+            CoreEasing::Back { overshoot } => KitEasing::Back {
+                overshoot: *overshoot,
+            },
+            CoreEasing::Elastic { amplitude, period } => KitEasing::Elastic {
+                amplitude: *amplitude,
+                period: *period,
+            },
+            CoreEasing::Steps { amount } => KitEasing::Steps { amount: *amount },
+            CoreEasing::Bezier { mode, style } => KitEasing::Bezier {
+                mode: kit_mode(*mode),
+                style: kit_style(*style),
+            },
+        }
+    }
+
+    fn along(axis: Axis, value: f32) -> Vector {
+        match axis {
+            Axis::X => Vector::new(value, 0.0),
+            Axis::Y => Vector::new(0.0, value),
+            Axis::Z => Vector::ZERO,
+        }
+    }
+
+    /// A translation's offset at the phase's starting pose (`enter`) or
+    /// ending pose (`exit`), in pixels for an element of `size`.
+    fn translation(translate: Translation, size: (f32, f32), enter: bool) -> Vector {
+        match translate {
+            Translation::Pixels { axis, from, to } => along(axis, if enter { from } else { to }),
+            Translation::Percent {
+                axis,
+                from_percent,
+                to_percent,
+            } => {
+                let percent = if enter { from_percent } else { to_percent };
+                let extent = match axis {
+                    Axis::X => size.0,
+                    Axis::Y => size.1,
+                    Axis::Z => 0.0,
+                };
+                along(axis, percent / 100.0 * extent)
+            }
+            // Point's anchor translate has no iced analogue; its scale
+            // already carries the preset's growth from the point.
+            Translation::Point { .. } => Vector::ZERO,
+            Translation::Edge {
+                axis,
+                from_sign,
+                to_sign,
+                overshoot_px,
+            } => {
+                let sign = if enter { from_sign } else { to_sign };
+                let extent = match axis {
+                    Axis::X => size.0,
+                    Axis::Y => size.1,
+                    Axis::Z => 0.0,
+                };
+                along(axis, sign * (extent + overshoot_px))
+            }
+        }
+    }
+
+    /// The pose a preset takes at the start of entering (`enter`) or the
+    /// end of exiting (`!enter`), sized for the wrapped element.
+    pub(crate) fn pose(spec: &PresetSpec, size: (f32, f32), enter: bool) -> Pose {
+        let mut pose = Pose::SHOWN;
+        if let Some((from, to)) = spec.opacity {
+            pose.opacity = if enter { from } else { to };
+        }
+        if let Some((from, to)) = spec.scale {
+            pose.scale = if enter { from } else { to };
+        }
+        if let Some((from, to)) = spec.blur_px {
+            pose.blur = if enter { from } else { to };
+        }
+        if let Some(translate) = spec.translate {
+            pose.offset = translation(translate, size, enter);
+        }
+        if let Some(drawer) = spec.drawer
+            && pose.offset.x == 0.0
+        {
+            pose.offset.x = drawer.translate_percent / 100.0 * size.0;
+        }
+        // Iced has no 3D rotation or clip paths: flip leans in on its scale,
+        // and the circle/circle-scale presets shrink or grow about the
+        // centre, keeping the opacity veil for the rest.
+        if matches!(spec.style, AnimationStyle::Flip) && spec.scale.is_none() {
+            pose.scale = 0.92;
+        }
+        // Wave and any preset with no drawable pose at all still fade, so
+        // the plugin never looks like it did nothing.
+        if pose.is_shown() {
+            if spec.clip.is_some() {
+                pose.scale = 0.85;
+            }
+            pose.opacity = 0.0;
+        }
+        pose
+    }
+
+    /// One surface's reveal spec from a settings snapshot, sized for the
+    /// element it wraps and veiled in the colour behind it.
+    fn build(
+        settings: &better_animations::Settings,
+        surface: Surface,
+        size: (f32, f32),
+        ground: Color,
+    ) -> Option<RevealSpec> {
+        let enter = better_animations::resolve(settings, surface, Phase::Enter);
+        let exit = better_animations::resolve(settings, surface, Phase::Exit);
+        // Accordion-only surfaces (the members and thread sidebars by
+        // default) have no pack preset: their accordion pacing slides the
+        // section in from the trailing edge while it fades.
+        if enter.is_none() && exit.is_none() {
+            let pacing = better_animations::accordion(settings, surface)?;
+            let shot = Pose {
+                offset: Origin::Right.offset(size.0.min(300.0)),
+                opacity: 0.0,
+                ..Pose::SHOWN
+            };
+            return Some(
+                RevealSpec::new()
+                    .duration(Duration::from_millis(u64::from(pacing.duration)))
+                    .easing(curve(&pacing.easing))
+                    .ground(ground)
+                    .pose(shot),
+            );
+        }
+        let enter_spec = enter.as_ref().map(|resolved| &resolved.spec);
+        let exit_spec = exit.as_ref().map(|resolved| &resolved.spec);
+        let enter_main = enter_spec.or(exit_spec)?;
+        let exit_main = exit_spec.or(enter_spec)?;
+        let mut spec = RevealSpec::new()
+            .ground(ground)
+            .enter_pose(pose(enter_main, size, true))
+            .exit_pose(pose(exit_main, size, false))
+            .enter_duration(Duration::from_millis(u64::from(enter_main.duration)))
+            .exit_duration(Duration::from_millis(u64::from(exit_main.duration)))
+            .enter_easing(curve(&enter_main.easing))
+            .exit_easing(curve(&exit_main.easing));
+        // An accordion over the preset (the channel list, messages) paces
+        // the phase with the accordion's own duration and curve.
+        if let Some(pacing) = enter.as_ref().and_then(|r| r.accordion_pacing.as_ref()) {
+            spec = spec
+                .enter_duration(Duration::from_millis(u64::from(pacing.duration)))
+                .enter_easing(curve(&pacing.easing));
+        }
+        if let Some(pacing) = exit.as_ref().and_then(|r| r.accordion_pacing.as_ref()) {
+            spec = spec
+                .exit_duration(Duration::from_millis(u64::from(pacing.duration)))
+                .exit_easing(curve(&pacing.easing));
+        }
+        Some(spec)
+    }
+
+    /// A stable hash of a row's animation-relevant state.
+    pub(crate) fn state_of(
+        hash: impl FnOnce(&mut std::collections::hash_map::DefaultHasher),
+    ) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3269,6 +4097,172 @@ mod tests {
     }
 
     #[test]
+    fn read_all_confirm_gates_left_click_and_menu_targets() {
+        let (_locked, mut app) = locked_app();
+        app.client.app.state.preview = false;
+        app.plugins
+            .enable(read_all::PLUGIN_ID)
+            .expect("a safe plugin");
+        read_all::set(read_all::Settings {
+            confirm_clear: true,
+            ..Default::default()
+        });
+        set_room(&mut app, "general", 3, 1);
+        set_room(&mut app, "games", 2, 0);
+        set_room(&mut app, "sam", 2, 1);
+        set_room(&mut app, "riley", 1, 0);
+        app.client.sent.clear();
+
+        // A left click asks first; Cancel sends nothing and clears the question.
+        let _ = update(&mut app, Event::ReadAll);
+        assert_eq!(app.rail.read_all_confirm, Some(None));
+        let _ = update(&mut app, Event::ReadAllConfirm(false));
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert!(marked(&app).is_empty());
+
+        // Confirming the left click marks the unread servers read.
+        let _ = update(&mut app, Event::ReadAll);
+        let _ = update(&mut app, Event::ReadAllConfirm(true));
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert_eq!(marked(&app), vec!["general", "games"]);
+
+        // A menu choice closes the menu and keeps its target for confirmation.
+        app.client.sent.clear();
+        set_room(&mut app, "general", 3, 1);
+        set_room(&mut app, "sam", 2, 1);
+        let _ = update(&mut app, Event::ReadAllMenu(iced::Point::new(12.0, 20.0)));
+        assert_eq!(app.rail.read_all_menu, Some(iced::Point::new(12.0, 20.0)));
+        let _ = update(&mut app, Event::ReadAllTarget(Target::Pinged));
+        assert_eq!(app.rail.read_all_menu, None);
+        assert_eq!(app.rail.read_all_confirm, Some(Some(Target::Pinged)));
+        assert!(marked(&app).is_empty());
+        assert!(app.rail.read_all_confirm.is_some());
+        let _ = update(&mut app, Event::ReadAllClose);
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert_eq!(app.rail.read_all_menu, None);
+
+        // A DM menu choice confirms and marks only pinged DMs read.
+        set_room(&mut app, "sam", 2, 1);
+        let _ = update(&mut app, Event::ReadAllTarget(Target::Dms));
+        assert_eq!(app.rail.read_all_confirm, Some(Some(Target::Dms)));
+        let _ = update(&mut app, Event::ReadAllConfirm(true));
+        assert_eq!(marked(&app), vec!["sam"]);
+
+        // Turning the plugin off closes the flows entirely.
+        app.client.sent.clear();
+        app.plugins
+            .disable(read_all::PLUGIN_ID)
+            .expect("a safe plugin");
+        let _ = update(&mut app, Event::ReadAll);
+        let _ = update(&mut app, Event::ReadAllMenu(iced::Point::ORIGIN));
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert_eq!(app.rail.read_all_menu, None);
+        assert!(marked(&app).is_empty());
+    }
+
+    #[test]
+    fn read_all_left_click_skips_blacklisted_servers() {
+        let (_locked, mut app) = locked_app();
+        app.client.app.state.preview = false;
+        app.plugins
+            .enable(read_all::PLUGIN_ID)
+            .expect("a safe plugin");
+        let settings = read_all::Settings {
+            batch_dms: true,
+            blacklist: vec!["friends".into()],
+            ..Default::default()
+        };
+        read_all::set(settings);
+        set_room(&mut app, "general", 3, 1);
+        set_room(&mut app, "sam", 2, 1);
+        app.client.sent.clear();
+
+        let _ = update(&mut app, Event::ReadAll);
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert_eq!(marked(&app), vec!["sam"]);
+
+        app.client.sent.clear();
+        let _ = update(&mut app, Event::ReadAllTarget(Target::Unread));
+        assert_eq!(app.rail.read_all_confirm, None);
+        assert!(marked(&app).is_empty());
+    }
+
+    #[test]
+    fn read_all_menu_order_and_confirmation_wording_match_the_labels() {
+        assert_eq!(
+            Target::MENU,
+            [
+                (Target::Unread, "Unread servers"),
+                (Target::Pinged, "Pinged servers"),
+                (Target::Muted, "Muted servers"),
+                (Target::AllServers, "All servers"),
+                (Target::Dms, "DMs"),
+            ]
+        );
+        assert_eq!(read_all_question(None), "Mark all unread as read?");
+        assert_eq!(
+            read_all_question(Some(Target::Unread)),
+            "Mark unread servers as read?"
+        );
+        assert_eq!(read_all_question(Some(Target::Dms)), "Mark DMs as read?");
+    }
+
+    struct Locked {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            read_all::set(read_all::Settings::default());
+            read_all::set_enabled(false);
+        }
+    }
+
+    fn locked_app() -> (Locked, App) {
+        let lock = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local");
+        std::fs::create_dir_all(&local).expect(".local");
+        let folder = tempfile::tempdir_in(&local).expect("test folder");
+        let app = crate::tests::start_unguarded(&folder, true);
+        (
+            Locked {
+                _lock: lock,
+                _folder: folder,
+            },
+            app,
+        )
+    }
+
+    fn marked(app: &App) -> Vec<String> {
+        use dislarp_core::chat::Command;
+        app.client
+            .sent
+            .iter()
+            .filter_map(|command| match command {
+                Command::MarkRead { room, .. } => Some(room.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn set_room(app: &mut App, id: &str, unread: u64, mentions: u64) {
+        let room = app
+            .client
+            .app
+            .state
+            .rooms
+            .iter_mut()
+            .map(Arc::make_mut)
+            .find(|room| room.id == id)
+            .expect("the preview room");
+        room.unread = unread;
+        room.mentions = mentions;
+    }
+
+    #[test]
     fn the_gap_above_the_first_server_takes_a_drop() {
         let first = discord::server_id("1");
         assert_eq!(
@@ -3280,5 +4274,230 @@ mod tests {
             Some((first, Some(true)))
         );
         assert_eq!(drop_at(&discord::server_id("4"), LIST_TOP - GAP), None);
+    }
+
+    struct AnimGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Drop for AnimGuard {
+        fn drop(&mut self) {
+            dislarp_core::better_animations::set_enabled(false);
+            dislarp_core::better_animations::set(
+                dislarp_core::better_animations::Settings::default(),
+            );
+        }
+    }
+
+    fn styled(key: &str) -> dislarp_core::better_animations::Settings {
+        use dislarp_core::better_animations::{AnimationRef, Settings, Surface};
+        let mut settings = Settings::default();
+        let module = settings
+            .modules
+            .get_mut(&Surface::Servers)
+            .expect("servers");
+        module.enter = Some(AnimationRef::preinstalled(key));
+        module.exit = Some(AnimationRef::preinstalled(key));
+        settings
+    }
+
+    #[test]
+    fn plugin_off_falls_back_to_instant_and_on_resolves_specs() {
+        use dislarp_core::better_animations::{self, Settings, Surface};
+        let lock = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = AnimGuard { _lock: lock };
+        better_animations::set_enabled(false);
+        better_animations::set(Settings::default());
+        let off = anim::Animator::new();
+        assert!(!off.is_on());
+        assert!(
+            off.spec(Surface::Servers, (72.0, 40.0), Color::BLACK)
+                .is_none(),
+            "plugin off: no reveal spec, the stock instant tree is kept"
+        );
+        assert_eq!(off.key(7, 9), 7, "plugin off: the row key is unchanged");
+        better_animations::set_enabled(true);
+        let on = anim::Animator::new();
+        assert!(on.is_on());
+        assert!(
+            on.spec(Surface::Servers, (72.0, 40.0), Color::BLACK)
+                .is_some()
+        );
+        assert_ne!(on.key(7, 9), 7, "plugin on: state joins the row key");
+    }
+
+    #[test]
+    fn specs_follow_the_servers_channel_list_and_members_presets() {
+        use dislarp_core::better_animations::{Settings, Surface};
+        let anim = anim::Animator::for_settings(Settings::default());
+        let servers = anim
+            .spec(Surface::Servers, (72.0, 40.0), Color::BLACK)
+            .expect("servers slide");
+        assert_eq!(
+            servers.enter_duration,
+            std::time::Duration::from_millis(600)
+        );
+        assert_eq!(servers.exit_duration, std::time::Duration::from_millis(600));
+        assert_eq!(
+            servers.enter.offset.y, 40.0,
+            "slide enters from a full height below"
+        );
+        assert_eq!(servers.exit.offset.y, -40.0, "and leaves upwards");
+        assert_eq!(servers.enter.opacity, 1.0);
+        assert_eq!(servers.ground, Color::BLACK);
+
+        let channels = anim
+            .spec(Surface::ChannelList, (304.0, 32.0), Color::BLACK)
+            .expect("channel list slip");
+        assert_eq!(
+            channels.enter_duration,
+            std::time::Duration::from_millis(200),
+            "the channel list accordion paces the slip"
+        );
+        assert_eq!(channels.enter.offset.y, -5.0, "slip enters from above");
+        assert_eq!(channels.enter.opacity, 0.0);
+
+        let members = anim
+            .spec(Surface::MembersSidebar, (240.0, 760.0), Color::BLACK)
+            .expect("members accordion");
+        assert_eq!(
+            members.enter_duration,
+            std::time::Duration::from_millis(400)
+        );
+        assert_eq!(
+            members.enter.offset.x, 240.0,
+            "opens from the trailing edge"
+        );
+        assert_eq!(members.enter.opacity, 0.0);
+        assert_eq!(members.enter_duration, members.exit_duration);
+
+        let mut disabled = Settings::default();
+        disabled
+            .modules
+            .get_mut(&Surface::Servers)
+            .expect("servers")
+            .enabled = false;
+        let anim = anim::Animator::for_settings(disabled);
+        assert!(
+            anim.spec(Surface::Servers, (72.0, 40.0), Color::BLACK)
+                .is_none()
+        );
+        assert!(
+            anim.spec(Surface::ChannelList, (304.0, 32.0), Color::BLACK)
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn every_preinstalled_preset_maps_to_a_visible_reveal_pose() {
+        use dislarp_core::better_animations::{AnimationConfig, Phase, Position, Surface};
+        let size = (40.0, 40.0);
+        let spec = |key: &str| {
+            anim::Animator::for_settings(styled(key))
+                .spec(Surface::Servers, size, Color::BLACK)
+                .unwrap_or_else(|| panic!("{key} resolves"))
+        };
+        let fade = spec("fade");
+        assert_eq!(fade.enter.opacity, 0.0);
+        assert_eq!(fade.enter.offset, iced::Vector::ZERO);
+        let slip = spec("slip");
+        assert_eq!(slip.enter.opacity, 0.0);
+        assert_eq!(slip.enter.offset.y, 5.0);
+        let slide = spec("slide");
+        assert_eq!(slide.enter.offset.y, 40.0);
+        let scale = spec("scale");
+        assert_eq!(scale.enter.scale, 0.9);
+        assert_eq!(scale.enter.opacity, 0.0);
+        let point = spec("point");
+        assert_eq!(point.enter.scale, 0.0);
+        let blur = spec("blur");
+        assert_eq!(blur.enter.blur, 12.0);
+        assert_eq!(blur.enter.opacity, 0.0);
+        let flip = spec("flip");
+        assert_eq!(flip.enter.scale, 0.92);
+        assert_eq!(flip.enter.opacity, 0.0);
+        let fling = spec("outOfBounds");
+        assert_eq!(fling.enter.offset.y, 60.0);
+        let circle = spec("circle");
+        assert_eq!(circle.enter.scale, 0.85);
+        assert_eq!(circle.enter.opacity, 0.0);
+        let wave = spec("wave");
+        assert_eq!(wave.enter.opacity, 0.0);
+        let mut settings = styled("drawer");
+        settings.set_config(
+            Surface::Servers,
+            Phase::Enter,
+            AnimationConfig {
+                position: Position::Right,
+                ..Default::default()
+            },
+        );
+        let drawer = anim::Animator::for_settings(settings)
+            .spec(Surface::Servers, size, Color::BLACK)
+            .expect("drawer");
+        assert_eq!(
+            drawer.enter.offset.x, 20.0,
+            "drawer slides by its anchor percent"
+        );
+        assert_eq!(drawer.enter.opacity, 0.0);
+        // Every preset still leaves the resting pose different from its start.
+        for key in [
+            "fade",
+            "slip",
+            "slide",
+            "scale",
+            "point",
+            "blur",
+            "flip",
+            "outOfBounds",
+            "circle",
+            "wave",
+        ] {
+            let resolved = spec(key);
+            assert!(
+                !resolved.enter.is_shown(),
+                "{key} must move the surface when it enters"
+            );
+            assert!(
+                !resolved.exit.is_shown(),
+                "{key} must move it when it leaves"
+            );
+        }
+    }
+
+    #[test]
+    fn rail_row_state_changes_on_selection_unread_and_folder_toggle() {
+        let item = |selected: bool, unread: bool, open: bool| RailItem {
+            id: "s".into(),
+            name: "Server".into(),
+            icon: None,
+            group_icon: None,
+            kind: if open {
+                Kind::Folder {
+                    open: true,
+                    tint: FOLDER_COLOR,
+                    preview: Vec::new(),
+                }
+            } else {
+                Kind::Server
+            },
+            selected,
+            unread,
+            badge: if unread { "1".into() } else { String::new() },
+            call: false,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        };
+        let base = item(false, false, false);
+        let selected = item(true, false, false);
+        let unread = item(false, true, false);
+        let opened = item(false, false, true);
+        assert_ne!(rail_anim_state(&base), rail_anim_state(&selected));
+        assert_ne!(rail_anim_state(&base), rail_anim_state(&unread));
+        assert_ne!(rail_anim_state(&base), rail_anim_state(&opened));
+        assert_eq!(rail_anim_state(&base), rail_anim_state(&base.clone()));
     }
 }

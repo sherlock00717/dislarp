@@ -39,14 +39,20 @@ pub enum Shortcut {
     NextServer,
 }
 
+/// The built-in keymap. Its old `help` and `groups` metadata stay parsed so
+/// existing `default.json` layouts load, while the Default Shortcuts list
+/// derives every shortcut's keys from `bindings`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Keymap {
     pub bindings: Vec<Binding>,
+    #[allow(dead_code)]
     pub help: (String, String),
+    #[allow(dead_code)]
     pub groups: Vec<Group>,
 }
 
+#[allow(dead_code)]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {
@@ -116,7 +122,59 @@ pub fn set_overrides(overrides: &HashMap<Shortcut, dislarp_core::keybinds::Short
 }
 
 /// One built-in shortcut's assigned keys, if any.
-type ShortcutKeybind = (Shortcut, Option<dislarp_core::keybinds::Shortcut>);
+pub type ShortcutKeybind = (Shortcut, Option<dislarp_core::keybinds::Shortcut>);
+
+/// A built-in shortcut's effective keys, as Settings shows them: a recorded
+/// override, else the first legacy `shortcut_keybinds` row assigned to it,
+/// else its built-in default from [`DEFAULTS`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EffectiveKeys {
+    pub label: String,
+    /// Whether a recorded override or a legacy row holds these keys, so Reset
+    /// has something to restore.
+    pub customized: bool,
+}
+
+/// The first default binding for `shortcut` from the built-in keymap, as
+/// Settings shows it, such as "Ctrl + Shift + M".
+pub fn default_keys(shortcut: Shortcut) -> String {
+    DEFAULTS
+        .bindings
+        .iter()
+        .find(|binding| binding.action == shortcut)
+        .map(Binding::label)
+        .unwrap_or_default()
+}
+
+/// `shortcut`'s effective keys and whether they were customized. Precedence
+/// matches [`pressed`]: overrides first, then legacy shortcut keybinds, then
+/// the default keymap.
+pub fn effective_keys(
+    shortcut: Shortcut,
+    overrides: &HashMap<Shortcut, dislarp_core::keybinds::Shortcut>,
+    legacy: &[ShortcutKeybind],
+) -> EffectiveKeys {
+    if let Some(keys) = overrides.get(&shortcut) {
+        return EffectiveKeys {
+            label: keys.name(),
+            customized: true,
+        };
+    }
+    if let Some(keys) = legacy
+        .iter()
+        .filter(|(action, _)| *action == shortcut)
+        .find_map(|(_, keys)| keys.as_ref())
+    {
+        return EffectiveKeys {
+            label: keys.name(),
+            customized: true,
+        };
+    }
+    EffectiveKeys {
+        label: default_keys(shortcut),
+        customized: false,
+    }
+}
 
 /// Built-in shortcut keybinds assigned in the keybinds page.
 static SHORTCUT_KEYBINDS: LazyLock<Mutex<Vec<ShortcutKeybind>>> =
@@ -167,6 +225,27 @@ pub struct Binding {
     pub action: Shortcut,
 }
 
+impl Binding {
+    /// The keys as Settings shows them, such as "Ctrl + Shift + M".
+    pub fn label(&self) -> String {
+        let mut parts = Vec::new();
+        if self.modifiers.control() {
+            parts.push("Ctrl".to_owned());
+        }
+        if self.modifiers.shift() {
+            parts.push("Shift".to_owned());
+        }
+        if self.modifiers.alt() {
+            parts.push("Alt".to_owned());
+        }
+        if self.modifiers.logo() {
+            parts.push("Super".to_owned());
+        }
+        parts.push(self.key.label());
+        parts.join(" + ")
+    }
+}
+
 fn deserialize_modifiers<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Modifiers, D::Error> {
@@ -203,6 +282,18 @@ enum NamedKey {
 }
 
 impl BoundKey {
+    fn label(&self) -> String {
+        match *self {
+            Self::Character(character) if character.is_ascii_alphabetic() => {
+                character.to_ascii_uppercase().to_string()
+            }
+            Self::Character(character) => character.to_string(),
+            Self::Named(NamedKey::Enter) => "Enter".to_owned(),
+            Self::Named(NamedKey::ArrowUp) => "Up".to_owned(),
+            Self::Named(NamedKey::ArrowDown) => "Down".to_owned(),
+        }
+    }
+
     fn matches(&self, key: &Key, latin: Option<char>) -> bool {
         match *self {
             Self::Character(character) if character.is_ascii_alphabetic() => {
@@ -419,6 +510,8 @@ pub fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     #[test]
@@ -461,6 +554,73 @@ mod tests {
         assert_eq!(
             pressed(&slash, physical, Modifiers::CTRL | Modifiers::SHIFT),
             Some(Shortcut::Help)
+        );
+    }
+
+    #[test]
+    fn every_built_in_shortcut_has_its_default_keys_from_the_keymap() {
+        for shortcut in Shortcut::ALL {
+            assert!(
+                !default_keys(shortcut).is_empty(),
+                "{shortcut:?} has a built-in binding"
+            );
+        }
+        assert_eq!(default_keys(Shortcut::Help), "Ctrl + /");
+        assert_eq!(default_keys(Shortcut::Mute), "Ctrl + Shift + M");
+        assert_eq!(default_keys(Shortcut::Answer), "Ctrl + Enter");
+        assert_eq!(
+            default_keys(Shortcut::CurrentCall),
+            "Ctrl + Shift + Alt + V"
+        );
+    }
+
+    #[test]
+    fn effective_keys_prefer_overrides_then_the_first_legacy_keybind() {
+        let keys = |name: &str, scancode: u32| {
+            dislarp_core::keybinds::Shortcut::new(vec![dislarp_core::keybinds::Key {
+                scancode,
+                name: name.to_owned(),
+                trigger: None,
+            }])
+            .expect("keys")
+        };
+        let legacy = vec![
+            (Shortcut::Mute, Some(keys("F5", 63))),
+            (Shortcut::Mute, Some(keys("F6", 64))),
+            (Shortcut::Deafen, None),
+            (Shortcut::Deafen, Some(keys("F8", 66))),
+        ];
+
+        assert_eq!(
+            effective_keys(Shortcut::Inbox, &HashMap::new(), &legacy),
+            EffectiveKeys {
+                label: "Ctrl + I".to_owned(),
+                customized: false
+            }
+        );
+        assert_eq!(
+            effective_keys(Shortcut::Mute, &HashMap::new(), &legacy),
+            EffectiveKeys {
+                label: "F5".to_owned(),
+                customized: true
+            }
+        );
+        assert_eq!(
+            effective_keys(Shortcut::Deafen, &HashMap::new(), &legacy),
+            EffectiveKeys {
+                label: "F8".to_owned(),
+                customized: true
+            }
+        );
+
+        let mut overrides = HashMap::new();
+        overrides.insert(Shortcut::Mute, keys("F7", 65));
+        assert_eq!(
+            effective_keys(Shortcut::Mute, &overrides, &legacy),
+            EffectiveKeys {
+                label: "F7".to_owned(),
+                customized: true
+            }
         );
     }
 

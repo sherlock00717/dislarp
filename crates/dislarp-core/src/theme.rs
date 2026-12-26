@@ -149,7 +149,9 @@ theme! {
     avatar,
 }
 
-/// Dislarp's own colours: layered graphite with a marigold accent.
+/// The retired Dislarp palette: layered graphite with a marigold accent.
+/// Kept so old code naming it still compiles; nothing offers it. [`find`]
+/// maps `yap` to the default theme instead.
 pub const YAP: Theme = Theme {
     dark: true,
     rail: rgb(0x111215),
@@ -1339,6 +1341,12 @@ pub struct BuiltIn {
     pub theme: Theme,
 }
 
+/// The id of the built-in theme Dislarp uses when a layout names none or
+/// one this version doesn't have.
+pub const DEFAULT: &str = "catppuccin-macchiato";
+
+/// The retired Yap built-in entry, kept only so old callers compile; it is
+/// not listed in [`BUILT_IN`] and [`find`] resolves `yap` to [`DEFAULT`].
 pub const YAP_BUILT_IN: BuiltIn = BuiltIn {
     id: "yap",
     name: "Yap",
@@ -1346,10 +1354,9 @@ pub const YAP_BUILT_IN: BuiltIn = BuiltIn {
     theme: YAP,
 };
 
-/// The built-in themes, ordered by family and then by display name, with Yap first.
+/// The built-in themes, ordered by family and then by display name.
 /// See docs/themes.md for palette credits.
-pub const BUILT_IN: [BuiltIn; 28] = [
-    YAP_BUILT_IN,
+pub const BUILT_IN: [BuiltIn; 27] = [
     BuiltIn {
         id: "neon-synthwave",
         name: "Neon Synthwave",
@@ -1514,14 +1521,29 @@ pub const BUILT_IN: [BuiltIn; 28] = [
     },
 ];
 
+/// The built-in theme with `id`. The retired `yap` id resolves to the old Yap
+/// palette internally so theme packages and custom themes based on it keep
+/// working; it is not listed in [`BUILT_IN`] and [`lookup`] offers the default
+/// theme instead.
 pub fn find(id: &str) -> Option<&'static BuiltIn> {
+    if id == "yap" {
+        return Some(&YAP_BUILT_IN);
+    }
     BUILT_IN.iter().find(|theme| theme.id == id)
+}
+
+/// The built-in theme a layout falls back to.
+pub fn default_built_in() -> &'static BuiltIn {
+    find(DEFAULT).expect("the default theme is built in")
 }
 
 /// A theme Appearance offers, built in or the person's own, its id, and
 /// the parts it colours on its own (none for a built-in one).
 pub fn lookup<'a>(id: &str, custom: &'a [Custom]) -> Option<(&'a str, Theme, Parts)> {
-    find(id)
+    let id = if id == "yap" { DEFAULT } else { id };
+    BUILT_IN
+        .iter()
+        .find(|theme| theme.id == id)
         .map(|built_in| (built_in.id, built_in.theme, Parts::default()))
         .or_else(|| {
             custom
@@ -1531,11 +1553,14 @@ pub fn lookup<'a>(id: &str, custom: &'a [Custom]) -> Option<(&'a str, Theme, Par
         })
 }
 
-/// The theme a layout chose, its id and its own parts: Yap when it chose
-/// none, or one this version doesn't have or the person deleted.
+/// The theme a layout chose, its id and its own parts: Catppuccin Macchiato
+/// when it chose none, or one this version doesn't have or the person
+/// deleted.
 pub fn chosen<'a>(id: Option<&str>, custom: &'a [Custom]) -> (&'a str, Theme, Parts) {
-    id.and_then(|id| lookup(id, custom))
-        .unwrap_or((YAP_BUILT_IN.id, YAP, Parts::default()))
+    id.and_then(|id| lookup(id, custom)).unwrap_or_else(|| {
+        let built_in = default_built_in();
+        (built_in.id, built_in.theme, Parts::default())
+    })
 }
 
 /// A colour's name as `layout.json` has it.
@@ -1684,7 +1709,7 @@ fn assemble(
     dark: Option<bool>,
     colours: &std::collections::BTreeMap<String, String>,
 ) -> (&'static str, Theme, Parts, usize) {
-    let base = find(base).unwrap_or(&YAP_BUILT_IN);
+    let base = find(base).unwrap_or_else(default_built_in);
     let mut theme = base.theme;
     theme.dark = dark.unwrap_or(theme.dark);
     let mut parts = Parts::default();
@@ -1973,6 +1998,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn macchiato_is_the_default_and_yap_is_not_listed() {
+        assert_eq!(default_built_in().id, DEFAULT);
+        assert_eq!(default_built_in().name, "Catppuccin Macchiato");
+        assert!(BUILT_IN.iter().all(|built_in| built_in.id != "yap"));
+        assert_eq!(chosen(None, &[]).0, DEFAULT);
+        assert_eq!(chosen(Some("gone"), &[]).0, DEFAULT);
+        assert_eq!(
+            chosen(Some("yap"), &[]).0,
+            DEFAULT,
+            "the retired id resolves to Macchiato"
+        );
+        assert_eq!(
+            find("yap").map(|built_in| (built_in.id, built_in.theme)),
+            Some(("yap", YAP)),
+            "legacy bases keep the old Yap palette internally"
+        );
+        let old: Custom = serde_json::from_str(
+            r##"{"id":"custom:1","name":"Old","base":"yap","colours":{"chat":"#2a1a3a"}}"##,
+        )
+        .unwrap();
+        assert_eq!(old.base, "yap", "legacy custom themes keep their base");
+        assert_eq!(old.theme.rail, YAP.rail);
+    }
+
+    #[test]
     fn light_settings_panels_keep_controls_visible() {
         use crate::themes::check::contrast;
 
@@ -2024,7 +2074,7 @@ mod tests {
             chosen(Some("custom:1"), std::slice::from_ref(&custom)).1,
             custom.theme
         );
-        assert_eq!(chosen(Some("gone"), &[custom]).0, "yap");
+        assert_eq!(chosen(Some("gone"), &[custom]).0, DEFAULT);
     }
 
     #[test]
@@ -2192,12 +2242,13 @@ mod tests {
             }
         );
 
-        // An unknown or missing base is Yap, and a missing name gets one.
+        // An unknown or missing base is Catppuccin Macchiato, and a missing
+        // name gets one.
         let file = br##"{"format": "dislarp-theme", "version": 1, "base": "gone", "colours": {"chat": "#102030"}}"##;
         let imported = import(file).unwrap();
         assert_eq!(
             (imported.base, imported.name.as_str()),
-            ("yap", "Imported theme")
+            ("catppuccin-macchiato", "Imported theme")
         );
 
         // A name loses control characters and stops at a card's width.

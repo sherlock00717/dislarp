@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Packages the Linux release for Debian and its derivatives: the AppImage's
+# binary, desktop file, icons, metainfo and notices as a .deb, with dpkg-deb
+# from the development shell's nixpkgs. Run it after scripts/build-appimage,
+# or name an AppImage: `scripts/package-deb [APPIMAGE]`. The package goes
+# beside the AppImage and into its SHA256SUMS.txt.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+exec nix shell --inputs-from path:./nix nixpkgs#dpkg \
+  --command python3 scripts/package-deb.py "$@"

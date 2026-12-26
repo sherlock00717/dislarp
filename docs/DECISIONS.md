@@ -10,8 +10,9 @@ log below.
   `guild_folders` or any Discord setting from dislarp's folder code.
   Upstream's own "file server into a Discord folder" action stays as is; make
   sure the two cannot be confused.
-- ClearURLs is the single control for URL cleaning (on by default, skips code
-  spans).
+- ClearURLs is the single control for URL cleaning (opt-in, off by default;
+  the bundled rules engine cleans code spans too, like upstream's non-Markdown-aware
+  `cleanMessage`).
 - RISKY plugins (FakeNitro, FakeProfileThemes, SendStickersAsLinks): off by
   default, explicit opt-in, a warning dialog before enabling that states the
   Discord policy risk and possible account consequences, never activated
@@ -19,7 +20,9 @@ log below.
 - PRIVACY plugins (MessageLogger, Translator, GifProviderSwitcher, VoiceMessages): opt-in,
   local-only where possible, consent dialog before any content leaves the
   machine, retention and size limits, a clear-all button, a disclosure of what
-  is stored or sent. No API keys in the repo; the user supplies their own.
+  is stored or sent. No user API key is required: built-in public client keys
+  (Tenor/Giphy) and keyless Google are compiled in, and a user-supplied key or
+  endpoint is optional/advanced-only.
 - Plugins never execute downloaded code. Online pack fetch: HTTPS only, plugin
   index, SHA-256 verified BEFORE parsing, size and timeout limits, preview with
   permissions, explicit confirm, no auto-update.
@@ -81,11 +84,14 @@ Verification: see the command output in the task report.
 Status: DONE-VERIFIED (already implemented; checked, no code change needed)
 
 Checked:
-- `clear-urls` is `enabled_by_default: true` in `crates/dislarp-core/src/plugins.rs:741`.
+- `clear-urls` was `enabled_by_default: true` at the time of this check
+  (`plugins.rs`); it is now opt-in (`enabled_by_default: false`, recorded by
+  `clear_urls_default_is_opt_in` and `manifests_match_upstream_metadata`).
 - The only cleaning path is `application::compose::outgoing_body`
   (`crates/dislarp-core/src/application/compose.rs:216`) calling
-  `links::without_tracking`, which uses `urls_outside_code`, so URLs in code
-  spans and code blocks are left alone.
+  `links::without_tracking`, which is `clear_urls().clean_message` — the
+  non-Markdown-aware path, so URLs inside code spans and blocks are cleaned too
+  (a trailing backtick is percent-encoded, an upstream quirk).
 - Settings > Messages shows only a pointer to Settings > Plugins
   (`crates/dislarp-iced/src/settings/pages/messages.rs:91`); the old switch is
   gone.
@@ -531,6 +537,35 @@ Judgement calls:
 - Real microphone capture and a real Discord upload are
   NEEDS-OWNER-TEST.
 
+### Task 10 — Docs/NOTICE accuracy pass for plugin state (2026-12-25)
+
+Status: DONE (docs only; no source touched, builds/tests not re-run)
+
+What was changed:
+- `NOTICE`: states that the only bundled upstream plugin data file is the
+  ClearURLs Rules database, verified byte-identical to upstream `data.min.json`
+  (SHA-256 a5caba92…; 206 providers / 733 rules), notes the rules database is
+  LGPL-3.0 and that its license text is not yet copied under `assets/licenses/`,
+  and points to `docs/PLUGINS-AUDIT.md` for partial-coverage gaps. Embed More
+  Images wording made consistent (`Studied, not copied`).
+- `docs/PLUGINS-AUDIT.md`: rechecked 2026-12-25; test-state block records core
+  lib 1216 / iced lib 782 / workspace green at last check as reported, not
+  re-run; FakeNitro APNG upload and embed-permission modal marked in progress
+  at the time (superseded by Task 11: both landed).
+- `docs/PLUGIN-PARITY.md`: stale cells updated (Voice 0 = unlimited, echo
+  OS-provided; Translator locale wired; GIF sync wired; SendStickers notices;
+  StaffTag placements; Embed More Images badge; FakeNitro send paths + in
+  progress items; MessageLogger/BetterAnimations gaps; ReadAll confirm/delete).
+- `docs/HANDOFF.md` / `docs/PROGRESS.md`: counts updated to 1216/782; wording
+  no longer claims a test run by this pass; workspace total left as "green at
+  last check".
+- `docs/PLUGINS-UX.md`: added post-audit fixes note; snapshot left historical.
+
+Verification: `python3 scripts/check-doc-links` -> "Every link resolves." (rc=0).
+Note: `crates/dislarp-core/src/links.rs` comment calls the ClearURLs Rules data
+GPL-3.0-or-later; upstream repository metadata says LGPL-3.0 (source comment
+not edited; out of docs scope).
+
 ## Full gate after task 9 (debug `scripts/check`)
 
 - fmt: rc=0
@@ -542,3 +577,36 @@ Judgement calls:
   passed before task 9: +13 tests).
 - build: rc=0
 - smoke: rc=0
+
+### Task 11 — Wave A docs cleanup (2026-12-25)
+
+Status: DONE (docs only; no source edits, builds or tests run)
+
+Decisions recorded:
+- Catppuccin Macchiato is the default theme. Yap is out of `BUILT_IN` and the
+  picker; a layout naming `yap` or an unknown id resolves to Macchiato, while
+  custom themes and package variants with `base: "yap"` keep the retired Yap
+  palette internally.
+- `Prefs` keeps one background source (`BackgroundType` None/Image/Video);
+  `background_image::exclusive` and `Prefs::normalize_background` clear the
+  other slot. Background video preparation is capped at 1920 px on a side and
+  1920×1080 pixels.
+- Settings > Plugins cards open per-plugin settings windows; every plugin's
+  settings live there, and destructive actions confirm first.
+- Keybinds use one Default Shortcuts list over `Shortcut::ALL` with effective
+  keys, Record/Stop and Reset; legacy `shortcut_keybinds` rows stay readable
+  and Reset clears them.
+- FakeNitro APNG stickers use the APNG-to-GIF upload path when Attach Files and
+  upload room allow. The embed-permission check is a held send plus composer
+  notice, confirmed by sending the same body again (no separate modal).
+- BetterAnimations has native consumers for all 14 surfaces.
+- Organization state is normalized on load; folder membership follows the
+  manual server order; sort-by-name covers folders, servers and DMs.
+
+Docs edited: `docs/themes.md`, `docs/PLUGINS-AUDIT.md`,
+`docs/PLUGIN-PARITY.md`, `docs/HANDOFF.md`, `docs/PROGRESS.md`,
+`docs/PLUGINS-UX.md`, `docs/DECISIONS.md`, `CHANGELOG.md`, `README.md`
+(NOTICE already matched the shipped attribution and needed no edit).
+
+Verification: `python3 scripts/check-doc-links` -> "Every link resolves."
+(rc=0).

@@ -1,6 +1,7 @@
-//! The GIFs tab: a search over Klipy after a quarter second's pause in
-//! typing; a home of the Favorites tile, "Trending GIFs" and the trending
-//! terms; the GIFs found, in Discord's masonry of columns about 200 px wide.
+//! The GIFs tab: a search over the active provider (Tenor, Giphy, or Discord)
+//! after a quarter second's pause in typing; a home of the Favorites tile,
+//! "Trending GIFs" and the trending terms; the GIFs found, in Discord's
+//! masonry of columns about 200 px wide.
 //! A click sends a GIF, Shift and a click puts it in the composer, and its
 //! star keeps it among the favourites. Back, or Escape, goes home; Escape
 //! there, or Ctrl+G, closes the picker. Only the pictures in sight and a
@@ -8,7 +9,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use dislarp_core::application::{Action, GifPicture, GifView};
+use dislarp_core::application::{Action, AppState, GifPicture, GifView};
 use iced::{
     Alignment, Color, Element, Length, Padding, Rectangle, Size, Task,
     widget::{Space, button, column, container, mouse_area, row, stack, text, tooltip},
@@ -42,10 +43,26 @@ const PAUSE: std::time::Duration = std::time::Duration::from_millis(250);
 /// Discord's client suggests other terms within this of the grid's end.
 const NEAR_END: f32 = 1180.0;
 
+/// The search field's placeholder, naming the active provider the way the
+/// original replaces "Klipy" in Discord's placeholder with the chosen
+/// provider's name. Discord's own picker is still Klipy.
+fn search_placeholder(provider: dislarp_core::gif_provider::Provider) -> &'static str {
+    use dislarp_core::gif_provider::Provider;
+    match provider {
+        Provider::Discord => "Search Klipy",
+        Provider::Tenor => "Search Tenor",
+        Provider::Giphy => "Search Giphy",
+    }
+}
+
 pub enum Item {
     Gif {
         url: String,
+        /// The animated media address (`Gif.src`).
         src: String,
+        /// The still/short preview (`Gif.preview`), shown instead of `src`
+        /// when the provider offers one.
+        preview: String,
         favorite: bool,
     },
     Favorites(String),
@@ -59,14 +76,74 @@ pub enum Item {
     Suggestions,
 }
 
+/// The address a GIF tile shows: the provider's preview still when present,
+/// else its animated source (the original's `DiscordGif.preview`, falling
+/// back to `src`).
+fn gif_media_src(gif: &dislarp_core::chat::Gif) -> &str {
+    if gif.preview.is_empty() {
+        &gif.src
+    } else {
+        &gif.preview
+    }
+}
+
 impl Item {
     fn src(&self) -> &str {
         match self {
-            Self::Gif { src, .. } | Self::Favorites(src) | Self::Trending(src) => src,
+            Self::Gif { src, preview, .. } => {
+                if preview.is_empty() {
+                    src
+                } else {
+                    preview
+                }
+            }
+            Self::Favorites(src) | Self::Trending(src) => src,
             Self::Term { src, .. } => src,
             Self::Placeholder | Self::Suggestions => "",
         }
     }
+}
+
+/// Whether the picker still holds data fetched for another provider (its
+/// categories, home preview, results, suggestions, error, or pictures).
+fn gif_caches_stale(state: &AppState) -> bool {
+    let gifs = &state.gifs;
+    !gifs.categories.is_empty()
+        || gifs.trending_preview.is_some()
+        || !gifs.results.is_empty()
+        || gifs.error.as_ref().is_some_and(|error| !error.is_empty())
+        || gifs.home_error.is_some()
+        || !gifs.suggestions.is_empty()
+        || !gifs.pictures.is_empty()
+}
+
+/// Drops everything the picker fetched from the previous provider. The core
+/// keeps its `results_for` privately, so `error` is set to make the next
+/// `OpenGifs`/search refetch instead of treating the query as cached.
+fn clear_gif_caches(state: &mut AppState) {
+    let gifs = &mut state.gifs;
+    gifs.categories.clear();
+    gifs.trending_preview = None;
+    gifs.home_loading = false;
+    gifs.home_error = None;
+    gifs.results.clear();
+    gifs.loading = false;
+    gifs.suggestions.clear();
+    gifs.pictures.clear();
+    gifs.error = Some(String::new());
+}
+
+/// Clears the GIF picker's provider-specific cache and asks the core to
+/// refetch the current view's categories and results. `force` also clears
+/// when nothing cached yet (an explicit in-picker switch while the first
+/// request is still in flight).
+fn invalidate_gif_caches(cx: &mut Cx<'_>, force: bool) -> bool {
+    if !force && !gif_caches_stale(cx.state()) {
+        return false;
+    }
+    clear_gif_caches(&mut cx.client.app.state);
+    cx.dispatch(Action::OpenGifs);
+    true
 }
 
 #[derive(Default)]
@@ -89,10 +166,13 @@ impl Picker {
         (gifs.view as u8, &gifs.query, gifs.loading, &gifs.error).hash(&mut hasher);
         (gifs.home_loading, &gifs.home_error, gifs.categories.len()).hash(&mut hasher);
         gifs.results.len().hash(&mut hasher);
-        gifs.results.first().map(|gif| &gif.url).hash(&mut hasher);
+        gifs.results
+            .first()
+            .map(|gif| (&gif.url, &gif.preview))
+            .hash(&mut hasher);
         gifs.trending_preview
             .as_ref()
-            .map(|gif| &gif.src)
+            .map(|gif| (&gif.src, &gif.preview))
             .hash(&mut hasher);
         gifs.suggestions.hash(&mut hasher);
         state.favorite_gifs_changed.hash(&mut hasher);
@@ -149,7 +229,10 @@ impl Picker {
                         .first()
                         .map(|favorite| favorite.src.clone());
                     tile(Item::Favorites(newest.unwrap_or_default()), HOME_TILE);
-                    let trending = gifs.trending_preview.as_ref().map(|gif| gif.src.clone());
+                    let trending = gifs
+                        .trending_preview
+                        .as_ref()
+                        .map(|gif| gif_media_src(gif).to_owned());
                     tile(Item::Trending(trending.unwrap_or_default()), HOME_TILE);
                     for category in &gifs.categories {
                         tile(
@@ -178,6 +261,7 @@ impl Picker {
                         Item::Gif {
                             url: gif.url.clone(),
                             src: gif.src.clone(),
+                            preview: gif.preview.clone(),
                             favorite: state.is_favorite_gif(&gif.url),
                         },
                         column * ratio(gif.width, gif.height),
@@ -200,6 +284,7 @@ impl Picker {
                             Item::Gif {
                                 url: favorite.url.clone(),
                                 src: favorite.src.clone(),
+                                preview: String::new(),
                                 favorite: true,
                             },
                             column * ratio(favorite.width, favorite.height),
@@ -232,6 +317,12 @@ impl Picker {
     /// side, letting go of the rest, and says whether the grid is near its
     /// end.
     pub(super) fn ask_gifs(&mut self, cx: &mut Cx<'_>) {
+        // A provider change from settings (or the in-picker switch) makes the
+        // cached categories and results belong to the old provider: drop them
+        // and ask the core to refetch before asking for their pictures.
+        if dislarp_core::gif_provider::take_provider_changed() && invalidate_gif_caches(cx, false) {
+            return;
+        }
         let picker = &mut *self;
         let scroll = picker.scroll;
         let Some(tab) = &mut picker.gifs else {
@@ -342,6 +433,29 @@ impl Picker {
         self.scroll_grid(0.0)
     }
 
+    /// Switches the GIF provider from the picker header (original's in-picker
+    /// provider Select), saving the choice and refreshing the view.
+    pub(super) fn gif_provider(&mut self, id: String, cx: &mut Cx<'_>) -> Task<Message> {
+        let Some(provider) = dislarp_core::gif_provider::Provider::from_id(&id) else {
+            return Task::none();
+        };
+        let mut settings = dislarp_core::gif_provider::settings();
+        if settings.provider == provider {
+            return Task::none();
+        }
+        settings.provider = provider;
+        dislarp_core::gif_provider::set(settings.clone());
+        cx.layout.gif_provider = Some(settings.clone());
+        cx.keep("gif_provider", &settings);
+        // The cached home and results belong to the old provider; clear them
+        // and have the core refetch the current view with the new one.
+        let _ = dislarp_core::gif_provider::take_provider_changed();
+        invalidate_gif_caches(cx, true);
+        self.built = 0;
+        cx.touch();
+        Task::none()
+    }
+
     pub(super) fn gif_star(&self, index: usize, cx: &mut Cx<'_>) {
         if let Some(Item::Gif { url, .. }) = self.gif_item(index) {
             let url = url.clone();
@@ -371,7 +485,11 @@ impl<'a> View<'a> {
         let placeholder = if view == GifView::Favorites {
             "Search Favorites"
         } else {
-            "Search Klipy"
+            search_placeholder(if self.cx.plugins.is_enabled("gif-provider-switcher") {
+                dislarp_core::gif_provider::settings().provider
+            } else {
+                dislarp_core::gif_provider::Provider::Discord
+            })
         };
         let field = kit::search_field(&picker.field, placeholder, theme);
         if view == GifView::Trending {
@@ -396,6 +514,36 @@ impl<'a> View<'a> {
             header = header.push(field);
         }
         let header = container(header).padding(Padding::ZERO.left(16).right(16).bottom(12));
+        let mut provider_bar: Option<Element<'a, Message>> = None;
+        if self.cx.plugins.is_enabled("gif-provider-switcher") {
+            let current = dislarp_core::gif_provider::settings().provider;
+            let mut bar = row![].spacing(6).align_y(Alignment::Center);
+            bar = bar.push(text("GIF provider:").size(11).color(theme.muted));
+            for (id, label) in [
+                ("discord", "Discord / Klipy"),
+                ("tenor", "Tenor"),
+                ("giphy", "Giphy"),
+            ] {
+                let selected = (id == "discord"
+                    && current == dislarp_core::gif_provider::Provider::Discord)
+                    || (id == "tenor" && current == dislarp_core::gif_provider::Provider::Tenor)
+                    || (id == "giphy" && current == dislarp_core::gif_provider::Provider::Giphy);
+                let id = id.to_string();
+                bar = bar.push(
+                    button(text(label).size(11))
+                        .padding(Padding::ZERO.left(6).right(6).top(2).bottom(2))
+                        .on_press(Message::Picker(Event::GifProvider(id))),
+                );
+                if selected {
+                    bar = bar.push(text("•").size(11).color(theme.accent));
+                }
+            }
+            provider_bar = Some(
+                container(bar)
+                    .padding(Padding::ZERO.left(16).right(16).bottom(8))
+                    .into(),
+            );
+        }
         let pictures = &state.gifs.pictures;
         let rows = tab
             .grid
@@ -407,7 +555,11 @@ impl<'a> View<'a> {
         } else {
             stack![kit::note(tab.note.clone(), theme), kit::grid(rows, theme)].into()
         };
-        column![header, body].height(Length::Fill).into()
+        let mut all = column![header];
+        if let Some(bar) = provider_bar {
+            all = all.push(bar);
+        }
+        all.push(body).height(Length::Fill).into()
     }
 
     fn gif_tile(
@@ -546,5 +698,120 @@ impl<'a> View<'a> {
         ]
         .spacing(10)
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Item, clear_gif_caches, gif_caches_stale, gif_media_src, search_placeholder};
+    use dislarp_core::application::AppState;
+    use dislarp_core::chat::{Gif, GifCategory};
+    use dislarp_core::gif_provider::Provider;
+
+    #[test]
+    fn search_placeholder_names_the_chosen_provider() {
+        assert_eq!(search_placeholder(Provider::Discord), "Search Klipy");
+        assert_eq!(search_placeholder(Provider::Tenor), "Search Tenor");
+        assert_eq!(search_placeholder(Provider::Giphy), "Search Giphy");
+    }
+
+    #[test]
+    fn item_src_returns_the_media_url_or_empty() {
+        assert_eq!(
+            Item::Gif {
+                url: "u".into(),
+                src: "https://media tenogram".into(),
+                preview: String::new(),
+                favorite: true
+            }
+            .src(),
+            "https://media tenogram"
+        );
+        assert_eq!(Item::Favorites("f".into()).src(), "f");
+        assert_eq!(Item::Trending("t".into()).src(), "t");
+        assert_eq!(
+            Item::Term {
+                name: "n".to_string(),
+                src: "s".to_string()
+            }
+            .src(),
+            "s"
+        );
+        assert_eq!(Item::Placeholder.src(), "");
+        assert_eq!(Item::Suggestions.src(), "");
+    }
+
+    #[test]
+    fn gif_tiles_prefer_preview_and_fall_back_to_src() {
+        let previewed = Item::Gif {
+            url: "https://tenor.com/view/one".into(),
+            src: "https://media.tenor.com/one.webm".into(),
+            preview: "https://media.tenor.com/one-preview.webp".into(),
+            favorite: false,
+        };
+        assert_eq!(previewed.src(), "https://media.tenor.com/one-preview.webp");
+
+        let still = Gif {
+            url: "https://tenor.com/view/one".into(),
+            src: "https://media.tenor.com/one.webm".into(),
+            preview: "https://media.tenor.com/one-preview.webp".into(),
+            ..Gif::default()
+        };
+        assert_eq!(
+            gif_media_src(&still),
+            "https://media.tenor.com/one-preview.webp"
+        );
+
+        let no_preview = Gif {
+            src: "https://media.giphy.com/one.webp".into(),
+            ..Gif::default()
+        };
+        assert_eq!(
+            gif_media_src(&no_preview),
+            "https://media.giphy.com/one.webp"
+        );
+        let fallback = Item::Gif {
+            url: "https://giphy.com/gifs/one".into(),
+            src: "https://media.giphy.com/one.webp".into(),
+            preview: String::new(),
+            favorite: true,
+        };
+        assert_eq!(fallback.src(), "https://media.giphy.com/one.webp");
+    }
+
+    #[test]
+    fn clearing_provider_caches_drops_home_results_and_pictures() {
+        let mut state = AppState::default();
+        assert!(!gif_caches_stale(&state));
+
+        state.gifs.categories = vec![GifCategory {
+            name: "cats".into(),
+            src: "https://media.tenor.com/cats.webp".into(),
+        }];
+        state.gifs.trending_preview = Some(Gif {
+            src: "https://media.tenor.com/trending.webp".into(),
+            ..Gif::default()
+        });
+        state.gifs.results = vec![Gif {
+            url: "https://tenor.com/view/one".into(),
+            src: "https://media.tenor.com/one.webm".into(),
+            preview: "https://media.tenor.com/one-preview.webp".into(),
+            ..Gif::default()
+        }];
+        state.gifs.suggestions = vec!["funny".into()];
+        state.gifs.error = Some("old provider failed".into());
+        state.gifs.home_error = Some("old home failed".into());
+        assert!(gif_caches_stale(&state));
+
+        clear_gif_caches(&mut state);
+        assert!(!gif_caches_stale(&state));
+        assert!(state.gifs.categories.is_empty());
+        assert!(state.gifs.trending_preview.is_none());
+        assert!(state.gifs.results.is_empty());
+        assert!(state.gifs.suggestions.is_empty());
+        assert!(state.gifs.home_error.is_none());
+        // The empty error keeps `open_gifs`/search from treating the old
+        // query as a cache hit, while not displaying a stale provider error.
+        assert_eq!(state.gifs.error.as_deref(), Some(""));
     }
 }

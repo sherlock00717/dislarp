@@ -82,6 +82,9 @@ pub struct App {
     /// A look at the releases nobody asked for is under way, whose newer
     /// release a notification tells of (`settings/updates.rs`).
     pub announce_updates: bool,
+    /// The release tag whose automatic installation was already attempted
+    /// this run, so a failed install isn't tried in a loop.
+    pub auto_update_attempted: Option<String>,
     /// What lives only as long as the window, torn down with it.
     pub win: Window,
     /// What's under the pointer, part by part.
@@ -219,6 +222,8 @@ pub struct App {
     /// The room peeked at while Alt is held over the sidebar.
     pub peek: crate::peek::Peeking,
     pub modal: crate::bot_modal::Shown,
+    /// The Message Logger's edit-history modal, if open.
+    pub history: crate::message::history::History,
     pub searching: crate::search::Searching,
     /// The forum's form for a post, as typed (`forum.rs`).
     pub forum_post: crate::forum::Post,
@@ -336,6 +341,7 @@ impl App {
             mentions_seen: Default::default(),
             bar_drag: Default::default(),
             announce_updates: false,
+            auto_update_attempted: None,
             win: Window::new(crate::pictures::Pictures::new(fitter), theme_icons),
             pointed: Pointed::default(),
             layout,
@@ -407,6 +413,7 @@ impl App {
             popovers: Default::default(),
             peek: Default::default(),
             modal: Default::default(),
+            history: Default::default(),
             searching: Default::default(),
             forum_post: Default::default(),
             theme,
@@ -576,6 +583,21 @@ impl App {
                 match result {
                     Ok(Some(translated)) => {
                         if shown {
+                            if let Some(entry) = self.translations.request(&item).cloned() {
+                                let message = self
+                                    .timeline
+                                    .messages
+                                    .iter()
+                                    .find(|message| message.item == item)
+                                    .cloned();
+                                if let Some(message) = message {
+                                    let values = crate::translator::parts(&entry, &translated);
+                                    let rendered = crate::message::render_translation(
+                                        &entry, &values, &message,
+                                    );
+                                    self.translations.set_rendered(&item, rendered);
+                                }
+                            }
                             self.translations
                                 .set(&item, crate::translator::State::Done(translated));
                         }
@@ -593,6 +615,32 @@ impl App {
                     }
                 }
                 self.sync()
+            }
+            Message::OutgoingTranslated { room, result } => {
+                self.translations.outgoing = None;
+                let selected = self.client.state().selected.clone();
+                if selected.as_deref() != Some(room.as_str()) {
+                    return self.sync();
+                }
+                match result {
+                    Ok(Some(translated)) => {
+                        self.client.dispatch(Action::SetDraft(translated));
+                        self.client.dispatch(Action::Send);
+                        self.composer.suggest.clear(&mut self.client);
+                        self.cue(dislarp_core::themes::media::SoundSlot::Send);
+                        self.sync()
+                    }
+                    Ok(None) => {
+                        self.client.dispatch(Action::Send);
+                        self.cue(dislarp_core::themes::media::SoundSlot::Send);
+                        self.sync()
+                    }
+                    Err(error) => {
+                        self.client
+                            .dispatch(Action::Notice(format!("Translation failed: {error}")));
+                        self.sync()
+                    }
+                }
             }
             Message::Link(link, at) => crate::links::follow_link(self, &link, at),
             Message::Members(event) => crate::members::update(self, event),
@@ -779,6 +827,7 @@ impl App {
                 let mut cx = crate::ctx::cx!(self);
                 self.modal.update(event, &mut cx)
             }
+            Message::History(event) => crate::message::history::update(self, event),
             Message::Forum(event) => crate::forum::update(self, event),
             Message::BrowseChannels(event) => crate::browse_channels::update(self, event),
             Message::Onboarding(event) => crate::onboarding::update(self, event),

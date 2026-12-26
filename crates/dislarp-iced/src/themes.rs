@@ -3,10 +3,10 @@
 //! [`Theme`]. See docs/themes.md.
 //!
 //! The theme is the one `layout.json` names: a built-in id or one of the
-//! person's own (`custom_themes`), Bonfire when it names none, Yap for an
-//! id Dislarp doesn't know. The window-control command `theme ID` chooses
-//! another and saves it, as Settings → Appearance and Themes do; their iced
-//! views share `settings/appearance.rs`.
+//! person's own (`custom_themes`), Catppuccin Macchiato when it names none
+//! or an id Dislarp doesn't know. The window-control command `theme ID`
+//! chooses another and saves it, as Settings → Appearance and Themes do;
+//! their iced views share `settings/appearance.rs`.
 
 use std::{
     borrow::Cow,
@@ -37,7 +37,7 @@ use crate::{
 };
 
 /// The theme shown when `layout.json` names none.
-const DEFAULT: &str = "bonfire";
+const DEFAULT: &str = "catppuccin-macchiato";
 /// Installed package ids are kept apart from built-in and custom ids.
 pub const INSTALLED: &str = "installed:";
 
@@ -1382,6 +1382,7 @@ impl Themes {
     }
 
     fn theme_name(&self, id: &str) -> Option<&str> {
+        let id = if id == "yap" { DEFAULT } else { id };
         self.installed
             .iter()
             .find(|installed| installed.id == id)
@@ -1514,8 +1515,8 @@ impl Themes {
 
     /// Removes one custom theme from live theme state and repairs choice
     /// history before its id can be reused. An active deletion restores a
-    /// still-valid Back target, or Yap when there is none; the deleted id is
-    /// never retained as `previous_theme`.
+    /// still-valid Back target, or the default theme when there is none; the
+    /// deleted id is never retained as `previous_theme`.
     pub fn forget_custom(&mut self, root: &Path, id: &str) -> bool {
         self.custom.retain(|custom| custom.id != id);
         self.companions.retain(|companion| companion.id != id);
@@ -1529,7 +1530,7 @@ impl Themes {
                 .previous
                 .take()
                 .filter(|previous| previous != id && self.find(previous).is_some())
-                .unwrap_or_else(|| "yap".to_owned());
+                .unwrap_or_else(|| DEFAULT.to_owned());
             self.chosen = Some(fallback);
             layout::store(root, "theme", &self.chosen);
             layout::store(root, "previous_theme", Option::<String>::None);
@@ -4005,7 +4006,8 @@ pub(crate) fn offset_shadow(shadow: Option<(u32, f32, f32)>) -> crate::piece::Te
 
 /// A resolved package's colours over the built-in base it names.
 fn resolved_palette(resolved: &Resolved) -> palette::Theme {
-    let mut colours = palette::find(&resolved.base).map_or(palette::YAP, |base| base.theme);
+    let mut colours = palette::find(&resolved.base)
+        .map_or_else(|| palette::default_built_in().theme, |base| base.theme);
     colours.dark = resolved.dark;
     for (token, paint) in &resolved.colours {
         if let Some(slot) = palette::token_index(token).and_then(|index| colours.colour_mut(index))
@@ -4044,11 +4046,7 @@ pub fn custom_theme(id: &str, colours: &palette::Theme, parts: palette::Parts) -
 /// a link's confirmation and a theme's review. It has no package, so no art,
 /// overlays, icons, faces or motion of any theme come with it.
 pub fn stock_theme() -> Theme {
-    theme(
-        DEFAULT,
-        &dislarp_core::theme::find(DEFAULT)
-            .map_or(dislarp_core::theme::YAP, |built_in| built_in.theme),
-    )
+    theme(DEFAULT, &dislarp_core::theme::default_built_in().theme)
 }
 
 /// A core colour as iced's.
@@ -4404,7 +4402,7 @@ mod tests {
         themes.chosen = Some("custom:missing".into());
         themes.previous = Some("also-missing".into());
         assert!(themes.forget_custom(data.path(), "custom:missing"));
-        assert_eq!(themes.chosen.as_deref(), Some("yap"));
+        assert_eq!(themes.chosen.as_deref(), Some(DEFAULT));
         assert!(themes.previous.is_none());
     }
 
@@ -4417,7 +4415,7 @@ mod tests {
             format!(
                 r#"{{
                     "theme": "sakura",
-                    "previous_theme": "yap",
+                    "previous_theme": "catppuccin-macchiato",
                     "theme_options": {{ "{layout_id}": {{ "kept": true }} }},
                     "theme_content": ["{layout_id}"],
                     "theme_sounds": {{ "{layout_id}": {{ "on": false, "interface": true, "volume": 37 }} }},
@@ -4834,13 +4832,13 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_without_a_theme_shows_bonfire_and_an_unknown_one_yap() {
+    fn a_layout_without_a_theme_or_with_an_unknown_one_shows_macchiato() {
         let folder = tempfile::tempdir().unwrap();
         assert_eq!(
             Themes::read(folder.path(), &Layout::read(folder.path()))
                 .shown()
                 .id,
-            "bonfire"
+            DEFAULT
         );
         std::fs::write(
             folder.path().join(LAYOUT),
@@ -4851,7 +4849,7 @@ mod tests {
             Themes::read(folder.path(), &Layout::read(folder.path()))
                 .shown()
                 .id,
-            "yap"
+            DEFAULT
         );
     }
 
@@ -4882,12 +4880,12 @@ mod tests {
 
     #[test]
     fn the_worked_out_colours_follow_the_theme() {
-        let yap = Themes {
+        let macchiato = Themes {
             custom: Vec::new(),
             installed: Vec::new(),
             companions: Vec::new(),
             refused: Vec::new(),
-            chosen: Some("yap".into()),
+            chosen: Some(DEFAULT.to_owned()),
             previous: None,
             trial: None,
             creator_preview: None,
@@ -4900,10 +4898,10 @@ mod tests {
             window: (1024, 768),
         }
         .shown();
-        // Discord's menu on its dark theme is 40, 40, 45: a step over raised.
-        let [r, g, b, _] = yap.menu.into_rgba8();
+        // A dark theme's menu is a step over its raised ground.
+        let [r, g, b, _] = macchiato.menu.into_rgba8();
         assert!(r > 0x26 && g > 0x27 && b > 0x2e);
-        assert_eq!(yap.danger_text, crate::style::hex(0xfa777c));
+        assert_eq!(macchiato.danger_text, crate::style::hex(0xfa777c));
         let sakura = Themes {
             custom: Vec::new(),
             installed: Vec::new(),
@@ -4959,7 +4957,11 @@ mod tests {
         let shown = theme("installed:dev.example.plum", &palette);
         assert_eq!(shown.chat, crate::style::hex(0x2a1a3a));
         assert_eq!(shown.accent, crate::style::hex(0xc04080));
-        assert_eq!(palette.rail, palette::YAP.rail, "the base fills gaps");
+        assert_eq!(
+            palette.rail,
+            palette::YAP.rail,
+            "the legacy yap base fills gaps with the old palette"
+        );
     }
 
     #[test]
@@ -5143,15 +5145,21 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         std::fs::write(
             folder.path().join(LAYOUT),
-            r#"{"theme":"sakura","previous_theme":"yap","zoom":1.2}"#,
+            r#"{"theme":"sakura","previous_theme":"catppuccin-macchiato","zoom":1.2}"#,
         )
         .unwrap();
         let mut themes = Themes::read(folder.path(), &Layout::read(folder.path()));
-        assert_eq!(themes.previous(), Some(("yap", "Yap")));
+        assert_eq!(
+            themes.previous(),
+            Some(("catppuccin-macchiato", "Catppuccin Macchiato"))
+        );
 
         // Choosing what is already shown leaves Back useful.
         themes.choose(folder.path(), "sakura");
-        assert_eq!(themes.previous(), Some(("yap", "Yap")));
+        assert_eq!(
+            themes.previous(),
+            Some(("catppuccin-macchiato", "Catppuccin Macchiato"))
+        );
 
         themes.choose(folder.path(), "bonfire");
         assert_eq!(themes.previous(), Some(("sakura", "Sakura")));

@@ -25,14 +25,219 @@ use crate::{
     piece::Piece,
     style::{CHIP, hex},
     timeline::{AUTHOR_GAP, AUTHOR_LINE, CONTENT_PAD, END_PAD, LINE_HEIGHT, RowLook},
+    translator,
     widgets::{Fold, RightPress},
 };
 
 pub mod attachments;
 mod beside;
 mod embed;
+pub mod history;
 pub mod hover_bar;
 mod reaction_chips;
+
+/// BetterAnimations' Messages surface, mapped onto iced's reveal widget: a
+/// row enters with the resolved preset's pose and easing, and stays a plain
+/// widget whenever the plugin is off, the module is disabled, or Reduce
+/// Motion is on.
+pub(super) mod motion {
+    use std::time::Duration;
+
+    use dislarp_core::better_animations as ba;
+    use iced::Color;
+
+    use crate::widgets::{
+        Easing, Pose, RevealSpec,
+        reveal::{BezierMode, EasingStyle},
+    };
+
+    use super::{Element, Message, RowLook};
+
+    /// The wait between rows entering together.
+    pub(super) const STAGGER: Duration =
+        Duration::from_millis(crate::timeline::clocks::ROW_STAGGER_MS);
+
+    /// Whether motion should play at all: plugin on and movement allowed.
+    pub(super) fn active(plugin: bool, reduced: bool) -> bool {
+        plugin && !reduced
+    }
+
+    /// The Messages module's resolution for `phase`, when it should animate.
+    pub(super) fn resolved(ctx: crate::ctx::Ctx<'_>, phase: ba::Phase) -> Option<ba::Resolved> {
+        if !active(ba::enabled(), ctx.layout.reduced_motion()) {
+            return None;
+        }
+        ba::resolve(&ba::settings(), ba::Surface::Messages, phase)
+    }
+
+    fn easing(easing: &ba::Easing) -> Easing {
+        match easing {
+            ba::Easing::Linear => Easing::Linear,
+            ba::Easing::Ease => Easing::Ease,
+            ba::Easing::Back { overshoot } => Easing::Back {
+                overshoot: *overshoot,
+            },
+            ba::Easing::Elastic { amplitude, period } => Easing::Elastic {
+                amplitude: *amplitude,
+                period: *period,
+            },
+            ba::Easing::Steps { amount } => Easing::Steps { amount: *amount },
+            ba::Easing::Bezier { mode, style } => Easing::Bezier {
+                mode: match mode {
+                    ba::BezierMode::In => BezierMode::In,
+                    ba::BezierMode::Out => BezierMode::Out,
+                    ba::BezierMode::InOut => BezierMode::InOut,
+                },
+                style: match style {
+                    ba::EasingStyle::Sine => EasingStyle::Sine,
+                    ba::EasingStyle::Quad => EasingStyle::Quad,
+                    ba::EasingStyle::Cubic => EasingStyle::Cubic,
+                    ba::EasingStyle::Quart => EasingStyle::Quart,
+                    ba::EasingStyle::Quint => EasingStyle::Quint,
+                    ba::EasingStyle::Circ => EasingStyle::Circ,
+                    ba::EasingStyle::Expo => EasingStyle::Expo,
+                    ba::EasingStyle::Bounce => EasingStyle::Bounce,
+                },
+            },
+        }
+    }
+
+    /// The pose at the start of entering or the end of leaving:
+    /// `entering` picks each keyframe pair's first value, leaving its end.
+    fn pose(spec: &ba::PresetSpec, entering: bool, width: f32, height: f32) -> Pose {
+        let mut pose = Pose::SHOWN;
+        if let Some((from, to)) = spec.opacity {
+            pose.opacity = if entering { from } else { to }.clamp(0.0, 1.0);
+        }
+        if let Some(translation) = spec.translate {
+            let (axis, value) = match translation {
+                ba::Translation::Pixels { axis, from, to } => {
+                    (axis, if entering { from } else { to })
+                }
+                ba::Translation::Percent {
+                    axis,
+                    from_percent,
+                    to_percent,
+                } => {
+                    let percent = if entering { from_percent } else { to_percent };
+                    let base = match axis {
+                        ba::Axis::X => width,
+                        ba::Axis::Y => height,
+                        ba::Axis::Z => 0.0,
+                    };
+                    (axis, base * percent / 100.0)
+                }
+                // Point is carried by the scale keyframes.
+                ba::Translation::Point { .. } => (ba::Axis::X, 0.0),
+                ba::Translation::Edge {
+                    axis,
+                    from_sign,
+                    to_sign,
+                    overshoot_px,
+                } => {
+                    let sign = if entering { from_sign } else { to_sign };
+                    (axis, sign * (overshoot_px + 24.0))
+                }
+            };
+            match axis {
+                ba::Axis::X => pose.offset.x = value,
+                ba::Axis::Y => pose.offset.y = value,
+                ba::Axis::Z => {}
+            }
+        }
+        if let Some((from, to)) = spec.scale {
+            pose.scale = if entering { from } else { to };
+        }
+        if let Some((from, to)) = spec.blur_px {
+            pose.blur = if entering { from } else { to };
+        }
+        // Presets whose motion is a clip path, rotation or backdrop have no
+        // iced analogue; a fade keeps them visible rather than a no-op.
+        if pose.is_shown() && !(spec.style == ba::AnimationStyle::Wave && entering) {
+            pose.opacity = 0.0;
+        }
+        pose
+    }
+
+    /// One resolved animation as a reveal spec: duration and easing from the
+    /// module config, the preset's enter and exit poses, and the chat ground
+    /// iced's opacity veil is painted in.
+    pub(super) fn reveal_spec(
+        resolved: &ba::Resolved,
+        width: f32,
+        height: f32,
+        ground: Color,
+    ) -> RevealSpec {
+        RevealSpec::new()
+            .duration(Duration::from_millis(u64::from(resolved.config.duration)))
+            .easing(easing(&resolved.config.easing))
+            .ground(ground)
+            .enter_pose(pose(&resolved.spec, true, width, height))
+            .exit_pose(pose(&resolved.spec, false, width, height))
+    }
+
+    fn lane_width(ctx: crate::ctx::Ctx<'_>, index: usize) -> f32 {
+        let (place, _) = ctx.lane_place(index);
+        if place.width > 1.0 {
+            place.width
+        } else {
+            ctx.lanes.timeline.width.max(1.0)
+        }
+    }
+
+    /// Wraps one message row in its entrance when it is freshly arrived.
+    pub(super) fn row<'a>(
+        ctx: crate::ctx::Ctx<'a>,
+        index: usize,
+        look: &RowLook,
+        child: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        if look.item.is_empty() {
+            return child;
+        }
+        let now = dislarp_core::clock::now_ms();
+        if !crate::timeline::clocks::row_is_fresh(&look.item, now) {
+            return child;
+        }
+        let Some(resolved) = resolved(ctx, ba::Phase::Enter) else {
+            return child;
+        };
+        let Some(order) = crate::timeline::clocks::claim_row(
+            &look.item,
+            now,
+            u64::from(resolved.config.duration),
+        ) else {
+            return child;
+        };
+        let spec = reveal_spec(&resolved, lane_width(ctx, index), 64.0, ctx.look.theme.chat)
+            .stagger(STAGGER, order);
+        crate::widgets::reveal(child, true, spec)
+    }
+
+    /// Wraps a small part (the typing/thinking line, a hover bar) so it
+    /// enters with the Messages surface's preset; its widget state keeps it
+    /// from restarting on rebuilds while it remains shown.
+    pub(super) fn inline<'a>(
+        ctx: crate::ctx::Ctx<'a>,
+        width: f32,
+        child: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        let Some(resolved) = resolved(ctx, ba::Phase::Enter) else {
+            return child;
+        };
+        let spec = reveal_spec(&resolved, width, 32.0, ctx.look.theme.chat);
+        crate::widgets::reveal(child, true, spec)
+    }
+
+    /// The reveal spec for one reaction chip entering at `order`.
+    pub(super) fn chip_spec(
+        ctx: crate::ctx::Ctx<'_>,
+        resolved: &ba::Resolved,
+        order: u32,
+    ) -> RevealSpec {
+        reveal_spec(resolved, 96.0, 32.0, ctx.look.theme.chat).stagger(STAGGER, order)
+    }
+}
 
 pub use attachments::files;
 #[cfg(test)]
@@ -136,25 +341,259 @@ pub fn reveal_key(item: &str, index: usize) -> String {
 }
 
 /// The translation line under `message`, while it waits, shows its result,
-/// or shows an error, from the Translator plugin.
+/// or shows an error, from the Translator plugin. A translated message shows
+/// its translation with a `(translated)` watermark whose tooltip names
+/// `source → target`; with the plugin's `show_original` on, the original
+/// follows it. Without a stored request (a direct answer, or an auto
+/// translation) it keeps the older `Translated: …` line.
 fn translation_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     message: &ChatMessage,
 ) -> Option<Element<'a, Message>> {
     let state = ctx.translations.state(&message.item)?;
-    let line = state.line()?;
+    let entry = ctx.translations.request(&message.item);
     let theme = ctx.look.theme;
-    let color = match state {
-        crate::translator::State::Error(_) => theme.danger_text,
-        crate::translator::State::Done(_) => theme.secondary,
-        crate::translator::State::Pending => theme.muted,
+    let small = theme.type_size("small", 12.0);
+    let font = theme.font("small", REGULAR);
+    match state {
+        crate::translator::State::Pending => Some(
+            text("Translating…")
+                .size(small)
+                .font(font)
+                .color(theme.muted)
+                .into(),
+        ),
+        crate::translator::State::Error(error) => Some(
+            text(format!("Translation failed: {error}"))
+                .size(small)
+                .font(font)
+                .color(theme.danger_text)
+                .into(),
+        ),
+        crate::translator::State::Done(translated) => {
+            let Some(entry) = entry else {
+                return state.line().map(|line| {
+                    text(line)
+                        .size(small)
+                        .font(font)
+                        .color(theme.secondary)
+                        .into()
+                });
+            };
+            let values = crate::translator::parts(entry, translated);
+            // Only the Body part belongs in the line; with an embed-only
+            // message the first part is an embed's title or description.
+            let body = entry
+                .parts
+                .iter()
+                .zip(&values)
+                .find_map(|((part, _), value)| {
+                    matches!(part, translator::Part::Body).then_some(value.as_str())
+                });
+            let body = body.unwrap_or("");
+            let in_place = ctx
+                .translations
+                .rendered(&message.item)
+                .and_then(|rendered| rendered.body.as_ref())
+                .is_some();
+            if body.is_empty() && !in_place && translated.trim().is_empty() {
+                return state.line().map(|line| {
+                    text(line)
+                        .size(small)
+                        .font(font)
+                        .color(theme.secondary)
+                        .into()
+                });
+            }
+            let source = dislarp_core::translator::language_name(&entry.source)
+                .unwrap_or(entry.source.as_str());
+            let target = dislarp_core::translator::language_name(&entry.target)
+                .unwrap_or(entry.target.as_str());
+            let settings = dislarp_core::translator::settings();
+            let mut line = row![].spacing(6).align_y(Alignment::Center);
+            // When the translated body was laid out in the message itself,
+            // only the watermark (and the original, if asked for) goes in
+            // the line; otherwise the line carries the text too.
+            if !in_place && !body.is_empty() {
+                line = line.push(
+                    text(body.to_string())
+                        .size(small)
+                        .font(font)
+                        .color(theme.secondary),
+                );
+            }
+            line = line.push(
+                iced::widget::tooltip(
+                    text("(translated)")
+                        .size(small)
+                        .font(font)
+                        .color(theme.muted),
+                    controls::tip(theme, format!("{source} → {target}")),
+                    iced::widget::tooltip::Position::Top,
+                )
+                .gap(3),
+            );
+            if settings.show_original
+                && let Some((translator::Part::Body, original)) = entry
+                    .parts
+                    .iter()
+                    .find(|(part, _)| matches!(part, translator::Part::Body))
+            {
+                let shown = if settings.use_spoiler_in_original {
+                    format!("||{original}||")
+                } else {
+                    format!("> *{}*", original.replace('\n', "\n> *"))
+                };
+                line = line.push(text(shown).size(small).font(font).color(theme.muted));
+            }
+            Some(line.into())
+        }
+    }
+}
+
+/// The message's embeds with each title, description, field name/value and
+/// footer translated, and the Markdown laid out for the same embed.
+fn translated_embeds(
+    entry: &translator::Entry,
+    values: &[String],
+    message: &ChatMessage,
+) -> Vec<(chat::Embed, crate::timeline::EmbedText)> {
+    message
+        .embeds
+        .iter()
+        .enumerate()
+        .map(|(index, embed)| {
+            let mut translated = embed.clone();
+            for ((part, _), value) in entry.parts.iter().zip(values) {
+                let in_this_embed = match part {
+                    translator::Part::EmbedTitle { embed }
+                    | translator::Part::EmbedDescription { embed }
+                    | translator::Part::EmbedFooter { embed } => *embed == index,
+                    translator::Part::EmbedFieldName { embed, .. }
+                    | translator::Part::EmbedFieldValue { embed, .. } => *embed == index,
+                    translator::Part::Body | translator::Part::Reply => false,
+                };
+                if !in_this_embed {
+                    continue;
+                }
+                match part {
+                    translator::Part::EmbedTitle { .. } => translated.title = value.clone(),
+                    translator::Part::EmbedDescription { .. } => {
+                        translated.description = value.clone()
+                    }
+                    translator::Part::EmbedFooter { .. } => translated.footer = value.clone(),
+                    translator::Part::EmbedFieldName { field, .. } => {
+                        if let Some(name) = translated.fields.get_mut(*field) {
+                            name.name = value.clone();
+                        }
+                    }
+                    translator::Part::EmbedFieldValue { field, .. } => {
+                        if let Some(field) = translated.fields.get_mut(*field) {
+                            field.value = value.clone();
+                        }
+                    }
+                    translator::Part::Body | translator::Part::Reply => {}
+                }
+            }
+            let laid = crate::timeline::EmbedText {
+                description: crate::markdown::parse(
+                    &translated.description,
+                    &[],
+                    0,
+                    &message.item,
+                    |_| false,
+                ),
+                fields: translated
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        (
+                            crate::markdown::parse(&field.name, &[], 0, &message.item, |_| false),
+                            crate::markdown::parse(&field.value, &[], 0, &message.item, |_| false),
+                        )
+                    })
+                    .collect(),
+            };
+            (translated, laid)
+        })
+        .collect()
+}
+
+/// The message's translation laid out: its translated body and reply quote,
+/// and its embeds with each field's Markdown parsed.
+pub(crate) fn render_translation(
+    entry: &translator::Entry,
+    values: &[String],
+    message: &ChatMessage,
+) -> translator::Rendered {
+    let mut body = None;
+    let mut reply = None;
+    for ((part, _), value) in entry.parts.iter().zip(values) {
+        match part {
+            translator::Part::Body if !value.is_empty() => {
+                body = Some(crate::markdown::parse(value, &[], 0, &message.item, |_| {
+                    false
+                }));
+            }
+            translator::Part::Reply if !value.is_empty() => reply = Some(value.clone()),
+            _ => {}
+        }
+    }
+    translator::Rendered {
+        body,
+        reply,
+        embeds: translated_embeds(entry, values, message),
+    }
+}
+
+/// The message's quick-translate button, shown while its row is pointed
+/// at (and not while its menu or picker is open): it translates the
+/// message, or untranslates it when one is already shown. The plugin's
+/// `add_quick_translate_button` turns it off.
+fn quick_translate_button<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    index: usize,
+    message: &ChatMessage,
+) -> Option<Element<'a, Message>> {
+    let settings = dislarp_core::translator::settings();
+    if !crate::translator::quick_translate_enabled(&settings)
+        || message.deleted
+        || message.delivery != chat::Delivery::default()
+    {
+        return None;
+    }
+    let translated = ctx.translations.state(&message.item).is_some();
+    let label = if translated {
+        "Untranslate Message"
+    } else {
+        "Translate Message"
     };
+    let theme = ctx.look.theme;
+    let face = ctx.look.glyph(
+        Icon::TextSelect,
+        16,
+        if translated {
+            theme.secondary
+        } else {
+            theme.link
+        },
+    );
+    let button = iced::widget::button(face)
+        .padding(0)
+        .on_press(Message::Menu(crate::menus::Event::Act(
+            crate::menus::MenuAct::QuickTranslate(message.item.clone()),
+            message.item.clone(),
+            crate::message::hover_bar::bar_menu_at(ctx, index),
+        )))
+        .style(controls::ink_style(theme.secondary, theme.text));
     Some(
-        text(line)
-            .size(theme.type_size("small", 12.0))
-            .font(theme.font("small", REGULAR))
-            .color(color)
-            .into(),
+        iced::widget::tooltip(
+            button,
+            controls::tip(theme, label),
+            iced::widget::tooltip::Position::Top,
+        )
+        .gap(3)
+        .into(),
     )
 }
 
@@ -176,6 +615,38 @@ pub fn message_content<'a>(
     {
         return hidden_row(ctx, look, message.blocked);
     }
+    // The Message Logger's Collapse setting folds kept deleted messages
+    // into one line, like blocked ones ("N deleted messages").
+    if message.deleted
+        && dislarp_core::message_logger::collapse()
+        && !ctx
+            .lanes
+            .timeline
+            .revealed
+            .contains(&blocked_key(&message.item))
+    {
+        let mut start = index;
+        while start > 0
+            && ctx
+                .row_message(start - 1)
+                .is_some_and(|other| other.deleted)
+        {
+            start -= 1;
+        }
+        let mut end = index + 1;
+        while ctx.row_message(end).is_some_and(|other| other.deleted) {
+            end += 1;
+        }
+        if index != start {
+            return Space::new().into();
+        }
+        return collapsed_row(ctx, look, &message.item, end - start);
+    }
+    let deleted_highlight =
+        message.deleted && !dislarp_core::message_logger::highlight_hidden(&message.item);
+    let deleted_ink = deleted_highlight
+        && dislarp_core::message_logger::delete_style()
+            == dislarp_core::message_logger::DeleteStyle::Text;
     let theme = ctx.look.theme;
     let package_layout = ctx.themes.package_layout(&theme.id);
     let message_style = package_layout
@@ -189,8 +660,20 @@ pub fn message_content<'a>(
         && message.notice.is_none()
         && !editing_row(ctx, message);
     let mut content = column![].width(if hugs { Length::Shrink } else { Length::Fill });
+    // A translated message puts its body, reply quote and embeds back where
+    // they were; the layout was worked out when the answer arrived.
+    let rendered = match ctx.translations.state(&message.item) {
+        Some(crate::translator::State::Done(_)) => ctx.translations.rendered(&message.item),
+        _ => None,
+    };
+    let body_ref = rendered
+        .and_then(|rendered| rendered.body.as_ref())
+        .unwrap_or(&look.body.body);
     if let Some(reply) = &message.reply {
-        content = content.push(reply_line(ctx, look, reply));
+        let reply_text = rendered
+            .and_then(|rendered| rendered.reply.as_deref())
+            .unwrap_or(&look.body.reply);
+        content = content.push(reply_line(ctx, reply, reply_text));
     } else if let Some(used) = &message.used {
         content = content.push(used_line(ctx, index, used));
     }
@@ -222,7 +705,11 @@ pub fn message_content<'a>(
         );
     }
     let ink = if message.deleted || message.delivery != chat::Delivery::default() {
-        theme.muted
+        if deleted_ink {
+            theme.danger
+        } else {
+            theme.muted
+        }
     } else if message.notice.is_some() {
         theme.secondary
     } else if message_style == MessageStyle::Bubbles && message.own {
@@ -236,9 +723,9 @@ pub fn message_content<'a>(
     let editing = ctx.composer.editing.as_deref() == Some(message.item.as_str());
     if editing {
         content = content.push(crate::edit::inline_edit(ctx));
-    } else if !look.body.parts.is_empty() && !look.body.plain().is_empty() {
+    } else if !body_ref.parts.is_empty() && !body_ref.plain().is_empty() {
         let body = ctx.body_view(
-            &look.body,
+            body_ref,
             index,
             FIRST_PART,
             Look {
@@ -254,18 +741,60 @@ pub fn message_content<'a>(
         });
     }
     if message.flags & LOADING != 0 {
-        content = content.push(thinking(ctx, message));
+        let indicator = thinking(ctx, message);
+        content = content.push(motion::inline(ctx, 220.0, indicator));
     }
-    if message.edited && message.notice.is_none() && !editing {
-        content = content.push(
+    let history = dislarp_core::message_logger::edits(&message.item);
+    let shows_edits = message.edited || !history.is_empty();
+    // Earlier wordings inline beneath the current content, dimmed with an
+    // "(edited)" timestamp, as Vencord's inlineEdits does; suppressed when
+    // that setting is off, while the marker still opens the history modal.
+    if shows_edits && message.notice.is_none() && !editing {
+        if dislarp_core::message_logger::inline_edits() {
+            let now = dislarp_core::clock::now_ms() / 1000;
+            let twelve = ctx.layout.prefs.twelve_hour_clock;
+            let dim = iced::Color {
+                a: if theme.dark { 0.8 } else { 0.5 },
+                ..ink
+            };
+            for edit in &history {
+                let when = dislarp_core::clock::sent(edit.timestamp_ms / 1000, now, twelve, false);
+                content = content.push(column![
+                    text(edit.content.clone())
+                        .size(text_size(ctx))
+                        .font(theme.font("body", REGULAR))
+                        .color(dim),
+                    text(format!("(edited) {when}"))
+                        .size(theme.type_size("small", 10.0))
+                        .font(theme.font("small", REGULAR))
+                        .color(theme.muted),
+                ]);
+            }
+        }
+        let marker = button(
             text("(edited)")
                 .size(theme.type_size("small", 10.0))
                 .font(theme.font("small", REGULAR))
                 .color(theme.muted),
-        );
+        )
+        .padding(0)
+        .on_press(Message::History(crate::message::history::Event::Open(
+            message.item.clone(),
+        )))
+        .style(controls::ink_style(theme.muted, theme.text));
+        content = content.push(marker);
     }
     if let Some(line) = translation_line(ctx, message) {
         content = content.push(container(line).padding(Padding::ZERO.top(4)));
+    }
+    if hover_bar::lit(ctx, &message.item)
+        && let Some(quick) = quick_translate_button(ctx, index, message)
+    {
+        content = content.push(
+            container(quick)
+                .padding(Padding::ZERO.top(2))
+                .width(Length::Shrink),
+        );
     }
     let gallery = Gallery::of(
         &message.attachments,
@@ -315,7 +844,10 @@ pub fn message_content<'a>(
     }
     if ctx.layout.prefs.link_previews.unwrap_or(true) {
         for (place, embed) in message.embeds.iter().enumerate() {
-            if let Some(laid) = look.body.embeds.get(place) {
+            if let Some(default) = look.body.embeds.get(place) {
+                let (embed, laid) = rendered
+                    .and_then(|rendered| rendered.embeds.get(place))
+                    .map_or((embed, default), |(embed, laid)| (embed, laid));
                 content = content.push(crate::message::embed::embed(
                     ctx, index, message, place, embed, laid,
                 ));
@@ -873,6 +1405,28 @@ pub fn message_content<'a>(
                 .into()
         }
     };
+    // Vencord's deleteStyle "overlay": a red 15% background over the row.
+    let lane: Element<'a, Message> = if deleted_highlight
+        && dislarp_core::message_logger::delete_style()
+            == dislarp_core::message_logger::DeleteStyle::Overlay
+    {
+        let overlay = iced::Color {
+            a: 0.15,
+            ..theme.danger
+        };
+        container(lane)
+            .width(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(overlay.into()),
+                ..Default::default()
+            })
+            .into()
+    } else {
+        lane
+    };
+    // BetterAnimations' Messages surface: only rows that just arrived (a new
+    // message, or a freshly loaded history) enter with the resolved preset.
+    let lane = motion::row(ctx, index, look, lane);
     if !header || message_style != MessageStyle::Flat {
         return lane;
     }
@@ -887,6 +1441,64 @@ pub fn message_content<'a>(
             CONTENT_PAD + 11.0,
         )
     ]
+    .into()
+}
+
+/// A collapsed group of kept deleted messages, like [`hidden_row`]:
+/// "N deleted messages", with Show to unfold it.
+fn collapsed_row<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    look: &RowLook,
+    item: &str,
+    count: usize,
+) -> Element<'a, Message> {
+    let theme = ctx.look.theme;
+    let avatar = crate::timeline::avatar(theme);
+    let gutter_width = crate::timeline::gutter(theme);
+    let word = match count {
+        0 => "No deleted messages".to_owned(),
+        1 => "1 deleted message".to_owned(),
+        count => format!("{count} deleted messages"),
+    };
+    let mut content = column![].width(Length::Fill);
+    content = content.push(
+        row![
+            ctx.look.glyph(Icon::EyeOff, 16, theme.danger),
+            text(word)
+                .size(text_size(ctx))
+                .font(ITALIC)
+                .color(theme.danger),
+            button(text("Show").size(text_size(ctx)))
+                .padding(0)
+                .on_press(Message::Timeline(crate::timeline::Event::ShowBlocked(
+                    look.item.clone()
+                )))
+                .style(controls::ink_style(theme.link, theme.text)),
+        ]
+        .spacing(6)
+        .height(line_height(ctx))
+        .align_y(Alignment::Center),
+    );
+    let _ = item;
+    container(
+        row![
+            container(
+                Space::new()
+                    .width(avatar)
+                    .height(if look.first { avatar } else { 0.0 })
+            )
+            .width(avatar),
+            content
+        ]
+        .spacing(16),
+    )
+    .width(Length::Fill)
+    .padding(Padding {
+        top: CONTENT_PAD,
+        bottom: CONTENT_PAD,
+        left: (gutter_width - avatar) / 2.0,
+        right: END_PAD,
+    })
     .into()
 }
 
@@ -1087,8 +1699,8 @@ fn person_menu<'a>(
 /// their colour, its text on one line; a click jumps to it.
 fn reply_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
-    look: &'a RowLook,
     reply: &'a chat::Reply,
+    reply_text: &'a str,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let mut line = row![].spacing(6).align_y(Alignment::Center);
@@ -1131,7 +1743,7 @@ fn reply_line<'a>(
     line = line.push(
         container(ctx.inline_emoji_line(
             &[],
-            &look.body.reply,
+            reply_text,
             &reply.emoji,
             Look {
                 size: theme.type_size("small", 13.0),
@@ -1291,6 +1903,53 @@ fn timed_out_mark<'a>(
         .into()
 }
 
+/// Draws a resolved StaffTag: a crown with a tooltip when `useCrown` is on,
+/// else a BotTag-style chip using the role color / darkening / black-font
+/// rules, with the type's tooltip (`label (extra)` or the extra alone).
+pub(crate) fn staff_tag_chip<'a>(
+    ctx: crate::ctx::Ctx<'a>,
+    tag: &dislarp_core::staff_tag::StaffTag,
+    opacity: f32,
+) -> Element<'a, Message> {
+    use dislarp_core::staff_tag::TagType;
+    let theme = ctx.look.theme;
+    let face: Element<'a, Message> = if tag.use_crown {
+        let ink = match tag.tag_type {
+            TagType::Admin => dislarp_core::staff_tag::ADMIN_COLOR,
+            TagType::Management => dislarp_core::staff_tag::MANAGEMENT_COLOR,
+            TagType::ForumCreator | TagType::ThreadCreator => crate::theme::rgb(theme.muted),
+            _ => crate::style::CROWN,
+        };
+        let crown =
+            crate::widgets::Pic::square(ctx.look.icon(Icon::Crown, 14, ink), 14.0).opacity(opacity);
+        crown.into()
+    } else {
+        let style = tag.style();
+        container(
+            text(tag.label.clone())
+                .size(10)
+                .font(crate::fonts::BOLD)
+                .color(crate::style::faded(hex(style.ink), opacity)),
+        )
+        .padding([0, 4])
+        .height(16)
+        .align_y(Alignment::Center)
+        .style(move |_| crate::style::rounded(crate::style::faded(hex(style.fill), opacity), 4))
+        .into()
+    };
+    let tip = match &tag.label_extra {
+        Some(extra) if !tag.use_crown => extra.clone(),
+        _ => tag.tooltip.clone(),
+    };
+    iced::widget::tooltip(
+        face,
+        crate::controls::tip(theme, tip),
+        iced::widget::tooltip::Position::Top,
+    )
+    .gap(6)
+    .into()
+}
+
 /// A message's author line: the name in its style's font (only the font, in
 /// a server) and role colour, the server tag chip, APP for a bot, the time.
 fn author_line<'a>(
@@ -1325,7 +1984,15 @@ fn author_line<'a>(
         color = crate::people::themed_name_colour(names, Some(&message.sender), color, theme);
     }
     // See-through, the name reads over the desktop (`Theme::legible_name`).
-    let color = theme.legible_name(color);
+    let color = if message.deleted
+        && !dislarp_core::message_logger::highlight_hidden(&message.item)
+        && dislarp_core::message_logger::delete_style()
+            == dislarp_core::message_logger::DeleteStyle::Text
+    {
+        theme.danger
+    } else {
+        theme.legible_name(color)
+    };
     let author = ctx.themes.marked(
         &theme.id,
         dislarp_core::themes::chrome::Place::Author,
@@ -1464,12 +2131,23 @@ fn author_line<'a>(
     if message.new_member {
         line = line.push(ctx.look.glyph(Icon::StarFilled, 14, theme.live));
     }
-    // Staff Tag plugin: staff permissions in the open server get a chip.
-    if ctx.in_server
-        && dislarp_core::staff_tag::enabled()
-        && ctx.app.author_is_staff(&message.sender)
+    // Staff Tag plugin: crown or BotTag per settings, using the message's own
+    // channel (the thread's when the row is in the beside-thread lane).
+    let channel = if index >= crate::timeline::ASIDE {
+        ctx.lanes.aside.map(|aside| aside.room.as_str())
+    } else {
+        ctx.state.selected.as_deref()
+    };
+    let staff_user = dislarp_core::discord::sender_user(&message.sender).unwrap_or(&message.sender);
+    if let Some(channel) = channel
+        && let Some(tag) = ctx.app.staff_tag_for(
+            staff_user,
+            channel,
+            message.bot,
+            dislarp_core::staff_tag::TagPlace::Chat,
+        )
     {
-        line = line.push(ctx.blurple_tag("STAFF", 1.0));
+        line = line.push(staff_tag_chip(ctx, &tag, 1.0));
     }
     // OP gives way to the APP tag, as in Discord's client.
     if message.bot {
@@ -1816,7 +2494,7 @@ fn forward_footer<'a>(
             if room.locked {
                 return None;
             }
-            let name = dislarp_core::chat_names::display(&room.name);
+            let name = dislarp_core::chat_names::display_for_room(room, &room.name);
             let label = if room.parent.is_some() {
                 format!("\"{name}\"")
             } else if room.voice {
@@ -1973,4 +2651,97 @@ pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
 /// whole lane.
 fn editing_row(ctx: crate::ctx::Ctx<'_>, message: &dislarp_core::chat::ChatMessage) -> bool {
     ctx.composer.editing.as_deref() == Some(message.item.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::motion;
+    use dislarp_core::better_animations as ba;
+
+    #[test]
+    fn motion_plays_only_when_the_plugin_is_on_and_movement_is_allowed() {
+        assert!(motion::active(true, false));
+        assert!(
+            !motion::active(false, false),
+            "plugin off keeps rows instant"
+        );
+        assert!(
+            !motion::active(true, true),
+            "Reduce Motion keeps rows instant"
+        );
+    }
+
+    #[test]
+    fn messages_slip_maps_to_the_resolved_reveal_pose_and_pacing() {
+        let resolved = ba::resolve(
+            &ba::Settings::default(),
+            ba::Surface::Messages,
+            ba::Phase::Enter,
+        )
+        .expect("Messages defaults to the preinstalled slip animation");
+        let spec = motion::reveal_spec(&resolved, 800.0, 64.0, iced::Color::BLACK);
+        assert_eq!(
+            spec.enter_duration,
+            std::time::Duration::from_millis(200),
+            "Messages slip's 200 ms pack duration"
+        );
+        assert_eq!(spec.enter.opacity, 0.0, "slip fades in");
+        assert!(
+            (spec.enter.offset.y - 5.0).abs() < 1e-4,
+            "slip enters from 5 px below, got {}",
+            spec.enter.offset.y
+        );
+        assert!(matches!(
+            spec.enter_easing,
+            crate::widgets::Easing::Back { .. }
+        ));
+        assert_eq!(spec.ground, iced::Color::BLACK);
+        let exit = ba::resolve(
+            &ba::Settings::default(),
+            ba::Surface::Messages,
+            ba::Phase::Exit,
+        )
+        .expect("Messages defaults to slip leaving too");
+        let exit_spec = motion::reveal_spec(&exit, 800.0, 64.0, iced::Color::BLACK);
+        assert_eq!(exit_spec.exit.offset.y, 5.0, "reveal exit slips downwards");
+        assert_eq!(exit_spec.exit.opacity, 0.0, "exit fades out");
+    }
+
+    #[test]
+    fn messages_slide_maps_its_percentage_to_the_lane_width() {
+        let mut settings = ba::Settings::default();
+        settings
+            .modules
+            .get_mut(&ba::Surface::Messages)
+            .expect("default modules include Messages")
+            .enter = Some(ba::AnimationRef::preinstalled("slide"));
+        let resolved = ba::resolve(&settings, ba::Surface::Messages, ba::Phase::Enter)
+            .expect("the slide preset resolves");
+        let spec = motion::reveal_spec(&resolved, 500.0, 64.0, iced::Color::BLACK);
+        assert_eq!(
+            spec.enter.offset.x, -500.0,
+            "Messages slide enters rightwards from -100% of the lane"
+        );
+        assert_eq!(spec.enter.opacity, 1.0, "slide has no opacity keyframes");
+        assert_eq!(spec.enter_duration, std::time::Duration::from_millis(400));
+    }
+
+    #[test]
+    fn a_preset_without_an_iced_analogue_still_fades_rather_than_doing_nothing() {
+        let mut settings = ba::Settings::default();
+        settings
+            .modules
+            .get_mut(&ba::Surface::Messages)
+            .expect("default modules include Messages")
+            .enter = Some(ba::AnimationRef::preinstalled("customAnim"));
+        let resolved = ba::resolve(&settings, ba::Surface::Messages, ba::Phase::Enter)
+            .expect("a preinstalled-slot custom key still resolves");
+        let spec = motion::reveal_spec(&resolved, 800.0, 64.0, iced::Color::BLACK);
+        assert_eq!(spec.enter.opacity, 0.0, "fallback fade starts hidden");
+        assert_eq!(
+            spec.enter_duration,
+            std::time::Duration::from_millis(200),
+            "custom keys fall back to the general default duration"
+        );
+    }
 }

@@ -129,21 +129,25 @@ pub(super) fn banner_colour<'a>(
         .into()
 }
 
-/// A theme colour's handle on its tile, which opens its code.
+/// A theme colour's handle on its tile, which opens its code. Disabled
+/// while the editor isn't ready, as upstream disables its picker while
+/// loading: a pick made before the profile arrives would be overwritten
+/// when the profile fills the editor in.
 pub(super) fn theme_handle<'a>(
     ctx: crate::ctx::Ctx<'a>,
     editor: &'a Editor,
     core: &'a ProfileEditor,
     pop: Pop,
     fill: Color,
+    enabled: bool,
 ) -> Element<'a, Message> {
     let open = editor.pop == Some(pop);
     let handle = button(Space::new())
         .width(24)
         .height(24)
-        .on_press(message(Event::Pop(Some(pop))))
+        .on_press_maybe(enabled.then(|| message(Event::Pop(Some(pop)))))
         .style(move |_, _| button::Style {
-            background: Some(fill.into()),
+            background: Some(if enabled { fill } else { faded(fill, 0.4) }.into()),
             border: Border {
                 color: Color::WHITE,
                 width: if open { 3.0 } else { 2.0 },

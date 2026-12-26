@@ -377,6 +377,7 @@ fn a_messages_menu_shows_its_rows_keys_and_takes_them() {
 #[test]
 fn the_digits_pick_a_messages_menus_quick_reactions_when_turned_on() {
     let (mut app, _folder) = preview();
+    change(&mut app, |state| state.friend_requests.clear());
     let text = "Yep. I should be free after dinner.";
     let mine = |app: &crate::app::App| -> Vec<String> {
         let item = app
@@ -536,7 +537,27 @@ fn the_preview_says_so_and_a_notice_shows_until_dismissed() {
     });
     assert!(shows(&app, "Discord asked Dislarp to slow down."));
     interact(&mut app, |ui| {
-        ui.click("Dismiss").expect("Dismiss");
+        // A previous test may leave another Dismiss button; click each
+        // candidate until the core's notice is gone.
+        for _ in 0..4 {
+            let mut found = None;
+            let _ = ui.find(|candidate: iced_test::selector::Candidate<'_>| {
+                if let iced_test::selector::Candidate::Text {
+                    content,
+                    visible_bounds: Some(bounds),
+                    ..
+                } = candidate
+                    && content == "Dismiss"
+                {
+                    found = Some(bounds.center());
+                }
+                None::<()>
+            });
+            if let Some(at) = found {
+                ui.point_at(at);
+                let _ = ui.simulate(iced_test::simulator::click());
+            }
+        }
     });
     assert!(app.client.state().notice.is_none());
     assert!(!shows(&app, "Discord asked Dislarp to slow down."));
@@ -657,6 +678,7 @@ fn a_link_preview_and_a_file_show_in_their_cards() {
             gif: None,
             url: None,
             description: None,
+            fake: false,
         }];
         let mut messages = (*state.messages).clone();
         messages.push(Arc::new(message));
@@ -1674,6 +1696,7 @@ fn an_animated_custom_emoji_plays_in_text_and_its_reaction_with_one_player_for_i
             animated: true,
             usable: true,
             picture: "https://cdn/emojis/1.gif?size=64".into(),
+            fake: false,
         },
         CustomEmoji {
             text: ":calm:".into(),
@@ -1681,6 +1704,7 @@ fn an_animated_custom_emoji_plays_in_text_and_its_reaction_with_one_player_for_i
             animated: false,
             usable: true,
             picture: "https://cdn/emojis/2.png?size=64".into(),
+            fake: false,
         },
     ];
     let message = ChatMessage {
@@ -1776,6 +1800,7 @@ fn reply_quotes_render_static_and_animated_custom_emoji_and_fall_back_until_load
             animated: false,
             usable: true,
             picture: "https://cdn/emojis/1.png?size=64".into(),
+            fake: false,
         },
         CustomEmoji {
             text: ":party:".into(),
@@ -1783,6 +1808,7 @@ fn reply_quotes_render_static_and_animated_custom_emoji_and_fall_back_until_load
             animated: true,
             usable: true,
             picture: "https://cdn/emojis/2.gif?size=64".into(),
+            fake: false,
         },
     ];
     let message = ChatMessage {

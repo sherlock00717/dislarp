@@ -321,6 +321,13 @@ impl dislarp_iced::Desktop for Shell {
         }
     }
 
+    fn set_system_icon(&self, root: &Path, choice: &IconChoice) {
+        #[cfg(target_os = "linux")]
+        crate::desktop_entry::set_icon(root, choice);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (root, choice);
+    }
+
     fn supports_desktop_icons(&self) -> bool {
         cfg!(any(windows, target_os = "linux"))
     }
@@ -331,14 +338,15 @@ impl dislarp_iced::Desktop for Shell {
         root: &Path,
         target: IconTarget,
         choice: &IconChoice,
+        px: u32,
     ) -> Option<(Vec<u8>, u32, u32)> {
         let artwork = Artwork::load(root, target, choice);
         if *choice == IconChoice::Custom && !matches!(artwork, Artwork::Custom(_)) {
             return None;
         }
         let icon = match target {
-            IconTarget::Application => artwork.window(48),
-            IconTarget::Tray => artwork.tray(48, false),
+            IconTarget::Application => artwork.window(px),
+            IconTarget::Tray => artwork.tray(px, false),
         }?;
         Some((icon.pixels, icon.width, icon.height))
     }

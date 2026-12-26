@@ -3,6 +3,8 @@ source snapshot each release carries, and the dependencies' licenses and
 notices each package holds."""
 
 import hashlib
+import os
+import platform
 import shutil
 import struct
 import subprocess
@@ -38,6 +40,24 @@ SOURCE_DIRECTORIES = (
 )
 WINDOWS_TARGETS = {"x64": "x86_64-pc-windows-msvc", "arm64": "aarch64-pc-windows-msvc"}
 PE_MACHINES = {"x64": 0x8664, "arm64": 0xAA64}
+# What the distribution packages say of Dislarp. The maintainer address is
+# GitHub's noreply one, so no personal address rides in a package header.
+MAINTAINER = "Dislarp maintainers <sherlock00717@users.noreply.github.com>"
+HOMEPAGE = "https://github.com/sherlock00717/dislarp"
+SUMMARY = "Chat and voice for Matrix and Discord"
+DESCRIPTION = """\
+Dislarp talks to Discord's API itself and draws its own window, so it takes a
+fraction of what Discord's own app takes.
+
+Servers, direct messages, threads, forums, friends, voice and screen sharing
+are all there, laid out the way Discord lays them out."""
+
+
+def packaging_version(version):
+    """3.0.1-pre as a Debian or RPM version: a hyphen would name a Debian
+    revision or end RPM's Version field, so the prerelease gets a tilde,
+    which both sort before the release it leads to, as SemVer does."""
+    return version.replace("-", "~", 1)
 
 
 def digest(path):
@@ -70,6 +90,68 @@ def update_checksums(output, artifacts):
         newline="\n",
     )
     return hashes
+
+
+def unpack_appimage(appimage, destination):
+    """Extract an AppImage into destination, returning its AppDir.
+
+    The AppImage's runtime unpacks its own filesystem with --appimage-extract,
+    which needs no FUSE. The AppDir's root holds AppRun and the entries the
+    runtime wants; what a distribution installs is its usr, as
+    scripts/package-arch installs it."""
+    Path(destination).mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [str(appimage), "--appimage-extract"],
+        cwd=destination,
+        check=True,
+        stdout=subprocess.DEVNULL,
+        timeout=600,
+    )
+    appdir = Path(destination) / "squashfs-root"
+    if not (appdir / "usr/bin/dislarp").is_file():
+        raise SystemExit(f"{appimage} holds no usr/bin/dislarp")
+    return appdir
+
+
+def install_tree(root):
+    """Give a package's tree the modes and times it installs: a program 0755,
+    other files 0644, directories 0755. The AppImage's squashfs leaves files
+    without their write bits and stamped at the epoch; the directories follow
+    the files."""
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            continue
+        if path.is_dir():
+            path.chmod(0o755)
+        else:
+            path.chmod(0o755 if path.stat().st_mode & 0o111 else 0o644)
+    for path in sorted(root.rglob("*"), reverse=True):
+        if not path.is_symlink():
+            os.utime(path, (0, 0))
+    os.utime(root, (0, 0))
+
+
+def release_appimage(argument):
+    """The AppImage a packaging script was given, or the one of Cargo.toml's
+    version when it was given none, and its version and architecture."""
+    arch = platform.machine()
+    if argument is None:
+        current = next(
+            line.split('"')[1]
+            for line in (ROOT / "Cargo.toml").read_text(encoding="utf-8").splitlines()
+            if line.startswith('version = "')
+        )
+        appimage = ROOT / "target/dist/linux" / f"Dislarp-{current}-{arch}.AppImage"
+    else:
+        appimage = Path(argument).resolve()
+    if not appimage.is_file():
+        raise SystemExit(f"no {appimage}; run scripts/build-appimage first")
+    prefix = "Dislarp-"
+    suffix = f"-{arch}.AppImage"
+    name = appimage.name
+    if not (name.startswith(prefix) and name.endswith(suffix)):
+        raise SystemExit(f"{name} isn't named as the release's AppImage")
+    return appimage, name[len(prefix) : -len(suffix)], arch
 
 
 def zip_directory(source, destination, timestamp=None):

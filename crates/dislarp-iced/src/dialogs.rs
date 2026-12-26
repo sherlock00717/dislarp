@@ -2,6 +2,11 @@
 //! ([`crate::dialog`]): Delete's confirmation and the question before
 //! following a masked link.
 
+use std::{
+    cell::RefCell,
+    time::{Duration, Instant},
+};
+
 use dislarp_core::application::Action;
 use iced::{
     Element, Length, Task,
@@ -17,34 +22,125 @@ use crate::{
     fonts::{BOLD, MEDIUM},
 };
 
+/// The dialogs' closing clocks, kept outside the widget tree so a view
+/// rebuilt while closing still knows which phase it is in.
+#[derive(Default)]
+struct Closing {
+    /// When the exit began, how long it takes, and what was closing.
+    delete: Option<(Instant, Duration, String)>,
+    leaving: Option<(Instant, Duration, String)>,
+}
+
+thread_local! {
+    static CLOSING: RefCell<Closing> = RefCell::new(Closing::default());
+}
+
+fn closing<R>(with: impl FnOnce(&mut Closing) -> R) -> R {
+    CLOSING.with(|cell| with(&mut cell.borrow_mut()))
+}
+
+/// Whether the delete confirmation for `item` is playing its exit.
+pub(crate) fn delete_closing_for(item: Option<&str>) -> bool {
+    closing(|closing| {
+        closing
+            .delete
+            .as_ref()
+            .is_some_and(|(_, _, key)| item == Some(key.as_str()))
+    })
+}
+
+/// Whether the masked-link question for `link` is playing its exit.
+pub(crate) fn leaving_closing_for(link: Option<&str>) -> bool {
+    closing(|closing| {
+        closing
+            .leaving
+            .as_ref()
+            .is_some_and(|(_, _, key)| link == Some(key.as_str()))
+    })
+}
+
+fn done(closing: Option<(Instant, Duration, String)>) -> bool {
+    closing.is_some_and(|(started, duration, _)| {
+        started.elapsed() >= duration.saturating_sub(Duration::from_millis(8))
+    })
+}
+
+fn spec(reduced: bool, theme: &crate::theme::Theme) -> Option<crate::widgets::reveal::RevealSpec> {
+    crate::app::layers::dialog_spec(reduced, theme.chat)
+}
+
 /// The dialogs' answers.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// The delete confirmation's answers.
     ConfirmDelete,
     CancelDelete,
+    /// The delete confirmation's exit finished.
+    DeleteGone,
     /// The question before a masked link: visit it, or go back.
     Leave(bool),
+    /// The masked-link question's exit finished.
+    LeaveGone,
 }
 
 /// What each answer does.
 pub fn update(app: &mut App, event: Event) -> Task<Message> {
     match event {
         Event::ConfirmDelete => {
+            if delete_closing_for(app.client.state().confirm_delete.as_deref()) {
+                return Task::none();
+            }
+            closing(|closing| closing.delete = None);
             app.client.dispatch(Action::ConfirmDelete);
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
         Event::CancelDelete => {
+            if delete_closing_for(app.client.state().confirm_delete.as_deref()) {
+                return Task::none();
+            }
+            if let Some(spec) = spec(app.layout.reduced_motion(), &app.theme)
+                && let Some(item) = app.client.state().confirm_delete.clone()
+            {
+                closing(|closing| {
+                    closing.delete = Some((Instant::now(), spec.exit_duration, item))
+                });
+                return crate::after(
+                    spec.exit_duration.saturating_add(Duration::from_millis(20)),
+                    Message::Dialog(Event::DeleteGone),
+                );
+            }
             app.client.dispatch(Action::CancelDelete);
             Task::batch([app.sync(), crate::composer::refocus(app)])
         }
+        Event::DeleteGone => {
+            if !closing(|closing| done(closing.delete.clone())) {
+                return Task::none();
+            }
+            closing(|closing| closing.delete = None);
+            let open = app.client.state().confirm_delete.is_some();
+            if open {
+                app.client.dispatch(Action::CancelDelete);
+            }
+            Task::batch([app.sync(), crate::composer::refocus(app)])
+        }
         Event::Leave(visit) => leave(app, visit),
+        Event::LeaveGone => {
+            if !closing(|closing| done(closing.leaving.clone())) {
+                return Task::none();
+            }
+            closing(|closing| closing.leaving = None);
+            app.leaving = None;
+            Task::none()
+        }
     }
 }
 
 /// The confirmation's keys: Escape cancels, Enter does what the focused
 /// button does, Tab and the side arrows go round the two buttons.
 pub fn confirm_key(app: &mut App, named: Option<key::Named>) -> Task<Message> {
+    if delete_closing_for(app.client.state().confirm_delete.as_deref()) {
+        return Task::none();
+    }
     match named {
         Some(key::Named::Escape) => app.update(Message::Dialog(Event::CancelDelete)),
         Some(key::Named::Enter) => {
@@ -127,6 +223,10 @@ pub fn delete_view(focus: bool, cx: Ctx<'_>) -> Option<Element<'_, Message>> {
         CONFIRM_WIDTH,
         Message::Dialog(Event::CancelDelete),
     ))
+    .map(|dialog| {
+        let closing = delete_closing_for(cx.state.confirm_delete.as_deref());
+        reveal_dialog(dialog, !closing, cx, Event::DeleteGone)
+    })
 }
 
 /// The question before following a masked link (one whose words aren't
@@ -180,15 +280,49 @@ pub fn leaving_view<'a>(link: Option<&'a str>, cx: Ctx<'a>) -> Option<Element<'a
         CONFIRM_WIDTH,
         Message::Dialog(Event::Leave(false)),
     ))
+    .map(|dialog| {
+        let closing = leaving_closing_for(Some(link));
+        reveal_dialog(dialog, !closing, cx, Event::LeaveGone)
+    })
+}
+
+/// `dialog` in its reveal when BetterAnimations is on and motion is
+/// allowed; otherwise straight through.
+fn reveal_dialog<'a>(
+    dialog: Element<'a, Message>,
+    shown: bool,
+    cx: Ctx<'a>,
+    gone: Event,
+) -> Element<'a, Message> {
+    match spec(cx.layout.reduced_motion(), cx.look.theme) {
+        Some(spec) => crate::widgets::reveal_gone(dialog, shown, spec, Message::Dialog(gone)),
+        None => dialog,
+    }
 }
 
 /// The question's answer: the link opens, or not.
 pub fn leave(app: &mut App, visit: bool) -> Task<Message> {
-    if let Some(link) = app.leaving.take()
-        && visit
-    {
-        crate::browser::open(&link);
+    if visit {
+        closing(|closing| closing.leaving = None);
+        if let Some(link) = app.leaving.take() {
+            crate::browser::open(&link);
+        }
+        return Task::none();
     }
+    if app.leaving.is_none() || leaving_closing_for(app.leaving.as_deref()) {
+        return Task::none();
+    }
+    if let Some(spec) = spec(app.layout.reduced_motion(), &app.theme)
+        && let Some(link) = app.leaving.clone()
+    {
+        closing(|closing| closing.leaving = Some((Instant::now(), spec.exit_duration, link)));
+        return crate::after(
+            spec.exit_duration.saturating_add(Duration::from_millis(20)),
+            Message::Dialog(Event::LeaveGone),
+        );
+    }
+    closing(|closing| closing.leaving = None);
+    app.leaving = None;
     Task::none()
 }
 

@@ -299,6 +299,7 @@ mod tests {
             animated: false,
             usable,
             picture: String::new(),
+            fake: false,
         }
     }
 

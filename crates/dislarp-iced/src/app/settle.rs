@@ -116,13 +116,208 @@ impl App {
         if let Event::Reopen = event {
             return self.open_settings(self.win.settings_section);
         }
+        // A background file decoded off the UI thread is kept in the
+        // window's picture cache before the page sets it as the chosen
+        // background, so the next view draws it without decoding again.
+        // Choosing/enabling/clearing a video also forgets a failed
+        // preparation for that source, so a fixed or re-picked file retries.
+        if let Event::Theme(
+            crate::settings::appearance::Event::BackgroundVideoChosen(_)
+            | crate::settings::appearance::Event::BackgroundVideoEnabled(true)
+            | crate::settings::appearance::Event::BackgroundVideoClear,
+        ) = &event
+        {
+            self.win.pictures.clear_background_video_failure();
+        }
+        let settings_open = self.win.settings.get().is_some();
+        let settings_generation = self
+            .win
+            .settings
+            .get()
+            .map(|settings| settings.background_prep_gen);
+        let mut stored_background = false;
+        match &event {
+            Event::Theme(crate::settings::appearance::Event::BackgroundImagePrepared {
+                generation,
+                source,
+                width,
+                height,
+                picture,
+            }) => {
+                let fresh = if *generation == u64::MAX {
+                    self.layout
+                        .prefs
+                        .background_image
+                        .as_ref()
+                        .is_some_and(|bg| bg.is_usable() && bg.source == *source)
+                } else {
+                    settings_generation == Some(*generation)
+                };
+                if fresh {
+                    self.win.pictures.store_background_image(
+                        source,
+                        *width,
+                        *height,
+                        picture.clone(),
+                    );
+                    stored_background = true;
+                }
+            }
+            Event::Theme(crate::settings::appearance::Event::BackgroundVideoPrepared {
+                generation,
+                source,
+                width,
+                height,
+                loops,
+                picture,
+            }) => {
+                let fresh = if *generation == u64::MAX {
+                    self.layout
+                        .prefs
+                        .background_video
+                        .as_ref()
+                        .is_some_and(|bg| {
+                            bg.is_usable() && bg.source == *source && bg.looping == *loops
+                        })
+                } else {
+                    settings_generation == Some(*generation)
+                };
+                if fresh {
+                    self.win.pictures.store_background_video(
+                        source,
+                        *width,
+                        *height,
+                        *loops,
+                        picture.clone(),
+                    );
+                    stored_background = true;
+                }
+            }
+            _ => {}
+        }
+        if stored_background {
+            {
+                let mut cx = cx!(self);
+                cx.request(crate::ctx::Request::Changed(Pref::Theme));
+            }
+            if !settings_open {
+                return self.settle();
+            }
+        }
+        if let Event::Theme(crate::settings::appearance::Event::BackgroundVideoPrepared {
+            picture: None,
+            source,
+            ..
+        }) = &event
+            && self
+                .layout
+                .prefs
+                .background_video
+                .as_ref()
+                .is_some_and(|bg| bg.is_usable() && bg.source == *source)
+        {
+            if let Some(settings) = self.win.settings.get_mut() {
+                settings.background_video_error =
+                    Some(format!("Could not decode {source} as a video."));
+            }
+        }
+        if let Event::Theme(crate::settings::appearance::Event::BackgroundImagePrepared {
+            picture: None,
+            source,
+            ..
+        }) = &event
+            && self
+                .layout
+                .prefs
+                .background_image
+                .as_ref()
+                .is_some_and(|bg| bg.is_usable() && bg.source == *source)
+        {
+            if let Some(settings) = self.win.settings.get_mut() {
+                settings.background_error = Some(format!("Could not decode {source} as an image."));
+            }
+        }
         let mut cx = cx!(self);
         let Some(settings) = self.win.settings.get_mut() else {
+            // No Settings page open: a background preparation still needs a
+            // redraw so its failure/still is on screen.
+            if matches!(
+                &event,
+                Event::Theme(
+                    crate::settings::appearance::Event::BackgroundImagePrepared { .. }
+                        | crate::settings::appearance::Event::BackgroundVideoPrepared { .. }
+                )
+            ) {
+                cx.touch();
+                return self.settle();
+            }
             return Task::none();
         };
         let task = settings.update(event, &mut cx);
         self.win.settings_section = settings.section();
         Task::batch([task, self.settle()])
+    }
+
+    /// Starts preparing the active background video for the window's pixels
+    /// when no matching prepared picture is cached, or a preparation is
+    /// already in flight. The decode runs on a blocking worker with bounded
+    /// scan work and returns a [`Event::Theme`] prepared event.
+    fn prepare_background_video(&self) -> Task<Message> {
+        let Some(bg) = self
+            .layout
+            .prefs
+            .background_video
+            .as_ref()
+            .filter(|bg| bg.is_usable())
+        else {
+            return Task::none();
+        };
+        let source = bg.source.clone();
+        let loops = bg.looping;
+        let scale = self.device_scale();
+        let px_w = crate::pictures::window_pixels(self.window.width.max(1.0).round() as u32, scale);
+        let px_h =
+            crate::pictures::window_pixels(self.window.height.max(1.0).round() as u32, scale);
+        let Some((width, height)) = self
+            .win
+            .pictures
+            .request_background_video_prepare(&source, loops, px_w, px_h)
+        else {
+            return Task::none();
+        };
+        let async_source = source.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    dislarp_core::video::decode_background_at(
+                        std::path::Path::new(&async_source),
+                        width,
+                        height,
+                    )
+                    .map(|mut picture| {
+                        if let Some(animation) = picture.animation.as_mut() {
+                            animation.plays = if loops { 0 } else { 1 };
+                        }
+                        std::sync::Arc::new(picture)
+                    })
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            move |picture| {
+                crate::app::settings(Event::Theme(
+                    crate::settings::appearance::Event::BackgroundVideoPrepared {
+                        generation: u64::MAX,
+                        source: source.clone(),
+                        width,
+                        height,
+                        loops,
+                        picture,
+                    },
+                ))
+            },
+        )
     }
 
     pub fn settings_escape(&mut self) -> Task<Message> {
@@ -153,6 +348,14 @@ impl App {
     pub fn settle(&mut self) -> Task<Message> {
         let mut tasks = Vec::new();
         self.follow_protected();
+        // The Message Logger changed outside its menus (Settings' Clear
+        // kept messages): redraw the open conversation's rows.
+        let logger = dislarp_core::message_logger::changes();
+        if logger != self.history.logger_seen {
+            self.history.logger_seen = logger;
+            self.client
+                .dispatch(dislarp_core::application::Action::RefreshLogger);
+        }
         // A sync may close a screen the core closed, whose close asks
         // more; a few passes are enough for any chain the screens make.
         for _ in 0..PASSES {
@@ -184,6 +387,9 @@ impl App {
             self.keybinds.paused = recording;
             crate::desktop::desktop().pause_keybinds(recording);
         }
+        // A background video from the saved layout (not chosen in Settings)
+        // is prepared off the UI thread.
+        tasks.push(self.prepare_background_video());
         // An accent whose tick stopped mid-colour (the window went still)
         // takes its colour as of now, so it never stays half way.
         self.step_accent(std::time::Instant::now(), true);

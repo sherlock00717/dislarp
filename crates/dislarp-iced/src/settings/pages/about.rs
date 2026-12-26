@@ -13,14 +13,8 @@ use crate::{
     fonts::BOLD,
     form::{self, switch},
     pictures::Icon,
+    signin::{DISCORD_URL, GITHUB_URL},
 };
-
-/// About's links.
-pub(super) const WEBSITE: &str = "https://github.com/sherlock00717/dislarp";
-
-pub(super) const GITHUB: &str = "https://github.com/sherlock00717/dislarp";
-
-pub(super) const DISCORD: &str = "https://discord.gg/9sBGzAZxe";
 
 impl<'a> Page<'a> {
     pub(in crate::settings) fn about_page(self) -> Element<'a, Message> {
@@ -100,9 +94,17 @@ impl<'a> Page<'a> {
             );
         }
         parts.push(
-            switch("Install updates automatically", false, None)
-                .description("Not available yet.")
-                .view(self.cx.look),
+            switch(
+                "Install updates automatically",
+                prefs.install_updates_automatically,
+                prefs.check_for_updates.then(|| {
+                    pref(Pref::InstallUpdatesAutomatically(
+                        !prefs.install_updates_automatically,
+                    ))
+                }),
+            )
+            .description("Downloads and installs new versions when Dislarp starts. Your login and settings stay.")
+            .view(self.cx.look),
         );
         parts.push(form::heading(theme, "LINKS"));
         let ink = crate::theme::rgb(theme.text);
@@ -113,20 +115,12 @@ impl<'a> Page<'a> {
                 Kind::Plain,
                 Some(account_message(AccountEvent::Open(page))),
             )
-            .icon(if icon == Icon::Logo {
-                match self.cx.application_icon() {
-                    Some(handle) => handle,
-                    None => self.cx.look.icons.own(Icon::Logo, 18),
-                }
-            } else {
-                self.cx.look.icon(icon, 18, ink)
-            })
+            .icon(self.cx.look.icon(icon, 18, ink))
             .into()
         };
         parts.push(form::buttons([
-            link("Website", Icon::Logo, WEBSITE),
-            link("GitHub", Icon::GitHub, GITHUB),
-            link("Discord", Icon::Discord, DISCORD),
+            link("GitHub", Icon::GitHub, GITHUB_URL),
+            link("Discord", Icon::Discord, DISCORD_URL),
         ]));
         form::page(parts)
     }

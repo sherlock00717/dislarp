@@ -67,6 +67,24 @@ pub struct Composer {
     pub recorder: Option<crate::voice_recorder::Recorder>,
     /// The microphone capture behind it; dropping it discards the recording.
     pub capture: Option<dislarp_core::voice_messages::Recording>,
+    /// The waveform/length preview of a voice message before it is sent,
+    /// from a finished recording or an uploaded audio file.
+    pub preview: Option<VoicePreview>,
+}
+
+/// Where a voice-message preview came from: the recorded samples, or an
+/// audio file chosen on disk.
+#[derive(Clone, Debug)]
+pub enum VoiceSource {
+    Samples(Vec<f32>),
+    File(std::path::PathBuf),
+}
+
+/// A voice message waiting at its preview for Send or Cancel.
+#[derive(Clone, Debug)]
+pub struct VoicePreview {
+    pub preview: dislarp_core::voice_messages::Preview,
+    pub source: VoiceSource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -116,8 +134,29 @@ pub enum Event {
     CommandsScrolled(f32),
     /// Start recording a voice message with the microphone.
     RecordVoice,
-    /// The recording bubble's tick and buttons.
+    /// Choose an audio file to send as a voice message.
+    UploadVoice,
+    /// The file dialog for a voice message closed, with a path or not.
+    VoiceFileChosen(Option<String>),
+    /// An audio file's preview metadata was read, or why not.
+    VoicePreviewLoaded(
+        String,
+        Result<dislarp_core::voice_messages::Preview, String>,
+    ),
+    /// The recording bubble's or preview's tick and buttons.
     Recorder(crate::voice_recorder::Msg),
+    /// Translate the draft and put the result back in it.
+    TranslateDraft,
+    /// The answer to a draft translation.
+    DraftTranslated(Result<String, String>),
+    /// The answer to a selection translation for a field.
+    SelectionTranslated {
+        which: Writing,
+        selection: String,
+        result: Result<String, String>,
+    },
+    /// The answer to a timeline selection translation.
+    TextTranslated(Result<String, String>),
 }
 
 /// What the composer shows for the open room, from the core's state.
@@ -257,13 +296,236 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             Task::none()
         }
         Event::RecordVoice => start_recording(app),
+        Event::UploadVoice => upload_voice_file(),
+        Event::TranslateDraft => translate_draft(app),
+        Event::DraftTranslated(result) => match result {
+            Ok(translated) => {
+                let original = app.composer.draft.text();
+                let room = app.client.state().selected.clone().unwrap_or_default();
+                let settings = dislarp_core::translator::settings();
+                let settings = crate::translator::effective_settings(&settings, &room);
+                if translated.trim() != original.trim() {
+                    let composed = dislarp_core::translator::compose_outgoing(
+                        &translated,
+                        &original,
+                        &settings,
+                    );
+                    if composed != original {
+                        replace_text(app, Writing::Draft, composed.clone(), composed.len());
+                        crate::suggest::caret_moved(app, Writing::Draft, &composed, composed.len());
+                    }
+                }
+                app.sync()
+            }
+            Err(error) => {
+                app.client
+                    .dispatch(Action::Notice(format!("Translation failed: {error}")));
+                app.sync()
+            }
+        },
+        Event::SelectionTranslated {
+            which,
+            selection,
+            result,
+        } => match result {
+            Ok(translated) => {
+                let text = writing(app.ctx(), which).text();
+                if let Some((replaced, caret)) = replace_selected(&text, &selection, &translated) {
+                    replace_text(app, which, replaced.clone(), caret);
+                    crate::suggest::caret_moved(app, which, &replaced, caret);
+                } else {
+                    app.client
+                        .dispatch(Action::Notice(format!("Translated: {translated}")));
+                }
+                app.sync()
+            }
+            Err(error) => {
+                app.client
+                    .dispatch(Action::Notice(format!("Translation failed: {error}")));
+                app.sync()
+            }
+        },
+        Event::TextTranslated(result) => match result {
+            Ok(translated) => {
+                app.client
+                    .dispatch(Action::Notice(format!("Translated: {translated}")));
+                Task::batch([iced::clipboard::write(translated), app.sync()])
+            }
+            Err(error) => {
+                app.client
+                    .dispatch(Action::Notice(format!("Translation failed: {error}")));
+                app.sync()
+            }
+        },
+        Event::VoiceFileChosen(path) => choose_voice_file(app, path),
+        Event::VoicePreviewLoaded(path, result) => {
+            match result {
+                Ok(preview) => {
+                    app.composer.recorder = None;
+                    app.composer.capture = None;
+                    app.composer.preview = Some(VoicePreview {
+                        preview,
+                        source: VoiceSource::File(std::path::PathBuf::from(path)),
+                    });
+                }
+                Err(error) => {
+                    app.client.dispatch(Action::Notice(error));
+                }
+            }
+            app.sync()
+        }
         Event::Recorder(msg) => recorder_event(app, msg),
     }
 }
 
+/// Opens the file dialog for an audio file to send as a voice message.
+fn upload_voice_file() -> Task<Message> {
+    Task::perform(
+        async {
+            rfd::AsyncFileDialog::new()
+                .set_title("Upload a voice message")
+                .add_filter(
+                    "Audio",
+                    &[
+                        "ogg", "oga", "opus", "webm", "mp3", "m4a", "wav", "flac", "aac",
+                    ],
+                )
+                .pick_file()
+                .await
+                .map(|file| file.path().to_string_lossy().into_owned())
+        },
+        |path| Message::Write(Event::VoiceFileChosen(path)),
+    )
+}
+
+/// Translate the composer's draft with the room's effective settings and
+/// put the translation back in the draft (with the original appended when
+/// the plugin's `send_original` is on).
+pub fn translate_draft(app: &mut App) -> Task<Message> {
+    let room = app.client.state().selected.clone().unwrap_or_default();
+    let settings =
+        crate::translator::effective_settings(&dislarp_core::translator::settings(), &room);
+    if !crate::translator::translate_button_enabled(&settings) {
+        return Task::none();
+    }
+    let text = app.composer.draft.text();
+    if text.trim().is_empty() {
+        return Task::none();
+    }
+    let settings = settings.clone();
+    Task::perform(
+        async move { crate::translator::translate_text(&settings, &text).await },
+        move |result| Message::Write(Event::DraftTranslated(result)),
+    )
+}
+
+/// Translate the selected text of a writing field with the room's effective
+/// settings, replacing just that selection in place.
+pub fn translate_selection(app: &mut App, which: Writing) -> Task<Message> {
+    if !dislarp_core::translator::enabled() {
+        return Task::none();
+    }
+    let Some(selection) = writing(app.ctx(), which).selection() else {
+        return Task::none();
+    };
+    if selection.trim().is_empty() {
+        return Task::none();
+    }
+    let room = app.client.state().selected.clone().unwrap_or_default();
+    let settings =
+        crate::translator::effective_settings(&dislarp_core::translator::settings(), &room);
+    let for_request = selection.clone();
+    Task::perform(
+        async move { crate::translator::translate_text(&settings, &for_request).await },
+        move |result| {
+            Message::Write(Event::SelectionTranslated {
+                which,
+                selection: selection.clone(),
+                result,
+            })
+        },
+    )
+}
+
+/// Translate selected timeline text with the room's effective settings and
+/// copy the answer to the clipboard, as the original's selection tooltip
+/// copies its first click.
+pub fn translate_selection_text(app: &mut App, text: &str) -> Task<Message> {
+    if !dislarp_core::translator::enabled() || text.trim().is_empty() {
+        return Task::none();
+    }
+    let room = app.client.state().selected.clone().unwrap_or_default();
+    let settings =
+        crate::translator::effective_settings(&dislarp_core::translator::settings(), &room);
+    let text = text.to_string();
+    Task::perform(
+        async move { crate::translator::translate_text(&settings, &text).await },
+        |result| Message::Write(Event::TextTranslated(result)),
+    )
+}
+
+/// Replaces the first occurrence of `selected` in `text` with `translated`,
+/// returning the new text and the caret just after the translation.
+fn replace_selected(text: &str, selected: &str, translated: &str) -> Option<(String, usize)> {
+    if selected.is_empty() {
+        return None;
+    }
+    let at = text.find(selected)?;
+    let mut replaced = String::with_capacity(text.len() + translated.len());
+    replaced.push_str(&text[..at]);
+    replaced.push_str(translated);
+    replaced.push_str(&text[at + selected.len()..]);
+    let caret = at + translated.len();
+    Some((replaced, caret))
+}
+
+/// Open the selected text in Google Translate, with the room's target.
+pub fn open_google_selection(app: &mut App, which: Writing) -> Task<Message> {
+    let Some(text) = writing(app.ctx(), which).selection() else {
+        return Task::none();
+    };
+    if text.trim().is_empty() {
+        return Task::none();
+    }
+    let room = app.client.state().selected.clone().unwrap_or_default();
+    let settings =
+        crate::translator::effective_settings(&dislarp_core::translator::settings(), &room);
+    let url = crate::translator::google_translate_url(
+        &settings.source_language,
+        &settings.target_language,
+        &text,
+    );
+    crate::browser::open(&url);
+    Task::none()
+}
+
+/// A chosen audio file: its preview metadata is read off the window thread.
+fn choose_voice_file(app: &mut App, path: Option<String>) -> Task<Message> {
+    let Some(path) = path else {
+        return Task::none();
+    };
+    if !composer_look(app.ctx()).voice {
+        return Task::none();
+    }
+    let read = path.clone();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                dislarp_core::voice_messages::preview_upload(std::path::Path::new(&read))
+            })
+            .await
+            .unwrap_or_else(|_| Err("Dislarp could not read that file.".into()))
+        },
+        move |result| Message::Write(Event::VoicePreviewLoaded(path.clone(), result)),
+    )
+}
+
 /// Starts recording a voice message with the chosen microphone.
 fn start_recording(app: &mut App) -> Task<Message> {
-    if app.composer.capture.is_some() || !composer_look(app.ctx()).voice {
+    if app.composer.capture.is_some()
+        || app.composer.preview.is_some()
+        || !composer_look(app.ctx()).voice
+    {
         return Task::none();
     }
     let microphone = app.client.state().voice.microphone.clone();
@@ -280,6 +542,19 @@ fn start_recording(app: &mut App) -> Task<Message> {
 fn stop_recording(app: &mut App) {
     app.composer.capture = None;
     app.composer.recorder = None;
+    app.composer.preview = None;
+}
+
+/// Sends the voice message at its preview, from samples or a file.
+fn send_voice_preview(app: &mut App) -> Task<Message> {
+    let Some(preview) = app.composer.preview.take() else {
+        return Task::none();
+    };
+    match preview.source {
+        VoiceSource::Samples(samples) => app.client.dispatch(Action::SendVoice(samples)),
+        VoiceSource::File(path) => app.client.dispatch(Action::SendVoiceFile(path)),
+    }
+    app.sync()
 }
 
 /// Handles the recording bubble's tick and buttons: polls the live level,
@@ -329,16 +604,39 @@ fn recorder_event(app: &mut App, msg: crate::voice_recorder::Msg) -> Task<Messag
             }
             Task::none()
         }
-        Msg::Cancel => {
-            stop_recording(app);
+        Msg::Pause => {
+            if let Some(capture) = &app.composer.capture {
+                if capture.paused() {
+                    capture.resume();
+                } else {
+                    capture.pause();
+                }
+            }
+            if let Some(recorder) = &mut app.composer.recorder {
+                recorder.update(Msg::Pause);
+            }
             Task::none()
         }
-        Msg::Send => finish_recording(app),
+        Msg::Cancel => {
+            if app.composer.preview.is_some() {
+                app.composer.preview = None;
+            } else {
+                stop_recording(app);
+            }
+            Task::none()
+        }
+        Msg::Send => {
+            if app.composer.preview.is_some() {
+                send_voice_preview(app)
+            } else {
+                finish_recording(app)
+            }
+        }
     }
 }
 
-/// Finishes the recording and sends it as a voice message, or shows why it
-/// couldn't be recorded.
+/// Finishes the recording and shows its preview before sending, or shows
+/// why it couldn't be recorded.
 fn finish_recording(app: &mut App) -> Task<Message> {
     let Some(capture) = app.composer.capture.take() else {
         app.composer.recorder = None;
@@ -346,10 +644,19 @@ fn finish_recording(app: &mut App) -> Task<Message> {
     };
     app.composer.recorder = None;
     match capture.finish() {
-        Ok(samples) => {
-            app.client.dispatch(Action::SendVoice(samples));
-            app.sync()
-        }
+        Ok(samples) => match dislarp_core::voice_messages::preview_samples(&samples) {
+            Ok(preview) => {
+                app.composer.preview = Some(VoicePreview {
+                    preview,
+                    source: VoiceSource::Samples(samples),
+                });
+                Task::none()
+            }
+            Err(error) => {
+                app.client.dispatch(Action::Notice(error));
+                app.sync()
+            }
+        },
         Err(error) => {
             app.client.dispatch(Action::Notice(error));
             app.sync()
@@ -571,6 +878,18 @@ fn field_event(app: &mut App, which: Writing, event: field::Event) -> Task<Messa
                     "Copy",
                     Icon::Copy,
                 ));
+                if dislarp_core::translator::enabled() {
+                    rows.push(row(
+                        MenuAct::TranslateSelection(which),
+                        "Translate selection",
+                        Icon::TextSelect,
+                    ));
+                    rows.push(row(
+                        MenuAct::OpenGoogleSelection(which),
+                        "Open in Google Translate",
+                        Icon::Link,
+                    ));
+                }
             }
             rows.push(row(
                 MenuAct::Field(which, MenuEdit::Paste),
@@ -723,6 +1042,12 @@ fn send(app: &mut App) -> Task<Message> {
         return Task::none();
     }
     if let Some(task) = crate::commands::command_enter(app) {
+        return task;
+    }
+    // The original Translator translates outgoing messages with `$xx`
+    // prefixes or when the channel's translation is on.
+    let draft_text = app.composer.draft.text();
+    if let Some(task) = crate::translator::outgoing_send(app, &draft_text) {
         return task;
     }
     let commanding = app.client.state().command_draft().is_some();
@@ -923,7 +1248,14 @@ pub fn composer_look(ctx: crate::ctx::Ctx<'_>) -> Look {
     let hint = hint.to_owned();
     let voice = enabled
         && dislarp_core::voice_messages::enabled()
-        && room.is_some_and(|room| discord && room.can_attach);
+        && room.is_some_and(|room| {
+            discord
+                && room.can_attach
+                && (room.direct
+                    || ctx
+                        .app
+                        .may(&room.id, dislarp_core::chat::Permission::SendVoiceMessages))
+        });
     Look {
         enabled,
         locked,
@@ -1292,7 +1624,15 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             "Record a voice message",
             22,
             theme.secondary,
-            Some(Message::Write(Event::RecordVoice)),
+            (ctx.composer.preview.is_none()).then_some(Message::Write(Event::RecordVoice)),
+        )));
+        emoji = emoji.push(lift(composer_button(
+            ctx,
+            Icon::Folder,
+            "Upload a voice message file",
+            22,
+            theme.secondary,
+            (ctx.composer.preview.is_none()).then_some(Message::Write(Event::UploadVoice)),
         )));
     }
     // A theme's prompt before the words, such as `$`.
@@ -1310,7 +1650,15 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
             )
             .padding(Padding::ZERO.bottom(12))
         });
-    let line: Element<'a, Message> = if let Some(recorder) = &ctx.composer.recorder {
+    let line: Element<'a, Message> = if let Some(preview) = &ctx.composer.preview {
+        container(
+            crate::voice_recorder::preview_view(&preview.preview, theme)
+                .map(|msg| Message::Write(Event::Recorder(msg))),
+        )
+        .width(Length::Fill)
+        .padding(Padding::ZERO.left(INSET).right(8))
+        .into()
+    } else if let Some(recorder) = &ctx.composer.recorder {
         container(
             recorder
                 .view(theme)
@@ -1324,7 +1672,23 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         if let Some(prompt) = prompt {
             line = line.push(prompt);
         }
+        let translate = composer_button(
+            ctx,
+            Icon::TextSelect,
+            "Translate",
+            22,
+            theme.secondary,
+            (look.enabled
+                && crate::translator::translate_button_enabled(
+                    &crate::translator::effective_settings(
+                        &dislarp_core::translator::settings(),
+                        &ctx.state.selected.clone().unwrap_or_default(),
+                    ),
+                ))
+            .then_some(Message::Write(Event::TranslateDraft)),
+        );
         line.push(field)
+            .push(translate)
             .push(emoji)
             .spacing(6)
             .align_y(Alignment::End)
@@ -1570,5 +1934,24 @@ pub fn writing<'a>(ctx: crate::ctx::Ctx<'a>, which: Writing) -> &'a field::Draft
         Writing::Aside => &ctx.drafts.aside,
         Writing::NewThread => &ctx.drafts.first,
         Writing::NewPost => &ctx.forum_post.body,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::replace_selected;
+
+    #[test]
+    fn selection_translation_replaces_only_the_selected_part() {
+        assert_eq!(
+            replace_selected("hello world", "world", "monde"),
+            Some(("hello monde".to_string(), 11))
+        );
+        assert_eq!(
+            replace_selected("a a", "a", "b"),
+            Some(("b a".to_string(), 1))
+        );
+        assert_eq!(replace_selected("hello", "missing", "x"), None);
+        assert_eq!(replace_selected("hello", "", "x"), None);
     }
 }

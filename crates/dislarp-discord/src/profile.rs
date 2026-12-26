@@ -476,13 +476,10 @@ pub fn parse(value: &Value, guild: Option<&str>) -> Option<Profile> {
         .or_else(|| text(&user["bio"]))
         .map(str::to_owned);
     // A theme may also be hidden in the bio by a FakeProfileThemes "3y3"
-    // encoding, so profiles without Nitro show theme colours.
-    let theme = theme_colors(&server["theme_colors"])
-        .or_else(|| theme_colors(&own["theme_colors"]))
-        .or_else(|| {
-            bio.as_deref()
-                .and_then(crate::fake_profile_themes::decode_theme_colors)
-        });
+    // encoding, so profiles without Nitro show theme colours. Only while the
+    // plugin is on; `nitroFirst` picks between real and fake when both exist.
+    let real = theme_colors(&server["theme_colors"]).or_else(|| theme_colors(&own["theme_colors"]));
+    let theme = crate::fake_profile_themes::resolve_theme(real, bio.as_deref());
     Some(Profile {
         name,
         username: user["username"].as_str().unwrap_or_default().to_owned(),
@@ -882,12 +879,20 @@ mod tests {
 
     #[test]
     fn reads_the_theme_hidden_in_a_bio() {
+        let _guard = crate::fake_profile_themes::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let colors = [1052945u32, 6631526];
         let encoded = crate::fake_profile_themes::encode_theme_colors(colors);
         let answer = json!({
             "user": {"id": "1400000000000000200", "username": "ann"},
             "user_profile": {"bio": format!("hello {encoded}")},
         });
+        // Decoding happens only while the plugin is enabled.
+        crate::fake_profile_themes::set_enabled(false);
+        assert_eq!(parse(&answer, None).unwrap().theme, None);
+        crate::fake_profile_themes::set_enabled(true);
         assert_eq!(parse(&answer, None).unwrap().theme, Some(colors));
+        crate::fake_profile_themes::set_enabled(false);
     }
 }

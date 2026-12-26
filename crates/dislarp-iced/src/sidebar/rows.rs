@@ -333,47 +333,74 @@ pub fn sidebar_in(
     }
     let mut rows = Vec::new();
     if direct {
-        if state.discord_linked && !state.preview {
+        if state.discord_linked || state.preview {
             rows.push(SideRow::Screens {
                 friends: state.dm_screen == Some(DmScreen::Friends),
                 requests: state.dm_screen == Some(DmScreen::Requests),
                 badge: count_badge(crate::friends::waiting(state) as u64),
             });
         }
-        if !state.preview {
-            rows.push(SideRow::DmHeading);
-        }
+        rows.push(SideRow::DmHeading);
         listed.retain(|room| {
             !room.request && room.category != discord::REQUESTS && room.category != discord::SPAM
         });
-        // Pinned DMs come first, in the order they were pinned; the rest
-        // follow the configured DM sort mode.
+        // Pinned DMs come first; within each group the chosen sort mode
+        // decides, except that Manual keeps the pin order for pinned DMs
+        // and `dm_order` for the rest. Recent keeps the core's recent order.
         let pin_order = org.dm_pin_order();
+        let state_pin_order = &state.pinned;
+        let pin_rank = |id: &str| -> Option<(u8, usize)> {
+            if let Some(pos) = pin_order.iter().position(|known| known == id) {
+                Some((0, pos))
+            } else {
+                state_pin_order
+                    .iter()
+                    .position(|known| known == id)
+                    .map(|pos| (1, pos))
+            }
+        };
+        let dm_sort = org.dm_sort;
+        let dm_order = &org.dm_order;
         listed.sort_by(|a, b| {
-            let a_org = pin_order.iter().position(|id| id == &a.id);
-            let b_org = pin_order.iter().position(|id| id == &b.id);
-            match (a_org, b_org) {
-                (Some(x), Some(y)) => return x.cmp(&y),
+            let a_pin = pin_rank(&a.id);
+            let b_pin = pin_rank(&b.id);
+            match (a_pin, b_pin) {
+                (Some(x), Some(y)) => match dm_sort {
+                    dislarp_core::organization::SortMode::Manual => return x.cmp(&y),
+                    dislarp_core::organization::SortMode::Name => {
+                        return a
+                            .name
+                            .to_lowercase()
+                            .cmp(&b.name.to_lowercase())
+                            .then_with(|| a.id.cmp(&b.id));
+                    }
+                    dislarp_core::organization::SortMode::Unread => {
+                        return b
+                            .unread
+                            .cmp(&a.unread)
+                            .then_with(|| b.mentions.cmp(&a.mentions));
+                    }
+                    dislarp_core::organization::SortMode::Recent => {
+                        return std::cmp::Ordering::Equal;
+                    }
+                },
                 (Some(_), None) => return std::cmp::Ordering::Less,
                 (None, Some(_)) => return std::cmp::Ordering::Greater,
                 (None, None) => {}
             }
-            let a_state = state.pinned.iter().position(|id| *id == a.id);
-            let b_state = state.pinned.iter().position(|id| *id == b.id);
-            match (a_state, b_state) {
-                (Some(x), Some(y)) => return x.cmp(&y),
-                (Some(_), None) => return std::cmp::Ordering::Less,
-                (None, Some(_)) => return std::cmp::Ordering::Greater,
-                (None, None) => {}
-            }
-            match org.dm_sort {
-                dislarp_core::organization::SortMode::Name => {
-                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
-                }
-                dislarp_core::organization::SortMode::Unread => b.unread.cmp(&a.unread),
+            match dm_sort {
+                dislarp_core::organization::SortMode::Name => a
+                    .name
+                    .to_lowercase()
+                    .cmp(&b.name.to_lowercase())
+                    .then_with(|| a.id.cmp(&b.id)),
+                dislarp_core::organization::SortMode::Unread => b
+                    .unread
+                    .cmp(&a.unread)
+                    .then_with(|| b.mentions.cmp(&a.mentions)),
                 dislarp_core::organization::SortMode::Manual => {
-                    let a_pos = org.dm_order.iter().position(|id| id == &a.id);
-                    let b_pos = org.dm_order.iter().position(|id| id == &b.id);
+                    let a_pos = dm_order.iter().position(|id| id == &a.id);
+                    let b_pos = dm_order.iter().position(|id| id == &b.id);
                     match (a_pos, b_pos) {
                         (Some(x), Some(y)) => x.cmp(&y),
                         (Some(_), None) => std::cmp::Ordering::Less,
@@ -572,7 +599,7 @@ fn room_row(
     };
     Room {
         id: room.id.clone(),
-        name: dislarp_core::chat_names::display(&room.name).into_owned(),
+        name: dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
         icon: room_icon(room),
         selected,
         unread,
@@ -774,7 +801,7 @@ fn favorite_rows(
         if !name.to_lowercase().contains(&query) {
             return None;
         }
-        let shown = dislarp_core::chat_names::display(name).into_owned();
+        let shown = dislarp_core::chat_names::display_for_room(room, name).into_owned();
         if collapsed
             && state.selected.as_ref() != Some(&room.id)
             && room.unread == 0

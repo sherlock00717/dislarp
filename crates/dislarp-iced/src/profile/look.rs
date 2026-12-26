@@ -54,7 +54,40 @@ impl Offer {
     }
 }
 
-/// A profile as its card, the DM's panel and the full profile show it.
+/// Whether `id` is one of the preview demo's sample people.
+pub(crate) fn is_preview_sample(id: &str) -> bool {
+    id.starts_with('@') && id.ends_with(":preview.local")
+}
+
+/// How the preview's demo account stands with a sample person, from the
+/// demo's own friends and requests; the preview has no Discord account.
+fn preview_relation(state: &AppState, id: &str, name: &str) -> Relation {
+    if id.eq_ignore_ascii_case("@you:preview.local") || name.eq_ignore_ascii_case("you") {
+        return Relation::Me;
+    }
+    if state
+        .friends
+        .iter()
+        .any(|friend| friend.id == id || friend.name.eq_ignore_ascii_case(name))
+        || state.discord_friends.iter().any(|friend| friend == id)
+    {
+        return Relation::Friend;
+    }
+    if let Some(request) = state
+        .friend_requests
+        .iter()
+        .find(|request| request.id == id || request.name.eq_ignore_ascii_case(name))
+    {
+        return if request.incoming {
+            Relation::Incoming
+        } else {
+            Relation::Outgoing
+        };
+    }
+    Relation::Stranger
+}
+
+/// What a profile as its card, the DM's panel and the full profile show it.
 #[derive(Debug)]
 pub struct Look {
     /// The view it was made of, shared with the core, and how this account
@@ -145,7 +178,12 @@ impl Look {
         let profile = &view.profile;
         // Matrix IDs start with `@`; Discord user ids are numbers.
         let discord = !profile.id.is_empty() && !profile.id.starts_with('@');
-        let relation = state.relation(&profile.id);
+        let sample = state.preview && is_preview_sample(&profile.id);
+        let relation = if sample {
+            preview_relation(state, &profile.id, &profile.name)
+        } else {
+            state.relation(&profile.id)
+        };
         // One's own shows no mutual friends or servers, as Discord's client
         // doesn't: it shares them with nobody.
         let own = discord && relation == Relation::Me;
@@ -207,7 +245,15 @@ impl Look {
                 .and_then(|live| live.presence)
                 .or(profile.presence),
             bio,
-            offer: if !discord {
+            offer: if sample {
+                match relation {
+                    Relation::Friend => Offer::Friends,
+                    Relation::Incoming => Offer::Accept,
+                    Relation::Outgoing => Offer::Sent,
+                    Relation::Stranger if !state.is_blocked(&profile.id) => Offer::Add,
+                    Relation::Stranger | Relation::Me | Relation::Bot => Offer::None,
+                }
+            } else if !discord {
                 Offer::None
             } else {
                 match relation {

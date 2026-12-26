@@ -71,6 +71,10 @@ pub struct Popovers {
     people_shown: Option<u64>,
     pub people_query: String,
     topic: Option<TopicShown>,
+    /// The close animation is running: the core still holds the popover
+    /// open so its content stays whole while it leaves, and `Closed` closes
+    /// it once the reveal has finished.
+    closing: bool,
 }
 
 impl Popovers {
@@ -142,7 +146,30 @@ impl Popovers {
                     self.topic = Some(TopicShown { room, under, body });
                 }
             }
-            Event::Close => self.close(cx),
+            Event::Close => {
+                // BetterAnimations' Popouts module: close once the reveal
+                // has finished leaving, so the popover visibly slips out.
+                if !self.closing
+                    && self.is_open(cx.state())
+                    && crate::rail::anim::Animator::new()
+                        .spec(
+                            dislarp_core::better_animations::Surface::Popouts,
+                            (1.0, 1.0),
+                            iced::Color::TRANSPARENT,
+                        )
+                        .is_some()
+                {
+                    self.closing = true;
+                    cx.touch();
+                    return Task::none();
+                }
+                self.closing = false;
+                self.close(cx);
+            }
+            Event::Closed => {
+                self.closing = false;
+                self.close(cx);
+            }
             Event::Jump(item) => {
                 self.close(cx);
                 cx.dispatch(Action::Jump(item));
@@ -359,6 +386,8 @@ pub enum Event {
     /// The header's line of a channel's topic was clicked.
     Topic,
     Close,
+    /// The close animation finished; close the popover now.
+    Closed,
     Jump(String),
     /// A listed thread: in its place, or with Shift beside the channel.
     OpenThread(String),
@@ -518,10 +547,21 @@ impl<'a> View<'a> {
         } else {
             panel
         };
+        // BetterAnimations' Popouts module: the panel slips and fades in
+        // with the resolved preset (slip by default, from the anchor edge),
+        // and leaves the same way when closing.
+        let panel = crate::rail::anim::Animator::new().reveal_gone(
+            crate::widgets::motion::grow(panel),
+            !self.s.closing,
+            dislarp_core::better_animations::Surface::Popouts,
+            (width, height),
+            self.cx.look.theme.sidebar,
+            Message::Popover(Event::Closed),
+        );
         Some(
             stack![
                 controls::outside(Message::Popover(Event::Close), false),
-                placed(crate::widgets::motion::grow(panel), x, top),
+                placed(panel, x, top),
             ]
             .into(),
         )
@@ -751,13 +791,17 @@ impl<'a> View<'a> {
             None,
             body.into(),
         );
+        let panel = crate::rail::anim::Animator::new().reveal_gone(
+            crate::widgets::motion::grow(container(panel).width(width).max_height(most)),
+            !self.s.closing,
+            dislarp_core::better_animations::Surface::Popouts,
+            (width, most),
+            theme.sidebar,
+            Message::Popover(Event::Closed),
+        );
         stack![
             controls::outside(Message::Popover(Event::Close), false),
-            placed(
-                crate::widgets::motion::grow(container(panel).width(width).max_height(most)),
-                x,
-                top,
-            ),
+            placed(panel, x, top),
         ]
         .into()
     }
@@ -838,6 +882,8 @@ impl<'a> View<'a> {
             container(empty).padding(32).center_x(Length::Fill).into()
         } else {
             let mut rows = column![];
+            let anim = crate::rail::anim::Animator::new();
+            let mut order: u32 = 0;
             for (index, entry) in self.s.threads.iter().enumerate() {
                 if let Some(heading) = &entry.heading {
                     let above = if index == 0 { 8.0 } else { 40.0 };
@@ -855,7 +901,17 @@ impl<'a> View<'a> {
                 } else if index == 0 {
                     rows = rows.push(Space::new().height(16));
                 }
-                rows = rows.push(self.thread_card(entry));
+                // BetterAnimations' Thread Sidebar module: thread cards
+                // cascade in with the accordion's pacing.
+                let card = anim.reveal_staggered(
+                    self.thread_card(entry),
+                    dislarp_core::better_animations::Surface::ThreadSidebar,
+                    (24.0, THREAD_CARD),
+                    theme.sidebar,
+                    order,
+                );
+                order = (order + 1).min(12);
+                rows = rows.push(card);
             }
             if list.loading {
                 rows = rows.push(

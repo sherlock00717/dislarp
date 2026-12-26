@@ -290,6 +290,7 @@ fn an_empty_edit_of_a_message_with_files_is_saved_not_deleted() {
         video: false,
         audio: false,
         url: None,
+        fake: false,
     });
     app.apply(Event::Timeline {
         room: "dm".into(),
@@ -664,6 +665,7 @@ fn voice_messages_are_encoded_sent_and_refused_clearly() {
         duration_ms,
         waveform,
         silent,
+        reply,
     })) = effects.into_iter().next()
     else {
         panic!("expected SendVoice");
@@ -673,6 +675,7 @@ fn voice_messages_are_encoded_sent_and_refused_clearly() {
     assert!((190..=210).contains(&duration_ms));
     assert!(!waveform.is_empty() && waveform.len() <= 256);
     assert!(!silent);
+    assert!(reply.is_none());
     assert_eq!(app.state.draft(), "keep me", "voice leaves the draft alone");
     assert_eq!(app.state.sending.as_deref(), Some(room));
     // One send at a time.
@@ -706,6 +709,7 @@ fn voice_messages_are_encoded_sent_and_refused_clearly() {
     // Saved maximum length is enforced before encoding.
     crate::voice_messages::set(crate::voice_messages::Settings {
         max_duration_secs: 5,
+        ..Default::default()
     })
     .unwrap();
     assert!(app.dispatch(Action::SendVoice(tone(6.0))).is_empty());
@@ -721,6 +725,136 @@ fn voice_messages_are_encoded_sent_and_refused_clearly() {
         matrix.state.notice.as_deref(),
         Some("Voice messages can be sent in Discord conversations only.")
     );
+    crate::voice_messages::set_enabled(false);
+}
+
+/// A voice message needs the channel's Send Voice Messages permission as
+/// well as its attach permission; a DM needs neither.
+#[test]
+#[cfg(feature = "discord")]
+fn voice_messages_need_send_voice_messages_permission_in_a_channel() {
+    let _guard = crate::voice_messages::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::voice_messages::set_enabled(true);
+    crate::voice_messages::clear_settings();
+    let room = "discord:10:11";
+    let mut app = discord_server();
+    app.dispatch(Action::Open(room.into()));
+    app.apply(Event::Timeline {
+        room: room.into(),
+        messages: timeline(vec![]),
+    });
+    app.state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|listed| listed.id == room)
+        .unwrap()
+        .can_attach = true;
+    let tone = |seconds: f32| -> Vec<f32> {
+        let count = (crate::voice_messages::SAMPLE_RATE as f32 * seconds) as usize;
+        (0..count)
+            .map(|i| {
+                0.4 * (std::f32::consts::TAU * 440.0 * i as f32
+                    / crate::voice_messages::SAMPLE_RATE as f32)
+                    .sin()
+            })
+            .collect()
+    };
+    assert!(
+        app.dispatch(Action::SendVoice(tone(0.2)))
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::SendVoice { .. }))),
+        "a channel with the permission sends a voice message"
+    );
+    app.apply(Event::VoiceSent {
+        room: room.into(),
+        result: Ok(()),
+    });
+    // Remove the permission from @everyone but keep ATTACH_FILES: the channel
+    // may still attach files, but Discord's voice messages need this one.
+    change_server(&mut app, |server| {
+        use dislarp_discord::ready::permission;
+        let roles = Arc::make_mut(&mut server.roles);
+        if let Some(permissions) = roles.get_mut("10") {
+            *permissions |= permission::ATTACH_FILES;
+            *permissions &= !permission::SEND_VOICE_MESSAGES;
+        }
+    });
+    app.state.notice = None;
+    assert!(app.dispatch(Action::SendVoice(tone(0.2))).is_empty());
+    assert_eq!(
+        app.state.notice.as_deref(),
+        Some("You can't send a voice message here right now.")
+    );
+    // A DM has no channel permission to check and still sends.
+    let dm = "discord:@me:999";
+    app.state
+        .rooms
+        .push(Arc::new(preview_room(dm, "Sam", true, 2)));
+    app.state.selected = Some(dm.into());
+    app.apply(Event::Timeline {
+        room: dm.into(),
+        messages: timeline(vec![]),
+    });
+    assert!(
+        app.dispatch(Action::SendVoice(tone(0.2)))
+            .iter()
+            .any(|effect| matches!(effect, Effect::Backend(Command::SendVoice { .. }))),
+        "a DM sends without the permission"
+    );
+    crate::voice_messages::set_enabled(false);
+}
+
+/// An audio file chosen on disk is prepared (Ogg used as is, WebM remuxed)
+/// and sent as a voice message like a recording, with the same checks.
+#[test]
+#[cfg(feature = "discord")]
+fn an_uploaded_audio_file_becomes_a_voice_message() {
+    let _guard = crate::voice_messages::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    crate::voice_messages::set_enabled(true);
+    crate::voice_messages::clear_settings();
+    let room = "discord:10:11";
+    let mut app = discord_server();
+    app.dispatch(Action::Open(room.into()));
+    app.apply(Event::Timeline {
+        room: room.into(),
+        messages: timeline(vec![]),
+    });
+    app.state
+        .rooms
+        .iter_mut()
+        .map(Arc::make_mut)
+        .find(|listed| listed.id == room)
+        .unwrap()
+        .can_attach = true;
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testing/fixtures/voice-tone.ogg");
+    let effects = app.dispatch(Action::SendVoiceFile(path));
+    let Some(Effect::Backend(Command::SendVoice {
+        room: sent_room,
+        ogg,
+        duration_ms,
+        waveform,
+        ..
+    })) = effects.into_iter().next()
+    else {
+        panic!("expected a SendVoice command for the file");
+    };
+    assert_eq!(sent_room, room);
+    assert!(ogg.starts_with(b"OggS"), "the file is sent as Ogg/Opus");
+    assert!(duration_ms > 100);
+    assert!(!waveform.is_empty());
+    assert_eq!(app.state.sending.as_deref(), Some(room));
+    // A failed send frees the composer like a recording's.
+    app.apply(Event::VoiceSent {
+        room: room.into(),
+        result: Err("refused".into()),
+    });
+    assert!(app.state.sending.is_none());
     crate::voice_messages::set_enabled(false);
 }
 
@@ -802,7 +936,7 @@ fn strip_tracking_driven_by_clear_urls_plugin_state() {
     };
     assert_eq!(body, "see https://example.com/x?utm_source=x&id=2");
 
-    // When URL cleaning is on, tracking params are stripped (code-span exempt).
+    // When URL cleaning is on, tracking params are stripped.
     let mut app = connected();
     app.dispatch(Action::StripTracking(true));
     app.dispatch(Action::SetDraft(
@@ -813,7 +947,9 @@ fn strip_tracking_driven_by_clear_urls_plugin_state() {
     };
     assert_eq!(body, "see https://example.com/x?id=2");
 
-    // Code spans are left untouched even when cleaning is on.
+    // Code spans are cleaned too: upstream's CleanURLs message regex is not
+    // Markdown-aware, so the closing backtick stays part of the URL and is
+    // percent-encoded into the remaining parameter.
     let mut app = connected();
     app.dispatch(Action::StripTracking(true));
     app.dispatch(Action::SetDraft(
@@ -822,5 +958,5 @@ fn strip_tracking_driven_by_clear_urls_plugin_state() {
     let Command::Send { body, .. } = send_command(app.dispatch(Action::Send)) else {
         panic!("expected Send");
     };
-    assert_eq!(body, "see `https://example.com/x?utm_source=x&id=2`");
+    assert_eq!(body, "see `https://example.com/x?id=2%60");
 }

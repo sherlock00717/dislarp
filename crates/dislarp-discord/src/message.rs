@@ -7,7 +7,7 @@ use std::{
     num::NonZeroU64,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
 };
 
@@ -99,7 +99,42 @@ fn plays_as_audio(name: &str, sized: bool) -> bool {
         )
 }
 
-/// Whether an attachment or an embed's picture moves: Discord marks it
+/// Embed More Images: whether file-only attachments whose names end in one
+/// of the plugin's extra image extensions are classified as pictures. Set by
+/// `dislarp-core`'s `extra_images::set_enabled` while the plugin is on.
+static EXTRA_IMAGE_PREVIEWS: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether Embed More Images classifies extension-matched attachments as
+/// pictures.
+pub fn set_extra_image_previews(on: bool) {
+    EXTRA_IMAGE_PREVIEWS.store(on, Relaxed);
+}
+
+pub fn extra_image_previews() -> bool {
+    EXTRA_IMAGE_PREVIEWS.load(Relaxed)
+}
+
+/// The thirteen extensions Embed More Images matches (Knew's v1.14 list),
+/// without their dots.
+pub const PREVIEW_EXTENSIONS: [&str; 13] = [
+    "webp", "apng", "png", "jpe", "jfif", "jif", "jfi", "avif", "bmp", "dib", "rle", "ico", "cur",
+];
+
+/// The lower-case extension of a file name or URL when it is in Embed More
+/// Images' list. Query strings and fragments are stripped first and matching
+/// is case-insensitive, as in the original's `href.split(/[?#]/)[0]`.
+pub fn preview_extension(name: &str) -> Option<&'static str> {
+    let path = name.split(['?', '#']).next().unwrap_or(name);
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let (_, extension) = file.rsplit_once('.')?;
+    let extension = extension.to_ascii_lowercase();
+    PREVIEW_EXTENSIONS
+        .iter()
+        .copied()
+        .find(|&candidate| candidate == extension)
+}
+
+/// Whether an attachment or embed's picture moves: Discord marks it
 /// animated, or it's a GIF.
 pub(crate) fn animated(media: &Value) -> bool {
     media["flags"].as_u64().unwrap_or_default() & IS_ANIMATED != 0
@@ -863,13 +898,29 @@ pub fn parse(value: &Value) -> Option<Message> {
         .flatten()
         .filter_map(|attachment| {
             let kind = attachment["content_type"].as_str().unwrap_or_default();
-            let image = kind.starts_with("image/");
             // The media proxy makes a video's poster from its first frame.
             let video = kind.starts_with("video/");
             let url: Arc<str> = attachment["url"].as_str()?.into();
             let name = attachment["filename"].as_str()?;
+            // Discord gives files such as BMP, ICO and JFIF an
+            // application/octet-stream or no content type at all; Embed More
+            // Images previews them by extension, local-only, while it is on.
+            let extension_image = extra_image_previews() && preview_extension(name).is_some();
+            let image = kind.starts_with("image/") || extension_image;
             let sized = attachment["width"].as_u64().unwrap_or_default() > 0
                 && attachment["height"].as_u64().unwrap_or_default() > 0;
+            let preview_url = if image || video {
+                scaled_url(attachment, PREVIEW_WIDTH, PREVIEW_HEIGHT, image)
+                    .or_else(|| (image && extension_image).then(|| url.to_string()))
+            } else {
+                None
+            };
+            let view_url = if image {
+                scaled_url(attachment, VIEW_WIDTH, VIEW_HEIGHT, true)
+                    .or_else(|| extension_image.then(|| url.to_string()))
+            } else {
+                None
+            };
             Some(Attachment {
                 name: name.into(),
                 size: attachment["size"].as_u64(),
@@ -880,12 +931,8 @@ pub fn parse(value: &Value) -> Option<Message> {
                         Some((side("width")?, side("height")?))
                     })
                     .flatten(),
-                preview_url: (image || video)
-                    .then(|| scaled_url(attachment, PREVIEW_WIDTH, PREVIEW_HEIGHT, image))
-                    .flatten(),
-                view_url: image
-                    .then(|| scaled_url(attachment, VIEW_WIDTH, VIEW_HEIGHT, true))
-                    .flatten(),
+                preview_url,
+                view_url,
                 video_url: video.then(|| url.to_string()),
                 audio: plays_as_audio(name, sized),
                 link_url: None,
@@ -2731,6 +2778,96 @@ mod tests {
         .unwrap();
         assert_eq!(message.attachments.len(), 1);
         assert_eq!(message.components[0].rows.len(), 1);
+    }
+
+    #[test]
+    fn extra_image_extensions_classify_file_attachments_while_enabled() {
+        let file = |name: &str, content_type: Option<&str>| {
+            let mut file = json!({
+                "filename": name,
+                "size": 10,
+                "url": format!("https://cdn.discordapp.com/attachments/1/2/{name}"),
+            });
+            if let Some(kind) = content_type {
+                file["content_type"] = json!(kind);
+            }
+            file
+        };
+        set_extra_image_previews(false);
+        let message_off = parse(&json!({
+            "id": "1", "channel_id": "2", "author": {"id": "3", "username": "ann"},
+            "content": "",
+            "attachments": [
+                file("photo.BMP", Some("application/octet-stream")),
+                file("scan.JFIF", None),
+                file("icon.ico", Some("application/octet-stream")),
+                file("cat.png", Some("image/png")),
+                file("notes.txt", Some("text/plain")),
+                file("vector.svg", Some("image/svg+xml")),
+            ],
+        }))
+        .unwrap();
+        // Off: only the content-type image is a picture, as before.
+        let off: Vec<_> = message_off
+            .attachments
+            .iter()
+            .map(|attachment| (attachment.image, attachment.preview_url.is_some()))
+            .collect();
+        assert_eq!(
+            off,
+            [
+                (false, false),
+                (false, false),
+                (false, false),
+                (true, false),
+                (false, false),
+                (true, false),
+            ]
+        );
+        set_extra_image_previews(true);
+        let message = parse(&json!({
+            "id": "1", "channel_id": "2", "author": {"id": "3", "username": "ann"},
+            "content": "",
+            "attachments": [
+                file("photo.BMP", Some("application/octet-stream")),
+                file("scan.JFIF", None),
+                file("icon.ico", Some("application/octet-stream")),
+                file("cat.png", Some("image/png")),
+                file("notes.txt", Some("text/plain")),
+                file("vector.svg", Some("image/svg+xml")),
+            ],
+        }))
+        .unwrap();
+        let on: Vec<_> = message
+            .attachments
+            .iter()
+            .map(|attachment| (attachment.image, attachment.preview_url.is_some()))
+            .collect();
+        // On: octet-stream/no-type BMP, JFIF and ICO become local previews,
+        // falling back to their own URL without proxy dimensions.
+        assert_eq!(
+            on,
+            [
+                (true, true),
+                (true, true),
+                (true, true),
+                (true, true),
+                (false, false),
+                (true, false),
+            ]
+        );
+        assert_eq!(
+            message.attachments[0].preview_url.as_deref(),
+            Some("https://cdn.discordapp.com/attachments/1/2/photo.BMP")
+        );
+        assert_eq!(
+            message.attachments[0].view_url.as_deref(),
+            Some("https://cdn.discordapp.com/attachments/1/2/photo.BMP")
+        );
+        set_extra_image_previews(false);
+        assert_eq!(preview_extension("a.WEBP?ex=1#x"), Some("webp"));
+        assert_eq!(preview_extension("a.jpg"), None);
+        assert_eq!(preview_extension("https://cdn/a.avif?x=1"), Some("avif"));
     }
 
     #[test]

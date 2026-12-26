@@ -89,6 +89,9 @@ pub const PAGE: usize = 50;
 /// The most mentions one request to the Mentions inbox returns: Discord's
 /// whole page, up to which Dislarp keeps them.
 pub const MENTIONS_PAGE: usize = 100;
+/// How many times a mention deletion is tried again after a failure that may
+/// clear up, as ReadAllNotificationsButton's retries count.
+pub const MENTION_DELETE_RETRIES: usize = 2;
 
 /// How many archived threads a page of a channel's list of threads holds,
 /// as Discord's client asks for them.
@@ -646,9 +649,14 @@ impl Api {
         duration_secs: f64,
         waveform: &[u8],
         nonce: &str,
+        reply: Option<&str>,
         silent: bool,
     ) -> Result<Value> {
-        let body = voice_body(upload, duration_secs, waveform, nonce, silent)?;
+        let mut body = voice_body(upload, duration_secs, waveform, nonce, reply, silent)?;
+        if let Some(reply) = reply {
+            body["message_reference"]["channel_id"] = channel.into();
+            body["message_reference"]["message_id"] = reply.into();
+        }
         let path = format!("/channels/{channel}/messages");
         self.json(with_json(self.request(Method::POST, &path), &body))
             .await
@@ -1161,6 +1169,24 @@ impl Api {
         match self.json(self.request(Method::GET, &path)).await? {
             Value::Array(items) => Ok(items),
             _ => bail!("could not understand Discord's answer"),
+        }
+    }
+
+    /// Deletes one recent mention record from this account's Mentions inbox,
+    /// as the Clear button in Discord's client does:
+    /// `DELETE /users/@me/mentions/{message_id}`. One already gone (404) is
+    /// as good as deleted: another client or a refetch got there first.
+    pub async fn delete_recent_mention(&self, message_id: &str) -> Result<()> {
+        let path = format!("/users/@me/mentions/{message_id}");
+        match self.empty(self.request(Method::DELETE, &path)).await {
+            Err(error)
+                if error
+                    .downcast_ref::<Refused>()
+                    .is_some_and(|refused| refused.0 == StatusCode::NOT_FOUND) =>
+            {
+                Ok(())
+            }
+            deleted => deleted,
         }
     }
 
@@ -2879,6 +2905,7 @@ pub fn voice_body(
     duration_secs: f64,
     waveform: &[u8],
     nonce: &str,
+    reply: Option<&str>,
     silent: bool,
 ) -> Result<Value> {
     if !duration_secs.is_finite() || duration_secs <= 0.0 {
@@ -2898,6 +2925,9 @@ pub fn voice_body(
         "duration_secs": duration_secs,
         "waveform": base64::engine::general_purpose::STANDARD.encode(waveform),
     }]);
+    if let Some(reply) = reply {
+        body["message_reference"] = json!({ "message_id": reply });
+    }
     Ok(body)
 }
 
@@ -3090,7 +3120,7 @@ mod tests {
             filename: "voice-message.ogg".into(),
             uploaded_filename: "uploads/1/voice-message.ogg".into(),
         };
-        let body = voice_body(&upload, 1.25, &[0, 128, 255], "n1", false).unwrap();
+        let body = voice_body(&upload, 1.25, &[0, 128, 255], "n1", None, false).unwrap();
         assert_eq!(body["flags"], 8192);
         assert_eq!(body["content"], "");
         assert_eq!(body["nonce"], "n1");
@@ -3098,12 +3128,12 @@ mod tests {
         assert_eq!(body["attachments"][0]["filename"], "voice-message.ogg");
         assert_eq!(body["attachments"][0]["duration_secs"], 1.25);
         assert_eq!(body["attachments"][0]["waveform"], "AID/");
-        let silent = voice_body(&upload, 1.0, &[1], "n2", true).unwrap();
+        let silent = voice_body(&upload, 1.0, &[1], "n2", None, true).unwrap();
         assert_eq!(silent["flags"], 8192 | 4096);
-        assert!(voice_body(&upload, 0.0, &[1], "n", false).is_err());
-        assert!(voice_body(&upload, f64::NAN, &[1], "n", false).is_err());
-        assert!(voice_body(&upload, 1.0, &[], "n", false).is_err());
-        assert!(voice_body(&upload, 1.0, &[0; 257], "n", false).is_err());
+        assert!(voice_body(&upload, 0.0, &[1], "n", None, false).is_err());
+        assert!(voice_body(&upload, f64::NAN, &[1], "n", None, false).is_err());
+        assert!(voice_body(&upload, 1.0, &[], "n", None, false).is_err());
+        assert!(voice_body(&upload, 1.0, &[0; 257], "n", None, false).is_err());
     }
 
     #[test]

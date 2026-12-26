@@ -157,7 +157,7 @@ pub fn incoming_view(app: &App) -> Option<Element<'_, Message>> {
         format!("{} calling", who_is_here(&room.people))
     };
     // A ring that pulses while it rings.
-    let name = dislarp_core::chat_names::display(&room.name);
+    let name = dislarp_core::chat_names::display_for_room(room, &room.name);
     let ring = Pulse::new(
         container(
             app.ctx().face(
@@ -241,7 +241,7 @@ fn switch_prompt(app: &App) -> Option<(String, bool)> {
     let room = state.rooms.iter().find(|room| &room.id == id);
     let target = room.map_or_else(
         || "the other channel".into(),
-        |room| dislarp_core::chat_names::display(&room.name).into_owned(),
+        |room| dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
     );
     let muted = if crate::call::stage::joins_muted(app) {
         " You'll join muted."
@@ -256,7 +256,13 @@ fn switch_prompt(app: &App) -> Option<(String, bool)> {
             room.and_then(|room| room.people.iter().find(|person| &person.id == user))
                 .map_or("someone", |person| person.name.as_str())
         });
-    let current = dislarp_core::chat_names::display(&voice.name);
+    let current = state
+        .voice
+        .room
+        .as_ref()
+        .and_then(|id| state.rooms.iter().find(|room| &room.id == id))
+        .map(|room| dislarp_core::chat_names::display_for_room(room, &voice.name))
+        .unwrap_or(std::borrow::Cow::Borrowed(voice.name.as_str()));
     Some(match watch {
         Some(name) if !voice.active() => (format!("Join {target} to watch {name}'s stream?"), true),
         Some(name) => (

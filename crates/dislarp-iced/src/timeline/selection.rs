@@ -293,6 +293,7 @@ mod tests {
                 audio: false,
                 url: None,
                 description: None,
+                fake: false,
             }],
             ..Default::default()
         };

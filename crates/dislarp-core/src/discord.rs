@@ -459,14 +459,12 @@ impl Index {
     /// Lists `snapshot`, making again only the servers that changed; see
     /// [`Self::rooms`] and [`Self::servers`].
     pub fn update(&mut self, snapshot: &Snapshot, show_hidden: bool) {
-        let premium = if crate::plugins::fake_nitro::enabled() {
-            2
-        } else {
-            snapshot
-                .account
-                .as_ref()
-                .map_or(0, |account| account.premium_type)
-        };
+        // FakeNitro does not raise message length or upload limits: only
+        // real Nitro does.
+        let premium = snapshot
+            .account
+            .as_ref()
+            .map_or(0, |account| account.premium_type);
         let me = snapshot.user_id.as_deref().unwrap_or_default();
         let mut kept: std::collections::HashMap<String, Indexed> =
             std::mem::take(&mut self.servers)

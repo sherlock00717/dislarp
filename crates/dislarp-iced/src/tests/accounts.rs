@@ -142,7 +142,7 @@ fn add_account_links_another_in_the_dialog_and_back_leaves_it() {
         &app,
         "Logging in to another account will let you easily switch between accounts on this device."
     ));
-    assert!(shows(&app, "Show the code") && shows(&app, "Back"));
+    assert!(shows(&app, "Show QR code") && shows(&app, "Back"));
     assert!(!shows(&app, "alex_main"));
     // A code shows as it does on the sign-in screen, though an account is in
     // use, and a token pasted stays to fix.
@@ -169,7 +169,7 @@ fn add_account_links_another_in_the_dialog_and_back_leaves_it() {
     assert!(app.client.state().manage_accounts.is_some());
     // Escape in the step goes back first, then closes.
     let _ = app.update(Message::Accounts(AccountsEvent::Add));
-    assert!(shows(&app, "Show the code"));
+    assert!(shows(&app, "Show QR code"));
     escape(&mut app);
     assert!(shows(&app, "alex_main"), "back to the accounts");
     escape(&mut app);

@@ -19,6 +19,7 @@ use crate::icon::APP_ID;
 /// The entry a package installs, whose Exec line names the AppImage instead.
 const ENTRY: &str = include_str!("../packaging/linux/io.github.sherlock00717.dislarp.desktop");
 const ICON: &[u8] = include_bytes!("../assets/icons/app/icon.svg");
+const ICON_PNG: &[u8] = include_bytes!("../assets/icons/app/icon.png");
 
 /// The AppImage this Dislarp runs from. An AppImage runs from a temporary
 /// mount, APPDIR, and names its file in APPIMAGE. Programs it starts inherit
@@ -57,9 +58,13 @@ pub(crate) fn install_in(data: &Path, system: &[PathBuf], image: &Path) -> io::R
     let icon = data
         .join("icons/hicolor/scalable/apps")
         .join(format!("{APP_ID}.svg"));
+    let png = data
+        .join("icons/hicolor/256x256/apps")
+        .join(format!("{APP_ID}.png"));
     let text = entry(image);
-    // The usual start, with both in place: two small reads.
-    let icon_current = std::fs::read(&icon).is_ok_and(|bytes| bytes == ICON);
+    // Keep an icon the person chose (a PNG from the icon setting); only the
+    // default SVG is written when no icon is there yet.
+    let icon_current = icon.exists() || png.exists();
     if icon_current && std::fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return Ok(false);
     }
@@ -76,9 +81,84 @@ pub(crate) fn install_in(data: &Path, system: &[PathBuf], image: &Path) -> io::R
     if !icon_current {
         write(&icon, ICON)?;
     }
+    // The standard PNG sizes too, for desktops that look for them.
+    write_icon_pngs(data);
     // After the icon, so a desktop that sees the entry finds its icon too.
     write(&path, text.as_bytes())?;
     Ok(true)
+}
+
+/// Writes the standard PNG sizes of the default app icon, for desktops that
+/// look for them.
+fn write_icon_pngs(data: &Path) {
+    use image::{ImageReader, imageops};
+    let Ok(reader) =
+        ImageReader::new(std::io::Cursor::new(ICON_PNG.to_vec())).with_guessed_format()
+    else {
+        return;
+    };
+    let Ok(base) = reader.decode() else {
+        return;
+    };
+    let base = base.into_rgba8();
+    for size in [32u32, 48, 64, 128, 256] {
+        let resized = imageops::resize(&base, size, size, imageops::FilterType::Lanczos3);
+        let mut png = std::io::Cursor::new(Vec::new());
+        if resized.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+            let path = data
+                .join("icons/hicolor")
+                .join(format!("{size}x{size}"))
+                .join("apps")
+                .join(format!("{APP_ID}.png"));
+            if let Err(error) = write(&path, png.get_ref()) {
+                tracing::warn!(%error, "could not write the app icon PNG");
+            }
+        }
+    }
+}
+
+/// Replaces the installed app icon with the one chosen in Appearance, so
+/// the app menu, the taskbar and pinned shortcuts follow it too. On Linux
+/// the icon comes from the desktop entry's name, which looks up these files.
+pub fn set_icon(root: &Path, choice: &dislarp_iced::IconChoice) {
+    use dislarp_iced::IconTarget;
+    let Some(data) = xdg_home("XDG_DATA_HOME", ".local/share") else {
+        return;
+    };
+    let artwork = crate::icon::Artwork::load(root, IconTarget::Application, choice);
+    let scalable = data
+        .join("icons/hicolor/scalable/apps")
+        .join(format!("{APP_ID}.svg"));
+    for size in [32u32, 48, 64, 128, 256] {
+        let Some(icon) = artwork.window(size) else {
+            continue;
+        };
+        let Some(image) = image::RgbaImage::from_raw(icon.width, icon.height, icon.pixels) else {
+            continue;
+        };
+        let mut png = std::io::Cursor::new(Vec::new());
+        if image.write_to(&mut png, image::ImageFormat::Png).is_err() {
+            continue;
+        }
+        let path = data
+            .join(format!("icons/hicolor/{size}x{size}/apps"))
+            .join(format!("{APP_ID}.png"));
+        if let Err(error) = write(&path, png.get_ref()) {
+            tracing::warn!(%error, "could not write the chosen app icon");
+            return;
+        }
+    }
+    // The PNGs carry the choice now; drop the default SVG so desktops that
+    // prefer scalable icons don't keep showing the old mark.
+    let _ = std::fs::remove_file(&scalable);
+    // Best-effort cache refresh, as some desktop shells keep their own.
+    let _ = std::process::Command::new("gtk-update-icon-cache")
+        .args(["-f", "-t", "-q"])
+        .arg(data.join("icons/hicolor"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// The packaged entry, run from `image`.

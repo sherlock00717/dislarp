@@ -110,6 +110,11 @@ pub enum Event {
     /// Mark All as Read: pressed (`None`), which asks first unless Shift is
     /// held, then the question's answer.
     InboxMarkAll(Option<bool>),
+    /// ReadAllNotificationsButton's Clear button in the Mentions header:
+    /// pressed (`None`), then the confirmation's answer.
+    InboxClearMentions(Option<bool>),
+    /// One step of the rate-limited mention clearing, one per second.
+    MentionsClearStep,
     /// The head's View Friend Requests.
     InboxFriendRequests,
     CloseInbox,
@@ -186,6 +191,23 @@ pub struct Inbox {
     pub focus: Option<usize>,
     /// Mark All as Read's question shows.
     pub confirm_all: bool,
+    /// ReadAllNotificationsButton's confirmation for clearing mentions.
+    pub confirm_clear_mentions: bool,
+    /// Mention clearing is under way: re-entry refused while true.
+    pub clearing_mentions: bool,
+    /// Its remaining mentions, and how many it started with.
+    pub clear_schedule: Option<dislarp_core::read_all_notifications::ClearSchedule>,
+    pub clear_total: usize,
+    pub clear_done: usize,
+    pub clear_tick: u64,
+    /// The message items cleared locally (and queued for the server).
+    pub dismissed_mentions: std::collections::HashSet<String>,
+    /// `/users/@me/mentions/{id}` delete requests handed to the core's Discord
+    /// account and not yet confirmed gone; a follow-up hook in the core's
+    /// Discord account performs them and drops them when the row is pruned.
+    pub pending_mention_deletes: Vec<String>,
+    /// A short status line over the list, as the plugin's toast.
+    pub clear_note: Option<String>,
     /// The rooms marked read here, each with the item it was read up to
     /// then: it stays out of the list until Discord says it's read up to
     /// another (a new message after it).
@@ -534,6 +556,75 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
             }
             Task::none()
         }
+        Event::InboxClearMentions(None) => {
+            if !clear_mentions_enabled(app)
+                || !dislarp_core::read_all_notifications::settings().add_clear_button
+            {
+                return Task::none();
+            }
+            let settings = dislarp_core::read_all_notifications::settings();
+            let ids = mention_clear_ids(app);
+            let Some(inbox) = &mut app.inbox else {
+                return Task::none();
+            };
+            if inbox.clearing_mentions {
+                inbox.clear_note = Some("Already clearing mentions…".into());
+                return Task::none();
+            }
+            match dislarp_core::read_all_notifications::clear_start(
+                inbox.clearing_mentions,
+                ids,
+                settings.confirm_clear,
+            ) {
+                dislarp_core::read_all_notifications::ClearStart::AlreadyClearing => {
+                    inbox.clear_note = Some("Already clearing mentions…".into());
+                    Task::none()
+                }
+                dislarp_core::read_all_notifications::ClearStart::Empty => {
+                    inbox.clear_note = Some("No mentions to clear".into());
+                    Task::none()
+                }
+                dislarp_core::read_all_notifications::ClearStart::Confirm(_) => {
+                    inbox.confirm_clear_mentions = true;
+                    Task::none()
+                }
+                dislarp_core::read_all_notifications::ClearStart::Start(ids) => {
+                    start_clearing_mentions(inbox, ids);
+                    clear_step(app)
+                }
+            }
+        }
+        Event::InboxClearMentions(Some(yes)) => {
+            let ids = mention_clear_ids(app);
+            let enabled = clear_mentions_enabled(app);
+            let Some(inbox) = &mut app.inbox else {
+                return Task::none();
+            };
+            inbox.confirm_clear_mentions = false;
+            if !yes || !enabled {
+                return Task::none();
+            }
+            match dislarp_core::read_all_notifications::clear_start(
+                inbox.clearing_mentions,
+                ids,
+                false,
+            ) {
+                dislarp_core::read_all_notifications::ClearStart::Start(ids) => {
+                    start_clearing_mentions(inbox, ids);
+                    clear_step(app)
+                }
+                dislarp_core::read_all_notifications::ClearStart::AlreadyClearing => {
+                    inbox.clear_note = Some("Already clearing mentions…".into());
+                    Task::none()
+                }
+                dislarp_core::read_all_notifications::ClearStart::Empty => {
+                    inbox.clear_note = Some("No mentions to clear".into());
+                    Task::none()
+                }
+                dislarp_core::read_all_notifications::ClearStart::Confirm(_) => Task::none(),
+            }
+        }
+        Event::MentionsClearStep => clear_step(app),
         Event::InboxFriendRequests => {
             app.inbox = None;
             app.client
@@ -877,6 +968,232 @@ fn mark_all_read(app: &mut App) {
     inbox_sync(app);
 }
 
+/// Whether ReadAllNotificationsButton is on for the mentions Clear button.
+fn clear_mentions_enabled(app: &App) -> bool {
+    app.plugins
+        .is_enabled(dislarp_core::read_all_notifications::PLUGIN_ID)
+}
+
+/// Every mention waiting to be cleared, by message id: shown rows, the
+/// recently fetched list and the open rooms' pings, once each.
+fn mention_clear_ids(app: &App) -> Vec<String> {
+    use dislarp_core::read_all_notifications::mention_message_id;
+    let mut ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let dismissed = app.inbox.as_ref().map(|inbox| &inbox.dismissed_mentions);
+    let mut push = |item: &str, ids: &mut Vec<String>| {
+        if dismissed.is_some_and(|dismissed| dismissed.contains(item)) {
+            return;
+        }
+        if let Some(id) = mention_message_id(item)
+            && seen.insert(id.clone())
+        {
+            ids.push(id);
+        }
+    };
+    if let Some(inbox) = &app.inbox {
+        for row in &inbox.mentions {
+            push(&row.message.item, &mut ids);
+        }
+    }
+    for (_, message) in app.client.state().recent_mentions.iter() {
+        push(&message.item, &mut ids);
+    }
+    for hit in &app.mention_hits {
+        push(&hit.message.item, &mut ids);
+    }
+    ids
+}
+
+/// The message id at the end of a stored mention-delete path
+/// (`/users/@me/mentions/{id}`).
+fn mention_id_in_path(path: &str) -> Option<&str> {
+    let id = path.strip_prefix("/users/@me/mentions/")?;
+    (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then_some(id)
+}
+
+/// Whether ReadAllNotificationsButton's Clear button shows: the plugin and
+/// its setting are on, and there is something to clear (or one is clearing).
+fn mentions_clearable(app: &App) -> bool {
+    if !app
+        .plugins
+        .is_enabled(dislarp_core::read_all_notifications::PLUGIN_ID)
+        || !dislarp_core::read_all_notifications::settings().add_clear_button
+    {
+        return false;
+    }
+    app.inbox
+        .as_ref()
+        .is_some_and(|inbox| inbox.clearing_mentions)
+        || !mention_clear_ids(app).is_empty()
+}
+
+/// Starts the rate-limited queue: first deletion due immediately, the rest
+/// a second apart, with the progress toast.
+fn start_clearing_mentions(inbox: &mut Inbox, ids: Vec<String>) {
+    use dislarp_core::read_all_notifications::ClearSchedule;
+    inbox.clear_total = ids.len();
+    inbox.clear_done = 0;
+    inbox.clear_tick = 0;
+    inbox.clearing_mentions = true;
+    inbox.confirm_clear_mentions = false;
+    inbox.clear_schedule = Some(ClearSchedule::new(ids));
+    inbox.clear_note = Some("Clearing… please wait".into());
+}
+
+/// One step of the queue: queues `DELETE /users/@me/mentions/:id` (the core
+/// Discord hook sends it), dismisses the mention locally, and schedules the
+/// next after a second. Ends with the success toast.
+fn clear_step(app: &mut App) -> Task<Message> {
+    use dislarp_core::read_all_notifications::{
+        CLEAR_INTERVAL_MS, mention_delete_path, mention_message_id,
+    };
+    let Some(inbox) = app.inbox.as_mut() else {
+        return Task::none();
+    };
+    if !inbox.clearing_mentions {
+        return Task::none();
+    }
+    let tick = inbox.clear_tick;
+    inbox.clear_tick = tick.saturating_add(CLEAR_INTERVAL_MS);
+    let due = inbox
+        .clear_schedule
+        .as_mut()
+        .and_then(|schedule| schedule.due(tick));
+    let Some((message_id, _)) = due else {
+        if inbox
+            .clear_schedule
+            .as_ref()
+            .is_some_and(|schedule| schedule.is_done())
+        {
+            inbox.clearing_mentions = false;
+            inbox.clear_schedule = None;
+            inbox.clear_note = Some("Cleared all mentions".into());
+        }
+        return Task::none();
+    };
+    // A deletion Discord confirmed drops its request: the core removed the
+    // row from its own list, so the queue entry is done and the next one is
+    // due. A request still queued is only dropped when it is gone for real.
+    {
+        let state = app.client.state();
+        inbox.pending_mention_deletes.retain(|path| {
+            mention_id_in_path(path).is_some_and(|id| {
+                state
+                    .recent_mentions
+                    .iter()
+                    .any(|(_, message)| mention_message_id(&message.item).as_deref() == Some(id))
+            })
+        });
+    }
+    inbox
+        .pending_mention_deletes
+        .push(mention_delete_path(&message_id));
+    // Hand the deletion to the core, which asks Discord to drop the record;
+    // the answer arrives as `Event::RecentMentionDeleted` and the window's
+    // queue keeps the entry until the row is gone for real. The core's own
+    // retries and rate limit stand behind this call.
+    app.client
+        .dispatch(dislarp_core::application::Action::DeleteRecentMention(
+            message_id.clone(),
+        ));
+    let Some(inbox) = app.inbox.as_mut() else {
+        return Task::none();
+    };
+    inbox.clear_done += 1;
+    inbox
+        .clear_note
+        .clone_from(&Some("Clearing… please wait".into()));
+    // Dismiss the mention's row and remember its item so a refetch keeps it
+    // hidden locally while the server deletion is on its way.
+    let mut item_keys = Vec::new();
+    for row in &inbox.mentions {
+        if mention_message_id(&row.message.item).as_deref() == Some(message_id.as_str()) {
+            item_keys.push(row.message.item.clone());
+        }
+    }
+    for key in &item_keys {
+        inbox.dismissed_mentions.insert(key.clone());
+    }
+    inbox.mentions.retain(|row| {
+        mention_message_id(&row.message.item).as_deref() != Some(message_id.as_str())
+    });
+    let state = app.client.state();
+    for (_, message) in state.recent_mentions.iter() {
+        if mention_message_id(&message.item).as_deref() == Some(message_id.as_str())
+            && let Some(inbox) = app.inbox.as_mut()
+        {
+            inbox.dismissed_mentions.insert(message.item.clone());
+        }
+    }
+    for hit in &app.mention_hits {
+        if mention_message_id(&hit.message.item).as_deref() == Some(message_id.as_str())
+            && let Some(inbox) = app.inbox.as_mut()
+        {
+            inbox.dismissed_mentions.insert(hit.message.item.clone());
+        }
+    }
+    let Some(inbox) = app.inbox.as_mut() else {
+        return Task::none();
+    };
+    if inbox
+        .clear_schedule
+        .as_ref()
+        .is_some_and(|schedule| schedule.is_done())
+    {
+        inbox.clearing_mentions = false;
+        inbox.clear_schedule = None;
+        inbox.clear_note = Some("Cleared all mentions".into());
+        Task::none()
+    } else {
+        crate::after(
+            std::time::Duration::from_millis(CLEAR_INTERVAL_MS),
+            Message::Bar(Event::MentionsClearStep),
+        )
+    }
+}
+
+/// The question before clearing every recent mention, as upstream's
+/// "Are you sure you want to delete all unread mentions?".
+fn mention_clear_confirm<'a>(app: &'a App) -> Element<'a, Message> {
+    use crate::controls::{Kind, action};
+    let theme = &app.theme;
+    let body = column![
+        text("Clear all mentions?")
+            .size(20)
+            .font(BOLD)
+            .color(theme.text),
+        text("Are you sure you want to delete all unread mentions?")
+            .size(14)
+            .color(theme.secondary),
+        row![
+            Space::new().width(Length::Fill),
+            action(
+                theme,
+                "Cancel",
+                Kind::Ghost,
+                Some(Message::Bar(Event::InboxClearMentions(Some(false))))
+            ),
+            action(
+                theme,
+                "Clear",
+                Kind::Danger,
+                Some(Message::Bar(Event::InboxClearMentions(Some(true))))
+            )
+            .ring(true),
+        ]
+        .spacing(8),
+    ]
+    .spacing(12)
+    .padding(16);
+    crate::dialog::dialog(
+        theme,
+        body.into(),
+        crate::dialog::CONFIRM_WIDTH,
+        Message::Bar(Event::InboxClearMentions(Some(false))),
+    )
+}
+
 /// Ctrl+Z in the Unreads tab: the room marked read last is unread again
 /// from where it was.
 fn undo_mark_read(app: &mut App) -> bool {
@@ -1108,6 +1425,11 @@ pub fn inbox_sync(app: &mut App) {
         let inbox = app.inbox.as_mut().expect("open");
         (inbox.tab, std::mem::take(&mut inbox.mentions))
     };
+    let dismissed = app
+        .inbox
+        .as_ref()
+        .map(|inbox| inbox.dismissed_mentions.clone())
+        .unwrap_or_default();
     let (filter, server) = (app.layout.mention_filter, open_server(app));
     let state = app.client.state();
     let mentions_only = tab == Tab::Mentions;
@@ -1129,10 +1451,13 @@ pub fn inbox_sync(app: &mut App) {
         .collect();
     let row_of = |room: &dislarp_core::chat::ChatRoom| InboxRow {
         id: room.id.clone(),
-        name: if room.direct {
-            dislarp_core::chat_names::display(&room.name).into_owned()
-        } else {
-            format!("#{}", dislarp_core::chat_names::display(&room.name))
+        name: {
+            let shown = dislarp_core::chat_names::display_for_room(room, &room.name);
+            if room.direct {
+                shown.into_owned()
+            } else {
+                format!("#{shown}")
+            }
         },
         avatar_name: room.name.clone(),
         place: places
@@ -1182,6 +1507,9 @@ pub fn inbox_sync(app: &mut App) {
             // What counts as kept doesn't depend on the filter: a filter
             // hides pings, it doesn't turn their rooms back into rows.
             covered.insert(room.as_str());
+            if dismissed.contains(message.item.as_str()) {
+                continue;
+            }
             if pinged.len() >= MENTION_ROWS {
                 continue;
             }
@@ -1692,22 +2020,43 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     // The head's buttons, as Discord's: Mark All as Read on Unreads, the
     // Filter on Mentions, then View Friend Requests with how many wait.
     let mut buttons = row![].spacing(8).align_y(Alignment::Center);
-    buttons = buttons.push(match inbox.tab {
+    let tab_button: Element<'_, Message> = match inbox.tab {
         Tab::Unreads => look
             .icon_button(
                 Icon::CheckDouble,
                 crate::unreads::MARK_ALL,
                 (!inbox.blocks.is_empty()).then_some(Message::Bar(Event::InboxMarkAll(None))),
             )
-            .size(FILTER_BUTTON, 18),
-        Tab::Mentions => look
-            .icon_button(
-                Icon::FiltersHorizontal,
-                "Filter",
-                Message::Bar(Event::MentionsFilter),
-            )
-            .size(FILTER_BUTTON, 18),
-    });
+            .size(FILTER_BUTTON, 18)
+            .into(),
+        Tab::Mentions => {
+            let filter = look
+                .icon_button(
+                    Icon::FiltersHorizontal,
+                    "Filter",
+                    Message::Bar(Event::MentionsFilter),
+                )
+                .size(FILTER_BUTTON, 18);
+            let can_clear = mentions_clearable(app);
+            let clear_tip = if inbox.clearing_mentions {
+                "Clearing…"
+            } else {
+                "Close (All)"
+            };
+            let clear = look
+                .icon_button(
+                    Icon::X,
+                    clear_tip,
+                    can_clear.then_some(Message::Bar(Event::InboxClearMentions(None))),
+                )
+                .size(FILTER_BUTTON, 16);
+            row![filter, clear]
+                .spacing(4)
+                .align_y(Alignment::Center)
+                .into()
+        }
+    };
+    buttons = buttons.push(tab_button);
     let waiting = crate::friends::requests::waiting(app.client.state());
     let friends = look
         .icon_button(
@@ -1832,22 +2181,43 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
         theme.line,
     );
     let (width, at) = inbox_place(app);
-    let panel = container(column![
-        head,
-        controls::bar(theme.line, Length::Fill, 1),
-        body
-    ])
-    .width(width)
-    // `window` is the room under the bar already: the panel starts 4 px
-    // under its button, in the bar or in the conversation's header, stops
-    // 12 px over the window's foot, and takes at most 70% of the window's
-    // height, as Discord's.
-    .height(
-        (app.window.height * INBOX_TALL)
-            .min(app.window.height - header - 4.0 - 12.0)
-            .min(INBOX_MOST),
-    )
-    .style(move |_| crate::style::surface_panel(theme, "popout", raised, line, 8.0));
+    let mut panel_column = column![head, controls::bar(theme.line, Length::Fill, 1),];
+    if let Some(note) = inbox.clear_note.as_deref() {
+        let progress = inbox
+            .clearing_mentions
+            .then(|| format!(" ({}/{})", inbox.clear_done, inbox.clear_total));
+        panel_column = panel_column.push(
+            container(
+                text(format!("{note}{}", progress.unwrap_or_default()))
+                    .size(13)
+                    .color(if inbox.clearing_mentions {
+                        theme.danger
+                    } else {
+                        theme.secondary
+                    }),
+            )
+            .padding(iced::Padding {
+                top: 6.0,
+                left: INBOX_SIDE,
+                right: INBOX_SIDE,
+                bottom: 6.0,
+            })
+            .width(Length::Fill),
+        );
+    }
+    panel_column = panel_column.push(body);
+    let panel = container(panel_column)
+        .width(width)
+        // `window` is the room under the bar already: the panel starts 4 px
+        // under its button, in the bar or in the conversation's header, stops
+        // 12 px over the window's foot, and takes at most 70% of the window's
+        // height, as Discord's.
+        .height(
+            (app.window.height * INBOX_TALL)
+                .min(app.window.height - header - 4.0 - 12.0)
+                .min(INBOX_MOST),
+        )
+        .style(move |_| crate::style::surface_panel(theme, "popout", raised, line, 8.0));
     let panel = crate::theme_art::surface(panel, app.ctx(), surface);
     let mut layers = stack![
         controls::outside(Message::Bar(Event::CloseInbox), false),
@@ -1855,6 +2225,9 @@ pub fn inbox_view(app: &App) -> Option<Element<'_, Message>> {
     ];
     if inbox.confirm_all {
         layers = layers.push(crate::unreads::confirm_all(app));
+    }
+    if inbox.confirm_clear_mentions {
+        layers = layers.push(mention_clear_confirm(app));
     }
     Some(layers.into())
 }
@@ -1932,4 +2305,178 @@ fn inbox_line<'a>(app: &'a App, entry: &'a InboxRow) -> Element<'a, Message> {
     .on_press(Message::Bar(Event::InboxOpen(entry.id.clone())))
     .style(lit_style(None, theme.wash(0.06), 4.0))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dislarp_core::chat::{ChatMessage, Command, DiscordCommand};
+
+    struct Locked {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            dislarp_core::read_all_notifications::set(
+                dislarp_core::read_all_notifications::Settings::default(),
+            );
+            dislarp_core::read_all_notifications::set_enabled(false);
+        }
+    }
+
+    fn mention_app(settings: dislarp_core::read_all_notifications::Settings) -> (Locked, App) {
+        let lock = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local");
+        std::fs::create_dir_all(&local).expect(".local");
+        let folder = tempfile::tempdir_in(&local).expect("test folder");
+        let mut app = crate::tests::start_unguarded(&folder, true);
+        app.plugins
+            .enable(dislarp_core::read_all_notifications::PLUGIN_ID)
+            .expect("a safe plugin");
+        dislarp_core::read_all_notifications::set(settings);
+        app.client.app.state.preview = false;
+        app.client.app.state.discord_user = Some("me".into());
+        app.client.app.state.recent_mentions = Arc::new(vec![
+            (
+                "general".into(),
+                Arc::new(ChatMessage {
+                    item: "d:1001".into(),
+                    ..Default::default()
+                }),
+            ),
+            (
+                "games".into(),
+                Arc::new(ChatMessage {
+                    item: "d:1002".into(),
+                    ..Default::default()
+                }),
+            ),
+        ]);
+        app.inbox = Some(Inbox {
+            tab: Tab::Mentions,
+            ..Default::default()
+        });
+        app.client.sent.clear();
+        (
+            Locked {
+                _lock: lock,
+                _folder: folder,
+            },
+            app,
+        )
+    }
+
+    fn deletes(app: &App) -> Vec<String> {
+        app.client
+            .sent
+            .iter()
+            .filter_map(|command| match command {
+                Command::Discord(DiscordCommand::DeleteRecentMention(id)) => Some(id.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn clear_button_tracks_the_plugin_setting_and_any_unfiltered_mention() {
+        let (_locked, mut app) =
+            mention_app(dislarp_core::read_all_notifications::Settings::default());
+        // Recent mentions count even when the tab's filtered rows are empty.
+        assert!(mentions_clearable(&app));
+        dislarp_core::read_all_notifications::set(dislarp_core::read_all_notifications::Settings {
+            add_clear_button: false,
+            ..Default::default()
+        });
+        assert!(!mentions_clearable(&app));
+        dislarp_core::read_all_notifications::set(
+            dislarp_core::read_all_notifications::Settings::default(),
+        );
+        app.client.app.state.recent_mentions = Arc::new(Vec::new());
+        assert!(!mentions_clearable(&app));
+        app.inbox.as_mut().expect("open").clearing_mentions = true;
+        assert!(mentions_clearable(&app));
+        app.plugins
+            .disable(dislarp_core::read_all_notifications::PLUGIN_ID)
+            .expect("a safe plugin");
+        assert!(!mentions_clearable(&app));
+
+        assert_eq!(mention_id_in_path("/users/@me/mentions/123"), Some("123"));
+        assert_eq!(mention_id_in_path("/users/@me/mentions/abc"), None);
+        assert_eq!(mention_id_in_path("d:123"), None);
+    }
+
+    #[test]
+    fn clear_mentions_confirms_guards_and_deletes_one_per_step() {
+        let (_locked, mut app) = mention_app(dislarp_core::read_all_notifications::Settings {
+            confirm_clear: true,
+            ..Default::default()
+        });
+
+        // First press asks; Cancel leaves everything, Confirm starts clearing.
+        let _ = update(&mut app, Event::InboxClearMentions(None));
+        assert!(app.inbox.as_ref().expect("open").confirm_clear_mentions);
+        assert!(!app.inbox.as_ref().expect("open").clearing_mentions);
+        assert!(deletes(&app).is_empty());
+        let _ = update(&mut app, Event::InboxClearMentions(Some(false)));
+        assert!(!app.inbox.as_ref().expect("open").confirm_clear_mentions);
+        assert!(deletes(&app).is_empty());
+
+        let _ = update(&mut app, Event::InboxClearMentions(None));
+        let _ = update(&mut app, Event::InboxClearMentions(Some(true)));
+        {
+            let inbox = app.inbox.as_ref().expect("open");
+            assert!(!inbox.confirm_clear_mentions);
+            assert!(inbox.clearing_mentions);
+            assert_eq!(inbox.clear_total, 2);
+            assert_eq!(inbox.clear_done, 1);
+            assert_eq!(inbox.clear_note.as_deref(), Some("Clearing… please wait"));
+            assert_eq!(
+                inbox.pending_mention_deletes,
+                vec!["/users/@me/mentions/1001".to_owned()]
+            );
+        }
+        assert_eq!(deletes(&app), vec!["1001"]);
+
+        // A second press while clearing is refused and says so.
+        let _ = update(&mut app, Event::InboxClearMentions(None));
+        assert_eq!(
+            app.inbox.as_ref().expect("open").clear_note.as_deref(),
+            Some("Already clearing mentions…")
+        );
+        assert_eq!(deletes(&app), vec!["1001"]);
+
+        // The timer step dispatches the second deletion and finishes the queue.
+        let _ = update(&mut app, Event::MentionsClearStep);
+        let inbox = app.inbox.as_ref().expect("open");
+        assert!(!inbox.clearing_mentions);
+        assert!(inbox.clear_schedule.is_none());
+        assert_eq!(inbox.clear_done, 2);
+        assert_eq!(inbox.clear_note.as_deref(), Some("Cleared all mentions"));
+        assert_eq!(deletes(&app), vec!["1001", "1002"]);
+    }
+
+    #[test]
+    fn clear_mentions_is_gated_by_plugin_and_add_clear_button() {
+        let (_locked, mut app) = mention_app(dislarp_core::read_all_notifications::Settings {
+            add_clear_button: false,
+            ..Default::default()
+        });
+        let _ = update(&mut app, Event::InboxClearMentions(None));
+        assert!(!app.inbox.as_ref().expect("open").clearing_mentions);
+        assert!(deletes(&app).is_empty());
+
+        dislarp_core::read_all_notifications::set(
+            dislarp_core::read_all_notifications::Settings::default(),
+        );
+        app.plugins
+            .disable(dislarp_core::read_all_notifications::PLUGIN_ID)
+            .expect("a safe plugin");
+        let _ = update(&mut app, Event::InboxClearMentions(None));
+        assert!(!app.inbox.as_ref().expect("open").clearing_mentions);
+        assert!(deletes(&app).is_empty());
+    }
 }

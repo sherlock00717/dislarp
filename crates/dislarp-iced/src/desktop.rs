@@ -273,15 +273,19 @@ pub trait Desktop: Send + Sync {
         _unread: u8,
     ) {
     }
+    /// Replaces the installed app icon (app menu, taskbar, shortcuts) with
+    /// the chosen one, where the desktop reads it by app ID.
+    fn set_system_icon(&self, _root: &Path, _choice: &IconChoice) {}
     fn supports_desktop_icons(&self) -> bool {
         false
     }
-    /// The icon's Appearance thumbnail, as RGBA.
+    /// The icon's Appearance preview at `px` pixels across, as RGBA.
     fn icon_preview(
         &self,
         _root: &Path,
         _target: IconTarget,
         _choice: &IconChoice,
+        _px: u32,
     ) -> Option<(Vec<u8>, u32, u32)> {
         None
     }

@@ -183,6 +183,40 @@ pub fn svg_icon(svg: &str, size: u32, rgb: u32) -> Canvas {
     canvas
 }
 
+/// An SVG drawn whole by resvg at its natural size times `scale`, each
+/// side rounded up to a whole pixel: a handle in the renderer's format.
+/// `None` if the SVG does not parse, or has no size or one past a
+/// picture's reach.
+pub fn svg_handle(svg: &str, scale: f32) -> Option<Handle> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).ok()?;
+    let natural = tree.size();
+    let width = (natural.width() * scale).ceil() as u32;
+    let height = (natural.height() * scale).ceil() as u32;
+    if width == 0 || height == 0 || width > 16_384 || height > 16_384 {
+        return None;
+    }
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
+    let sx = width as f32 / natural.width().max(1.0);
+    let sy = height as f32 / natural.height().max(1.0);
+    resvg::render(
+        &tree,
+        tiny_skia::Transform::from_scale(sx, sy),
+        &mut pixmap.as_mut(),
+    );
+    let mut canvas = Canvas {
+        width,
+        height,
+        pixels: pixmap.take(),
+    };
+    for pixel in canvas.pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(handle(canvas))
+}
+
 /// A handle on pixels the client made, in the renderer's format.
 pub fn handle(mut canvas: Canvas) -> Handle {
     finish(&mut canvas.pixels);

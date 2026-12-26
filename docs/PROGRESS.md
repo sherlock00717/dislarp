@@ -4,6 +4,39 @@ Branch: `wip/all-features` (created from the uncommitted work on `dislarp-on-0.5
 
 The current per-item status is recorded below.
 
+## Wave A (2026-12-25) — docs pass, other agents editing source
+
+- Themes: default is now Catppuccin Macchiato. Yap is removed from `BUILT_IN`
+  (27 built-ins remain) and `lookup("yap")` / an unknown id falls back to
+  Macchiato; `find("yap")` still serves the retired Yap palette as a custom or
+  package base. Appearance groups Dislarp, Catppuccin and Classic palettes and
+  sorts custom themes by name.
+- Plugins: all 14 built-ins ship; Settings > Plugins shows them as cards that
+  open a per-plugin settings window with all its settings and the Enabled switch
+  (BetterAnimations' per-surface switches live in Appearance).
+  Translator's window has the engine chooser, an Advanced settings button,
+  endpoint only for LibreTranslate/OpenAI-compatible, key only for non-Google,
+  composer Translate and message quick-translate buttons and a Copy button.
+  GIF tiles prefer the provider preview still, and changing provider clears
+  cached categories/results/pictures and refetches. FakeNitro has the APNG
+  sticker upload path (download, APNG-to-GIF conversion, staged attachment;
+  Attach Files and upload room required) and the embed-permission hold plus
+  composer notice. BetterAnimations has native consumers for all 14 surfaces; general controls are
+  in its plugin window and in Appearance's section, with 14 surface switches.
+- Background: one source only (`BackgroundType` None/Image/Video);
+  `background_image::exclusive` and `Prefs::normalize_background` clear the
+  other slot. Background video decode is bounded by
+  `background_video::prepare_size` (1920 px side cap, 1920×1080 pixel budget).
+- Keybinds: one Default Shortcuts list over `Shortcut::ALL` with effective
+  keys, Record/Stop and Reset; the old default/shortcut list split is gone.
+  Legacy `shortcut_keybinds` rows are still read and are cleared by Reset.
+- Folders: `OrganizationState::normalize` repairs order lists on load; folder
+  membership follows the global manual server order after moves; Sort by name
+  covers folders, servers and DMs, with per-list buttons. A server moved in a
+  folder also moves in `server_order`.
+- Docs-only pass: no builds or tests were run; `python3
+  scripts/check-doc-links` was run and passed (rc=0).
+
 ## Status (owner slices) — checklist
 
 - [x] Slice 1: Icons and branding — Done
@@ -29,6 +62,28 @@ The current per-item status is recorded below.
 - README warning and NOTICE verified: README credits NOTICE; NOTICE present crediting Yapfast (GPL-3.0-or-later). No changes needed.
 - Background page: image and video controls remain in Settings > Appearance (WINDOW BACKGROUND); the video is decoded and played behind the chat when chosen.
 - Plugin tests now pass without --test-threads=1 (temp filenames made unique).
+## Current plugin status (2026-12-25)
+
+All 14 researched plugins are shipped, implemented and opt-in; `register_builtins`
+registers 14. Last recorded test results (working tree, branch `wip/all-features`;
+reported by the implementation agents, not re-run by the docs pass, with other
+agents still editing source at the time):
+
+- `cargo test -p dislarp-core --lib`: 1216 passed, 0 failed (36 ignored).
+- `cargo test --profile fast -p dislarp-iced --lib`: 782 passed, 0 failed.
+- Workspace tests: green at last check (exact total not re-recorded here).
+- `cargo test -p dislarp-core --lib plugin_parity::`: 16/16 passed.
+- Manifest metadata/permissions covered by
+  `plugins::manifests_match_upstream_metadata` (versions 2.3.6 / 1.14 / 1.9.3 /
+  1.7.4, ClearURLs no permissions, ReadAll and BetterAnimations off by default).
+
+Remaining gaps are UI/integration work, not missing plugins; see
+`docs/PLUGINS-AUDIT.md` per row and `docs/PLUGIN-PARITY.md` status column.
+Wave A wired FakeNitro's APNG upload conversion and embed-permission hold +
+notice, Translator's engine/endpoint UI and GIF preview/invalidation.
+Remaining gaps: MessageLogger's unused `pick`/`pick_message` helpers; BetterAnimations' `general.default_duration`
+and some compatibility flags remain inert.
+Re-run the test commands before quoting these counts as current.
 ## Rebrand audit fixes (Part 1)
 - Item 1 (app ID): io.github.dislarp.Dislarp -> io.github.sherlock00717.dislarp everywhere (src/main.rs, desktop entry + metainfo renamed, .iss AppUserModelId, PKGBUILD, nix, scripts, src/desktop_entry.rs, session/store.rs, token.rs, docs). Note: SERVICE const change means existing OS keyring entries under the old name are orphaned -> users re-login once.
 
@@ -58,7 +113,10 @@ The current per-item status is recorded below.
 
 ## Batch A — ClearURLs (2026-12-08)
 - ClearURLs implemented (own commit): built-in static rule list only (no network fetch of the ClearURLs rules). The rule list is the built-in one in `crates/dislarp-core/src/links.rs` (`tracks`/`untracked`): any `utm_*` parameter plus the click/share ids (fbclid, gclid, dclid, gbraid, wbraid, msclkid, yclid, twclid, ttclid, li_fat_id, mc_cid, mc_eid, _hsenc, _hsmi, mkt_tok, igshid) and host-specific share params; generic names like `ref` and `source` are kept.
-- `dislarp_core::plugins::clear_url` cleans one URL; `dislarp_core::plugins::clean_text` cleans the http(s) URLs in a message text, leaving text without URLs, URLs inside code spans and code blocks, and malformed URLs untouched; never panics.
+- `links::clear_urls().clean_url` cleans one URL; `links::without_tracking`
+  (the same upstream `cleanMessage` path) cleans the http(s) URLs in a message
+  text, including URLs inside code spans and blocks (non-Markdown-aware regex),
+  and never panics.
 - Hook map (one helper, `crates/dislarp-iced/src/plugins.rs::outgoing_text(plugins, text)`, gated on `plugins.is_enabled("clear-urls")`; the plugin is off by default): main composer send (`crates/dislarp-iced/src/composer.rs::send`, before the `Action::SetDraft` dispatch), thread/aside send (`crates/dislarp-iced/src/thread.rs::send_aside`, before the `Action::SetAsideDraft` dispatch), edit save (`crates/dislarp-iced/src/edit.rs::save_edit`, before the `Action::SetEditText` dispatch). Replies and new-thread post bodies route through those drafts.
 - Tests: tracking params removed (utm_*, fbclid, gclid, dclid, mc_eid, msclkid, igshid, gbraid, yclid), normal params kept (ref, source, id), no-URL text untouched, URL in code span/code block untouched, malformed URL no crash, trailing punctuation kept, plugin disabled = unchanged.
 - StaffTag DEFERRED until role data is in the app state (ChatMessage has no role ids; AppState.members has role ids but the timeline has no role->permission map).
@@ -251,14 +309,14 @@ DEFECT, BLOCKED.
 | Validation, malformed packs | COMPLETE AND VERIFIED | Malformed packs rejected; tests. |
 | Duplicate detection, version compatibility | COMPLETE AND VERIFIED | Duplicate/version checks with tests. |
 | Persistence and removal | COMPLETE AND VERIFIED | Registry persisted; removal supported. |
-| Unimplemented plugins shown honestly | COMPLETE AND VERIFIED | `implemented` flags drive "Not implemented" display (e.g. translator, voice-messages, staff-tag, better-chat-names, better-animations, embed-more-images, gif-provider-switcher, read-all-notifications, risky fakes). |
+| Unimplemented plugins shown honestly | SUPERSEDED | The registry still reports `implemented` per plugin, but no built-in is "Not implemented" any more: all 14 researched plugins are implemented (the fake Nitro/profile-themes, Send Stickers, ReadAll and BetterAnimations previously listed as stubs now have real behavior). See `docs/PLUGINS-AUDIT.md` and `docs/PLUGIN-PARITY.md`. |
 
 ### C. ClearURLs
 
 | Item | Status | Evidence / notes |
 | --- | --- | --- |
-| Single ClearURLs switch | COMPLETE AND VERIFIED | `crates/dislarp-iced/src/app/mod.rs:420` and `crates/dislarp-iced/src/plugins.rs` map the plugin's enabled state; settings page Messages mentions it. |
-| URL cleaning correctness | COMPLETE AND VERIFIED | Core implementation + expanded tests (code spans, code blocks, ordinary text preserved). |
+| Single ClearURLs switch | COMPLETE AND VERIFIED | `crates/dislarp-iced/src/app/mod.rs:420` and `crates/dislarp-iced/src/plugins.rs` map the plugin's enabled state; settings page Messages mentions it. ClearURLs is opt-in (off by default) and grants no permissions (bundled rules only). |
+| URL cleaning correctness | COMPLETE AND VERIFIED | Core implementation + expanded tests. Note the path is upstream's non-Markdown-aware `cleanMessage`: URLs inside code spans/blocks are cleaned too (a trailing backtick percent-encodes), and malformed URLs are left untouched. |
 
 ### D. Themes and backgrounds
 
@@ -278,7 +336,7 @@ DEFECT, BLOCKED.
 | Item | Status | Evidence / notes |
 | --- | --- | --- |
 | A. MessageLogger | COMPLETE AND VERIFIED | Ported from the upstream halocord `message_logger.rs` into `crates/dislarp-core/src/message_logger.rs`: bounded in-memory log (`CAP` 2000, `MOST_EDITS` 20), deleted messages kept and marked, edited messages keep earlier wordings, Settings (on, ignore_bots, ignore_own, keep_deleted, keep_edits, collapse, ignore lists), `clear-log` pick, plugin registered as implemented with its switches on the Plugins settings page. Delete/edit observation wired in `crates/dislarp-core/src/discord_text/open_channel.rs` (live delete/edit events, row `mark`), regression tests ported plus new wiring tests. |
-| B. Translator | PARTIALLY IMPLEMENTED | Core translate in `crates/dislarp-core/src/translator.rs` (user-supplied endpoint/API key, LibreTranslate-style JSON, HTTPS only, timeout 1-60 s default 15, max text length 1-5000 default 2000, in-memory cache of 50 with `clear_cache`, translate only on explicit call) and the Settings > Plugins Translator area (endpoint, API key, languages, timeout, max length, cache count, Clear translation cache, explicit text box and Translate button). The message-level integration (per-message translate option, search translation, translation prefixes such as `$fr`, configurable input/output languages per channel) is still open. |
+| B. Translator | PARTIALLY IMPLEMENTED | Core translate in `crates/dislarp-core/src/translator.rs` (keyless Google default by URL, Microsoft/DeepL/LibreTranslate engines, HTTPS only, timeout 1-60 s default 15, max text length 1-5000 default 2000, in-memory cache of 50 with `clear_cache`, explicit-call translate) and the Settings > Plugins Translator area (engine picker, optional key/endpoint, languages, timeout, max length, cache count, Clear translation cache, explicit text box and Translate button). `$xx` prefixes, exceptions, message-menu translate, per-channel auto and the keyless URL/parser are implemented and covered by `plugin_parity` tests; remaining gaps (missing engine list, Discord locale wiring, dead toggles, UI affordances) are in EVAL-A. |
 | C. RISKY plugins | PARTIALLY IMPLEMENTED | All three are `class: Risky` (fake-nitro, fake-profile-themes, send-stickers-as-links); send-stickers-as-links is now implemented (its rules live in `crates/dislarp-core/src/send_stickers_as_links.rs`: animated stickers are sent as links only when "send animated stickers" is on, and links go in a channel without embed permission only when "ignore embed permissions" is on). Risky machinery in `crates/dislarp-core/src/plugins.rs` (`acknowledge_risky`, `is_risky_acknowledged`, `revoke_risky_acknowledgement`, `risky_plugins`; enable is gated on acknowledgement for send-stickers-as-links). |
 | D. Background video | PARTIALLY IMPLEMENTED | Core model/state exist (`crates/dislarp-core/src/background_video.rs`, `layout.rs` pref); `check_source` validates a chosen file; Settings > Appearance (WINDOW BACKGROUND) has video controls (choose, enable, opacity, mute, volume, loop, clear); the view plays the decoded video animation behind the chat. Volume/muted are set in Settings (Mute, Volume), and looping beyond the decoded window is wired: the view sets the decoded animation's play count from the background video's `looping` (0 for forever, 1 for a single pass). |
 | E. HTTPS plugin-pack fetching | PARTIALLY IMPLEMENTED | Core fetch (`PluginRegistry::fetch_plugin_pack`, `fetch_plugin_pack_index`) and index parsing (`PluginPackIndexEntry`, `parse_plugin_pack_index`, `PLUGIN_PACK_INDEX_URL`) are in `crates/dislarp-core/src/plugins.rs`; the index address is a constant that must be published there. The Plugins settings page reuses the preview+confirm install path: it fetches the index (FetchIndex), fetches each entry after its SHA-256 check (FetchEntry), verifies the hash again, previews the pack and imports it. |
@@ -297,7 +355,7 @@ DEFECT, BLOCKED.
 
 | Item | Status | Evidence / notes |
 | --- | --- | --- |
-| ReadAllNotificationsButton, BetterChatNames, Embed More Images, StaffTag, GifProviderSwitcher | INTENTIONALLY EXCLUDED WITH EVIDENCE | Each has a plugin stub with `implemented: false` and no spec; re-activating without a specification would be a guess. |
+| No researched plugin excluded | 14/14 SHIPPED | ReadAllNotificationsButton, BetterChatNames, Embed More Images, StaffTag and GifProviderSwitcher are registered, implemented and opt-in (not `implemented: false` stubs). BetterAnimations and ReadAllNotificationsButton moved from "reference only" to shipped built-ins. See `docs/PLUGINS-AUDIT.md`; remaining UI/integration gaps are listed there. |
 
 ## Phase Eight: Linux runtime and visual verification
 
@@ -799,8 +857,8 @@ background video tests (`check_source_accepts_a_video_file`,
   test. It builds BMP, ICO and CUR bytes in memory and checks that they do
   not decode with the plugin off and do decode with it on, while PNG stays
   available. Existing iced media tests cover attachment and embed picture
-  rendering. AVIF remains unsupported because decoding it needs the native
-  `dav1d`/`avif-native` dependency and a licence decision.
+  rendering. AVIF previews decode through the bundled FFmpeg/dav1d path when the
+  `discord` feature is on (covered by a still-AVIF fixture test).
 - DirectFileDownload: bare allowed CDN links in message text now open the
   Save dialog (`image_viewer::save_link`) and download through
   `DiscordCommand::SaveLink` -> `open_channel::OpenChannel::save_link`,
@@ -841,3 +899,88 @@ background video tests (`check_source_accepts_a_video_file`,
   passed; core `translator::tests` 13 passed; iced `translation` 1 passed;
   iced `translator` tests 3 passed. Real provider call and real-window look
   remain unrun. Nothing committed.
+
+## Sign-in background, animations and crisp preview logo (2026-12-24)
+
+- Sign-in screen rebuilt to follow the `dislarp-login.html` mockup: header with
+  the logo mark, "Dislarp" wordmark and build pill; the two-column card with
+  the pill eyebrow "Welcome back" (star glyph from the icon pack, no missing
+  font glyph), warning panel, Discord code/token actions, preview column with
+  "Just looking?" and "Explore local preview"; footer with Discord and GitHub
+  buttons and the motto. A saved login is offered with "Continue with saved
+  login" instead of skipping the screen at start.
+- Animated ambient background (`crates/dislarp-iced/src/signin_art.rs`): baked
+  once per window size and scale by resvg via the new
+  `dislarp_iced_kit::canvas::svg_handle`: base violet wash, masked 54 px grid,
+  two corner blobs with drifting poses, upper-right mascot silhouette, contour
+  ellipses, corner grids, two floating orbs and three twinkling sparks. All
+  poses are pure functions of the scene clock.
+- Card and preview motion (`crates/dislarp-iced/src/signin_motion.rs`):
+  pulsing tile glow, radial-gradient tile, 13 s rotating orbit ellipse with
+  its dot, floating/tilting logo, sweeping card sheen and bobbing header
+  brand. The preview logo and header mark use the cached chosen app icon.
+- Driver: `SignIn` holds `elapsed`/`last_tick`; `Event::Tick(Instant)`
+  advances it, pushed by `App::subscription` at `pace.cap_fps(60)` while the
+  sign-in screen shows and the window is open. Reduced motion (Pace::Still)
+  stops the ticks, so the scene freezes on its last frame.
+- High-res preview logo: `Desktop::icon_preview` now rasterises the artwork at
+  its 256 px source size instead of 48 px (still 48 px-scaled code paths and
+  glyphs unaffected), and `Pictures::application_icon` caches one `Handle` per
+  icon choice so the per-frame views and other screens share it. Source
+  artwork ceiling is 256 px (`assets/icons/app/icon.png` / `icon-512.png` for
+  larger window icons).
+- Branding leftovers fixed: `assets/icons/app/dislarp.ico` now carries its
+  256 px frame as PNG (so `notify::icon_png` finds it), and
+  `scripts/make-windows-icon` renders the 16 px frame from
+  `assets/icons/app/simplified.svg` and repacks the 256 px frame through a
+  small stdlib Python step; the 16 px and tray tests were updated for the new
+  planet artwork (`src/icon.rs`, `src/tray.rs`).
+- Verification (2026-12-24, system cargo, fast profile): `scripts/check --fast`
+  fmt rc=0, doc-links rc=0, clippy (workspace, all targets, -D warnings) rc=0,
+  build rc=0, smoke rc=0; tests: dislarp 86 passed, dislarp-core 1087 passed,
+  dislarp-discord 522 passed, dislarp-iced 739 passed with only the known
+  upstream failure `tests::calls::stream_audio_can_change_while_sharing_without_picking_a_new_source`
+  (docs/UPSTREAM-ISSUES.md), dislarp-iced-kit 90 passed, hosts 0. The
+  rendered sign-in screen (1120x760, 2x tiny-skia snapshot) was inspected:
+  ambient layers, card, preview art, eyebrow pill and footer render cleanly
+  with no missing glyphs. Real-window AppImage visual check still pending.
+
+### Follow-up fixes (2026-12-24)
+
+- Header brand logo is now static, with no bobbing animation, and is drawn
+  from an exact 48 px logical raster at the window's pixel density so the
+  compositor copies it 1:1 instead of resampling it.
+- Preview orbit canvas expanded to 340×320 logical pixels so the 295×105
+  orbit ellipse and its travelling dot are never clipped at the corners.
+- Ambient background baked more aggressively for the CPU renderer: contour
+  rings and corner grids are part of the still scene raster, and the two
+  corner blobs' and mascot's resting rotations are baked into their sprite
+  SVGs, leaving per-frame translation and opacity only (the small sparks
+  keep their turn and scale).
+- Sign-in tick capped at 30 fps (`pace.cap_fps(30)`) while the screen shows
+  and motion is allowed; reduced motion still stops the ticks entirely.
+- Preview glow and halo sprites baked at their target sizes: the tile glow at
+  its widest pulse and the logo halo at its own 176 px logical size, cached
+  per pixel size so frames draw them 1:1 or downscale rather than upscale.
+- Sheen and orbit glitch fixes: the card sheen stays clipped to the card as
+  it sweeps, and the orbit rotation wraps cleanly at 13 s with only rotation
+  applied so its 1 px stroke stays 1 px.
+- Icons: 512 px source artwork (`assets/icons/app/icon-512.png`) with
+  Lanczos3 downscaling, and a size-aware application icon cache keyed by
+  requested pixel size; the preview logo requests twice its drawn size,
+  capped at 512 px, while the header requests its exact 48 px size.
+- Tests: added `tests::signin` regression tests for the tick clock (first
+  tick sets `last_tick` without moving `elapsed`, a real gap advances it,
+  gaps over 0.25 s are clamped), monotonic repeated ticks, and `Event::Tick`
+  Debug output. `cargo test --profile fast -p dislarp-iced --lib tests::signin`
+  passed 13 tests, 0 failed.
+
+## Update checks for all channels, automatic install, local feed hook (2026-12-24)
+
+- Policy: update checks are allowed for every channel. `update_checks_allowed_for` in `crates/dislarp-iced/src/updates.rs` now returns true for Stable, Nightly, Pre-release and Development build; the periodic look and 6-hourly subscription still require the person's `check_for_updates` on, and Check now / About controls work on all builds. A build from source is still never offered an update (`update::decide` returns `Outcome::FromSource`); the nightly filter and Skip this version are unchanged. Test renamed to `update_checks_are_allowed_for_every_channel`.
+- Setting: About has an "Install updates automatically" switch backed by layout pref `install_updates_automatically` (default false), enabled only when Check for updates is on.
+- Automatic install: when the switch is on and a look finds a newer release this copy can install (`can_install`, not skipped), Dislarp downloads it, verifies the signed `SHA256SUMS.txt`, smoke-tests the AppImage, replaces the AppImage atomically and restarts; login data and settings in the data folder are untouched. `should_install_automatically` in `crates/dislarp-iced/src/updates.rs` gates this on the setting, an installable offer, and an attempted-tag guard (once per release per run; a failed attempt does not retry until the next start). Update and restart remains for manual install. Tests: `automatic_install_needs_its_setting_and_a_fresh_installable_offer`.
+- Test hook: `DISLARP_UPDATE_FEED` overrides the releases JSON URL and allows plain HTTP for a local test server (`src/update.rs` `feed_url`, `feed_overridden`, `client`); signatures are still required. For end-to-end tests only.
+- Local signed-feed end-to-end test: PASS (2026-12-24). Harness at `~/.hermes/cache/scratch/e2e-update` ran a test-key build with `DISLARP_RELEASE=1` (`Pre-release`) and env `APPIMAGE` pointing at a fake old AppImage + `DISLARP_UPDATE_FEED=http://127.0.0.1:<port>/releases.json`, isolated HOME/XDG data dir with `check_for_updates: true` and `install_updates_automatically: true`; the local server served a signed `v3.0.2` release (test stable key) and `Dislarp-3.0.2-x86_64.AppImage`. All checks passed: feed/sums/signature 200 and valid, asset downloaded exactly once, signed sums matched, `--smoke-test` ran before relaunch, target AppImage atomically replaced, no `.part` left, relaunched with cleaned args, both `discord-token.secret` and `credentials.json` sentinels unchanged, `layout.json` kept both prefs, app log showed update ready with no failure, process exited 0 in 2.8 s.
+- Feature files: `src/update.rs`, `src/update/install.rs`, `src/desktop.rs`, `crates/dislarp-iced/src/updates.rs`, `crates/dislarp-iced/src/layout.rs`, `crates/dislarp-iced/src/settings/pages/about.rs`; docs edited here: `docs/packaging.md`, `docs/PROGRESS.md`.
+- Superseded statements in this file (left as the 2026-12-09/10 audit record, not rewritten): the Phase Three rows "Release builds do not update" and "Safe Dislarp feed exists", Phase Ten "Incorrect update feeds", and sections G (Security and updater verification), I (Outstanding blockers) and J (Release-readiness verdict), which say only a Development build looks for updates and release builds cannot update.

@@ -1,5 +1,10 @@
 //! A message's reaction chips, and the tooltip naming who reacted.
 
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::Mutex,
+};
+
 use dislarp_core::chat::{ChatMessage, Reacts};
 use iced::{
     Alignment, Color, Element, Length,
@@ -66,6 +71,127 @@ pub fn reacts(ctx: crate::ctx::Ctx<'_>, index: usize) -> Reacts {
 /// A reaction chip's emoji's size, as Slint's.
 const CHIP_EMOJI: f32 = 16.0;
 
+/// How long a fresh chip waits, unbuilt, before it is forgotten.
+const CHIP_READY_MS: u64 = 1_500;
+/// How long a chip's entrance stays wrapped after it starts.
+const CHIP_ACTIVE_SLACK_MS: u64 = 250;
+/// The most reaction chips a stagger spaces out.
+const CHIP_MAX_ORDER: u32 = 12;
+/// How many messages' reaction sets are remembered.
+const CHIP_TRACKED: usize = 512;
+
+#[derive(Default)]
+struct ChipFresh {
+    order: u32,
+    ready_until: u64,
+    deadline: Option<u64>,
+}
+
+#[derive(Default)]
+struct ChipState {
+    initialized: bool,
+    seen: HashSet<String>,
+    fresh: HashMap<String, ChipFresh>,
+}
+
+#[derive(Default)]
+struct ChipMotion {
+    items: HashMap<String, ChipState>,
+    queue: VecDeque<String>,
+}
+
+static CHIPS: Mutex<Option<ChipMotion>> = Mutex::new(None);
+
+/// The stagger orders for the chips that just appeared on `item`'s message:
+/// a message's first reaction set is its baseline (its row's own entrance
+/// covers it), later additions enter, and the same key does not replay on
+/// rebuilds, hover or scroll. `None` means draw the chip plainly.
+fn chip_orders(
+    item: &str,
+    keys: &[&str],
+    now_ms: u64,
+    row_fresh: bool,
+    duration_ms: u64,
+) -> Vec<Option<u32>> {
+    if item.is_empty() || keys.is_empty() {
+        return Vec::new();
+    }
+    let mut guard = CHIPS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let state = guard.get_or_insert_with(ChipMotion::default);
+    if !state.items.contains_key(item) {
+        state.queue.push_back(item.to_owned());
+        state.items.insert(item.to_owned(), ChipState::default());
+        while state.queue.len() > CHIP_TRACKED {
+            let Some(oldest) = state.queue.pop_front() else {
+                break;
+            };
+            state.items.remove(&oldest);
+        }
+    }
+    let entry = state
+        .items
+        .get_mut(item)
+        .expect("the message's reaction state was just inserted");
+    let current: HashSet<&str> = keys.iter().copied().collect();
+    entry.seen.retain(|key| current.contains(key.as_str()));
+    entry.fresh.retain(|key, _| current.contains(key.as_str()));
+    // The first sight of a message, or a row that is itself entering, is
+    // the baseline: its chips ride the row in rather than popping in alone.
+    if !entry.initialized || row_fresh {
+        entry.initialized = true;
+        entry.seen = keys.iter().map(|key| (*key).to_owned()).collect();
+        entry.fresh.clear();
+        return vec![None; keys.len()];
+    }
+    let mut arrivals = 0u32;
+    for key in keys {
+        if entry.seen.insert((*key).to_owned()) {
+            entry.fresh.insert(
+                (*key).to_owned(),
+                ChipFresh {
+                    order: arrivals.min(CHIP_MAX_ORDER),
+                    ready_until: now_ms.saturating_add(CHIP_READY_MS),
+                    deadline: None,
+                },
+            );
+            arrivals = arrivals.saturating_add(1);
+        }
+    }
+    let mut orders = Vec::with_capacity(keys.len());
+    let mut expired = Vec::new();
+    for key in keys {
+        let mut order = None;
+        if let Some(fresh) = entry.fresh.get_mut(*key) {
+            if let Some(deadline) = fresh.deadline {
+                if now_ms < deadline {
+                    order = Some(fresh.order);
+                } else {
+                    expired.push((*key).to_owned());
+                }
+            } else if now_ms < fresh.ready_until {
+                let delay =
+                    crate::timeline::clocks::ROW_STAGGER_MS.saturating_mul(u64::from(fresh.order));
+                fresh.deadline = Some(
+                    now_ms
+                        .saturating_add(delay)
+                        .saturating_add(duration_ms)
+                        .saturating_add(CHIP_ACTIVE_SLACK_MS),
+                );
+                order = Some(fresh.order);
+            } else {
+                expired.push((*key).to_owned());
+            }
+        }
+        orders.push(order);
+    }
+    for key in expired {
+        entry.fresh.remove(&key);
+    }
+    orders
+}
+
 /// A message's reaction chips, on as many lines as the message's width
 /// asks. A click adds this account's reaction or takes it back, where it
 /// may react at all. Half a second on one opens a tooltip above it once
@@ -78,8 +204,29 @@ pub(super) fn reactions<'a>(
     let theme = ctx.look.theme;
     let clicks = message.can_react && reacts(ctx, index) != Reacts::None;
     let radius = theme.surface_radius("chip", 8.0);
+    // BetterAnimations' Messages surface: chips added to a message already on
+    // screen enter staggered; the first sight stays plain (its row's own
+    // entrance covers it), and rebuilds/hover/scroll never replay them.
+    let now = dislarp_core::clock::now_ms();
+    let row_fresh = crate::timeline::clocks::row_is_fresh(&message.item, now);
+    let enter = super::motion::resolved(ctx, dislarp_core::better_animations::Phase::Enter);
+    let keys: Vec<&str> = message
+        .reactions
+        .iter()
+        .map(|reaction| reaction.key.as_str())
+        .collect();
+    let orders = match &enter {
+        Some(resolved) => chip_orders(
+            &message.item,
+            &keys,
+            now,
+            row_fresh,
+            u64::from(resolved.config.duration),
+        ),
+        None => vec![None; keys.len()],
+    };
     let mut chips = Vec::with_capacity(message.reactions.len());
-    for reaction in &message.reactions {
+    for (at, reaction) in message.reactions.iter().enumerate() {
         // The accent's wash and edge when this account reacted.
         let (ground, edge, count) = if reaction.mine {
             (
@@ -198,7 +345,14 @@ pub(super) fn reactions<'a>(
                     false,
                 )));
         }
-        chips.push(chip_popover.into());
+        let chip: Element<'a, Message> = chip_popover.into();
+        let chip = match (&enter, orders.get(at).copied().flatten()) {
+            (Some(resolved), Some(order)) => {
+                crate::widgets::reveal(chip, true, super::motion::chip_spec(ctx, resolved, order))
+            }
+            _ => chip,
+        };
+        chips.push(chip);
     }
     // Discord's button after the last reaction, which adds another.
     if message.can_react && reacts(ctx, index) == Reacts::Any {
@@ -339,5 +493,48 @@ mod tests {
             ":tada: reacted by Alice, Bob, Carol, and 1 other"
         );
         assert_eq!(emoji_shortcode("🎉"), ":tada:");
+    }
+
+    #[test]
+    fn reaction_chips_enter_once_when_added_and_never_on_rebuilds_or_scroll() {
+        let now = dislarp_core::clock::now_ms();
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:"], now, false, 400),
+            vec![None],
+            "the first sight is the baseline"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:"], now + 10, false, 400),
+            vec![None],
+            "a rebuild does not replay the baseline"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:", ":b:"], now + 20, false, 400),
+            vec![None, Some(0)],
+            "a reaction added later enters"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:", ":b:"], now + 30, false, 400),
+            vec![None, Some(0)],
+            "its wrapper stays while the entrance runs"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:"], now + 40, false, 400),
+            vec![None]
+        );
+        assert_eq!(
+            chip_orders("chips-motion-a", &[":a:", ":b:"], now + 50, false, 400),
+            vec![None, Some(0)],
+            "a removed reaction entering again animates again"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-fresh", &[":x:"], now, true, 400),
+            vec![None],
+            "a fresh row's chips ride the row's own entrance"
+        );
+        assert_eq!(
+            chip_orders("chips-motion-fresh", &[":x:", ":y:"], now + 10, true, 400),
+            vec![None, None]
+        );
     }
 }

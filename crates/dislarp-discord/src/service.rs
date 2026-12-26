@@ -406,6 +406,10 @@ pub struct Snapshot {
     #[serde(skip)]
     pub status: Status,
     pub user_id: Option<String>,
+    /// The account's Discord language, as its READY user object's `locale`
+    /// says, such as `fr-FR`; empty until Discord has sent it.
+    #[serde(default)]
+    pub locale: String,
     pub account: Option<Account>,
     /// Each server and this account's marks in it, each shared between
     /// snapshots while unchanged, so a change of the marks alone copies
@@ -1045,6 +1049,8 @@ fn keep_note(notes: &Notes, user: &str, note: &str) {
 pub struct VoiceUpload<'a> {
     pub nonce: &'a str,
     pub silent: bool,
+    /// The message it replies to, in the same channel, if any.
+    pub reply: Option<&'a str>,
     pub ogg: Vec<u8>,
     pub duration_secs: f64,
     pub waveform: Vec<u8>,
@@ -1854,6 +1860,7 @@ impl Discord {
         let VoiceUpload {
             nonce,
             silent,
+            reply,
             ogg,
             duration_secs,
             waveform,
@@ -1861,7 +1868,15 @@ impl Discord {
         let upload = self.api.upload(channel, "voice-message.ogg", ogg).await?;
         let sent = self
             .api
-            .send_voice(channel, &upload, duration_secs, &waveform, nonce, silent)
+            .send_voice(
+                channel,
+                &upload,
+                duration_secs,
+                &waveform,
+                nonce,
+                reply,
+                silent,
+            )
             .await;
         if sent.is_err() {
             self.discard(std::slice::from_ref(&upload)).await;
@@ -2004,6 +2019,28 @@ impl Discord {
 
     pub async fn delete(&self, channel: &str, id: &str) -> Result<()> {
         self.api.delete(channel, id).await
+    }
+
+    /// Deletes one recent mention record from the account's Mentions inbox,
+    /// as the Clear button in Discord's client does. The delete goes once
+    /// more after a failure that may clear up (Discord out of reach or busy),
+    /// as the plugin retries transient failures; a refusal like 403 or 404
+    /// is not retried.
+    pub async fn delete_recent_mention(&self, id: &str) -> Result<()> {
+        let mut tries = 0;
+        loop {
+            match self.api.delete_recent_mention(id).await {
+                Ok(()) => return Ok(()),
+                Err(error)
+                    if tries < crate::api::MENTION_DELETE_RETRIES
+                        && api::may_work_later(&error) =>
+                {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Pins a message, or unpins it. The gateway's MESSAGE_UPDATE says so too.

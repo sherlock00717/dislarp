@@ -2,15 +2,25 @@
 
 use std::time::{Duration, Instant};
 
+use crate::widgets::{
+    Pose,
+    reveal::{Easing as KitEasing, transformation},
+};
+use dislarp_core::better_animations::{self, Easing, Phase, Surface, Timing};
 use iced::{
-    Element, Length, Size, Task,
-    advanced::image::{self, Renderer as _},
+    Color, Element, Length, Size, Task,
+    advanced::{
+        Renderer as _,
+        image::{self, Renderer as _},
+    },
     window,
 };
 
 use super::{App, Message};
 use crate::ctx::Pref;
 
+/// How long the old frame takes to go: BetterAnimations' Layers exit pacing
+/// when the plugin is on, this otherwise.
 const DURATION: Duration = Duration::from_millis(220);
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(120);
 // A retained frame is at most 16 MB of RGBA pixels before renderer upload.
@@ -20,6 +30,9 @@ const MAX_PIXELS: usize = 4_000_000;
 pub(super) struct Transition {
     pending: Option<Capture>,
     fade: Option<Fade>,
+    /// When the last theme fade started, in milliseconds since the epoch,
+    /// for BetterAnimations' switch cooldown.
+    last_switch_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -33,8 +46,42 @@ struct Capture {
 struct Fade {
     image: image::Handle,
     started: Instant,
+    duration: Duration,
+    easing: Option<Easing>,
+    /// Layers' resolved exit pose (scale/slide) when the plugin's preset
+    /// has one; the old frame fades with it over the new theme.
+    pose: Option<(Pose, KitEasing)>,
     frame: Size,
     scale: f32,
+}
+
+/// The old frame's fade pacing: BetterAnimations' Layers exit duration and
+/// easing when the plugin is on, [`DURATION`] and no easing otherwise. Both
+/// values come from one resolver snapshot so a settings change between the
+/// two lookups cannot pair one config's duration with another's curve.
+fn fade_timing() -> Timing {
+    better_animations::timing_or(DURATION, Surface::Layers, Phase::Exit)
+}
+
+/// How long the old frame takes to fade: BetterAnimations' Layers exit
+/// pacing when the plugin is on, [`DURATION`] otherwise.
+#[cfg(test)]
+fn fade_duration() -> Duration {
+    fade_timing().duration
+}
+
+/// The old frame's opacity at `elapsed` into a `duration` fade: sampled with
+/// BetterAnimations' Layers exit easing when the plugin is on, the native
+/// ease-out square otherwise.
+fn fade_opacity(elapsed: Duration, duration: Duration, easing: Option<&Easing>) -> f32 {
+    if duration.is_zero() {
+        return 0.0;
+    }
+    let t = (elapsed.as_secs_f32() / duration.as_secs_f32()).clamp(0.0, 1.0);
+    match easing {
+        Some(easing) => (1.0 - easing.sample(t)).clamp(0.0, 1.0),
+        None => (1.0 - t) * (1.0 - t),
+    }
 }
 
 impl Transition {
@@ -52,13 +99,38 @@ impl Transition {
         let fade = self.fade.as_ref()?;
         Some(
             crate::widgets::gauge(Duration::from_millis(16), move |renderer, bounds| {
-                let remaining = 1.0 - fade.started.elapsed().as_secs_f32() / DURATION.as_secs_f32();
-                if remaining > 0.0 {
-                    renderer.draw_image(
-                        image::Image::from(&fade.image).opacity(remaining * remaining),
-                        bounds,
-                        bounds,
-                    );
+                let elapsed = fade.started.elapsed();
+                let (opacity, pose) = match fade.pose {
+                    Some((pose, easing)) => {
+                        let t = if fade.duration.is_zero() {
+                            1.0
+                        } else {
+                            (elapsed.as_secs_f32() / fade.duration.as_secs_f32()).clamp(0.0, 1.0)
+                        };
+                        let openness = 1.0 - easing.sample(t);
+                        let pose = pose.at(openness);
+                        (pose.opacity, Some(pose))
+                    }
+                    None => (
+                        fade_opacity(elapsed, fade.duration, fade.easing.as_ref()),
+                        None,
+                    ),
+                };
+                if opacity > 0.0 {
+                    let draw = |renderer: &mut iced::Renderer| {
+                        renderer.draw_image(
+                            image::Image::from(&fade.image).opacity(opacity),
+                            bounds,
+                            bounds,
+                        );
+                    };
+                    match pose.filter(|pose| !pose.is_shown()) {
+                        Some(pose) => {
+                            let transform = transformation(bounds, pose);
+                            renderer.with_transformation(transform, draw);
+                        }
+                        None => draw(renderer),
+                    }
                 }
             })
             .height(Length::Fill)
@@ -95,6 +167,14 @@ impl App {
         }
         if self.theme_fade.pending.is_some() {
             return Some(Task::none());
+        }
+        // BetterAnimations' switch cooldown: a theme switched again inside
+        // it goes straight to the new look rather than overlap fades.
+        if !crate::shell::switch_ready(
+            self.theme_fade.last_switch_ms,
+            dislarp_core::clock::now_ms(),
+        ) {
+            return None;
         }
 
         // Keep the old palette until iced captures its rendered frame. The
@@ -137,6 +217,19 @@ impl App {
             && shot.rgba.len() == shot.size.width as usize * shot.size.height as usize * 4
         {
             let started = Instant::now();
+            let timing = fade_timing();
+            let spec = better_animations::enabled()
+                .then(|| {
+                    crate::theme_transition::surface_reveal_spec(
+                        Surface::Layers,
+                        capture.frame.width,
+                        capture.frame.height,
+                        Color::TRANSPARENT,
+                    )
+                })
+                .flatten();
+            let duration = spec.map_or(timing.duration, |spec| spec.exit_duration);
+            self.theme_fade.last_switch_ms = Some(dislarp_core::clock::now_ms());
             self.theme_fade.fade = Some(Fade {
                 image: image::Handle::from_rgba(
                     shot.size.width,
@@ -144,12 +237,15 @@ impl App {
                     native(shot.rgba),
                 ),
                 started,
+                duration,
+                easing: timing.easing,
+                pose: spec.map(|spec| (spec.exit, spec.exit_easing)),
                 frame: self.shell.frame,
                 scale: self.device_scale(),
             });
             return Task::batch([
                 task,
-                crate::after(DURATION, Message::ThemeFadeFinished(started)),
+                crate::after(duration, Message::ThemeFadeFinished(started)),
             ]);
         }
         task
@@ -219,5 +315,78 @@ mod tests {
 
         let _ = app.update(Message::ThemeFadeFinished(started));
         assert!(app.theme_fade.fade.is_none());
+    }
+
+    #[test]
+    fn the_fade_is_the_plugins_layers_exit_pacing_only_while_the_plugin_is_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        better_animations::set_enabled(false);
+        assert_eq!(fade_duration(), DURATION);
+        assert!(better_animations::easing_for(Surface::Layers, Phase::Exit).is_none());
+
+        better_animations::set_enabled(true);
+        let resolved = better_animations::resolve(
+            &better_animations::settings(),
+            Surface::Layers,
+            Phase::Exit,
+        )
+        .expect("the default Layers module has a pack animation");
+        assert_eq!(
+            fade_duration(),
+            Duration::from_millis(u64::from(resolved.config.duration))
+        );
+        assert_eq!(fade_timing().easing, Some(resolved.config.easing));
+        assert!(better_animations::easing_for(Surface::Layers, Phase::Exit).is_some());
+        better_animations::set_enabled(false);
+    }
+
+    #[test]
+    fn the_fade_opacity_keeps_the_native_ease_out_square_when_the_plugin_is_off() {
+        let half = Duration::from_millis(110);
+        let full = Duration::from_millis(220);
+        assert!((fade_opacity(Duration::ZERO, full, None) - 1.0).abs() < 1e-6);
+        assert!((fade_opacity(half, full, None) - 0.25).abs() < 1e-6);
+        assert_eq!(fade_opacity(full, full, None), 0.0);
+        assert_eq!(fade_opacity(full * 2, full, None), 0.0);
+        assert_eq!(fade_opacity(half, Duration::ZERO, None), 0.0);
+        // With an easing the curve is the plugin's, sampled on the same t.
+        let linear = Easing::Linear;
+        assert!((fade_opacity(half, full, Some(&linear)) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_theme_fade_takes_the_layers_preset_pose_when_the_plugin_is_on() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        better_animations::set_enabled(false);
+        assert!(
+            crate::theme_transition::surface_reveal_spec(
+                Surface::Layers,
+                800.0,
+                600.0,
+                Color::TRANSPARENT,
+            )
+            .is_none()
+        );
+
+        better_animations::set(better_animations::Settings::default());
+        better_animations::set_enabled(true);
+        let spec = crate::theme_transition::surface_reveal_spec(
+            Surface::Layers,
+            800.0,
+            600.0,
+            Color::TRANSPARENT,
+        )
+        .expect("Layers preset");
+        assert_eq!(spec.exit_duration, fade_duration());
+        assert!(
+            !spec.exit.is_shown(),
+            "the default Layers scale preset gives the old frame a pose"
+        );
+        assert_ne!(spec.exit.scale, 1.0);
+        better_animations::set_enabled(false);
     }
 }

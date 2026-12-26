@@ -39,6 +39,37 @@ fn the_requests_screen_stands_in_for_a_conversation() {
 }
 
 #[test]
+fn the_preview_dm_home_opens_on_the_friends_screen() {
+    let mut app = Application::default();
+    app.dispatch(Action::Preview);
+    assert_eq!(app.state.selected.as_deref(), Some("general"));
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Friends));
+    assert_eq!(app.state.selected, None, "no conversation stands in for it");
+    assert!(app.state.add_friend.is_none());
+    // Another server closes the screen, as it always did.
+    app.dispatch(Action::Navigate(Navigation::Server("coop".into())));
+    assert_eq!(app.state.dm_screen, None);
+    assert_eq!(app.state.selected.as_deref(), Some("announcements"));
+    // Its Home tile shows the friends list again.
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Friends));
+    assert_eq!(app.state.selected, None);
+    // And its screens take the list's place.
+    app.dispatch(Action::OpenDmScreen(DmScreen::Requests));
+    assert_eq!(app.state.dm_screen, Some(DmScreen::Requests));
+}
+
+#[test]
+fn navigating_to_the_direct_messages_restores_a_conversation_outside_the_preview() {
+    let mut app = connected();
+    app.dispatch(Action::Navigate(Navigation::Server("friends".into())));
+    app.dispatch(Action::Navigate(Navigation::DirectMessages));
+    assert_eq!(app.state.selected.as_deref(), Some("dm"));
+    assert_eq!(app.state.dm_screen, None);
+}
+
+#[test]
 fn locked_channels_show_without_asking_for_their_messages() {
     let mut app = Application::default();
     app.apply(Event::Connected {

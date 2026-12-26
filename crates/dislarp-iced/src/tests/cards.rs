@@ -586,6 +586,7 @@ fn a_stickers_card_names_the_server_it_is_from_which_opens() {
             gif: None,
             url: Some("https://media.discordapp.net/stickers/77.png?size=160".into()),
             description: None,
+            fake: false,
         });
     });
     let _ = app.update(Message::Info(Event::Sticker(item, 0)));
@@ -630,6 +631,7 @@ fn a_stickers_card_goes_with_its_message() {
             gif: None,
             url: Some("https://media.discordapp.net/stickers/77.png?size=160".into()),
             description: None,
+            fake: false,
         });
     });
     let index = app.client.state().messages[0].attachments.len() - 1;

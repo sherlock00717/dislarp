@@ -188,7 +188,7 @@ fn block(
     Block {
         room: room.id.clone(),
         // The channel's glyph says what it is, as Discord's header does.
-        name: dislarp_core::chat_names::display(&room.name).into_owned(),
+        name: dislarp_core::chat_names::display_for_room(room, &room.name).into_owned(),
         glyph: (!room.direct).then(|| crate::sidebar::room_icon(room)),
         place,
         picture,

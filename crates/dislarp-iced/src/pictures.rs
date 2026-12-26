@@ -15,7 +15,7 @@
 use std::{
     borrow::Cow,
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
     time::{Duration, Instant},
 };
@@ -29,8 +29,9 @@ use iced::{
 };
 
 use crate::{
-    animated::{Animated, Players},
+    animated::{Animated, BackgroundKey, BackgroundPlayback, BackgroundVideo, Players},
     app::{App, Message},
+    desktop::{self, IconChoice, IconTarget},
     looks,
     paint::{self, fitted},
     style::{faded, hex, rounded},
@@ -135,14 +136,23 @@ fn apply_media(look: MediaLook, pixels: &mut [u8], width: u32, height: u32) {
 
 /// `picture`'s pixels under the theme's content look: borrowed as they are
 /// when the look leaves them alone, so a stock fit copies nothing first.
-fn themed_native(picture: &Picture, look: MediaLook) -> std::borrow::Cow<'_, [u8]> {
+fn themed_native_pixels(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    look: MediaLook,
+) -> std::borrow::Cow<'_, [u8]> {
     if look.media == Media::Normal {
-        return std::borrow::Cow::Borrowed(&picture.rgba);
+        return std::borrow::Cow::Borrowed(pixels);
     }
-    let mut pixels = picture.rgba.straight_rgba();
-    apply_media(look, &mut pixels, picture.width, picture.height);
+    let mut pixels = pixels.to_vec();
+    apply_media(look, &mut pixels, width, height);
     paint::to_native(&mut pixels);
     std::borrow::Cow::Owned(pixels)
+}
+
+fn themed_native(picture: &Picture, look: MediaLook) -> std::borrow::Cow<'_, [u8]> {
+    themed_native_pixels(&picture.rgba, picture.width, picture.height, look)
 }
 
 pub(crate) fn apply_frame_media(look: MediaLook, pixels: &mut [u8], width: u32, height: u32) {
@@ -219,11 +229,33 @@ pub struct Pictures {
     /// Moving pictures playing: those the last view didn't show go after
     /// it.
     pub players: Players,
+    /// The window's background image, decoded once for its source and the
+    /// fitted copy it drew at.
+    background_image: RefCell<Option<BackgroundImagePicture>>,
     /// The window's background video, decoded once for its source and the
     /// size it plays at, so a view doesn't decode it again or restart it.
     background_video: RefCell<Option<BackgroundVideoPicture>>,
+    /// A background video preparation already asked for, by source and
+    /// looping flag, so repeated settles don't start duplicate decoders.
+    background_video_request: RefCell<Option<(String, bool)>>,
+    /// A preparation that returned no picture, so a broken file isn't
+    /// retried on every settle. Cleared by a new choice/enable or a success.
+    background_video_failed: RefCell<Option<(String, bool)>>,
+    /// Background video stills fitted to the window in each mode.
+    background_fitted: RefCell<HashMap<(u32, u32, BackgroundFit), Converted<Handle>>>,
+    /// Background videos playing on a worker thread, by the source, the
+    /// prepared clip, the window size and fit. The UI thread only polls the
+    /// newest frame; decoding never runs on it.
+    background_playbacks: RefCell<HashMap<BackgroundKey, Arc<BackgroundPlayback>>>,
+    /// Which of those the current view showed, so the others go when the
+    /// view ends.
+    background_shown: RefCell<HashSet<BackgroundKey>>,
     /// Copies of pictures at the sizes messages show them at.
     pub fitter: RefCell<Fitter>,
+    /// The application icon previews drawn in the window, by the choice
+    /// and pixel size they show: one handle each, so a view doesn't make
+    /// them again at every frame's size.
+    application_icons: RefCell<Vec<(IconChoice, u32, Handle)>>,
     /// Whether each picture shown in a box is opaque all over, looked at
     /// once: one that is hides the box's ground, which isn't drawn then.
     opaque: RefCell<Converted<bool>>,
@@ -239,10 +271,51 @@ impl Pictures {
             marks: Default::default(),
             emoji: Default::default(),
             players: Players::default(),
+            background_image: Default::default(),
             background_video: Default::default(),
+            background_video_request: Default::default(),
+            background_video_failed: Default::default(),
+            background_fitted: Default::default(),
+            background_playbacks: Default::default(),
+            background_shown: Default::default(),
             fitter: RefCell::new(fitter),
+            application_icons: Default::default(),
             opaque: Default::default(),
         }
+    }
+
+    /// The chosen application icon's artwork at 256 px, as an image
+    /// handle, made once for `choice` and kept so repeated views reuse the
+    /// one handle. None when the choice can't be shown (a missing custom
+    /// icon, or no desktop).
+    pub fn application_icon(&self, choice: &IconChoice) -> Option<Handle> {
+        self.application_icon_at(choice, 256)
+    }
+
+    /// The chosen application icon's artwork at `px` pixels across, as an
+    /// image handle, made once per `(choice, px)` and kept so repeated
+    /// views reuse the one handle. None when the choice can't be shown (a
+    /// missing custom icon, or no desktop); failures aren't cached.
+    pub fn application_icon_at(&self, choice: &IconChoice, px: u32) -> Option<Handle> {
+        if let Some((_, _, handle)) = self
+            .application_icons
+            .borrow()
+            .iter()
+            .find(|(at, at_px, _)| at == choice && *at_px == px)
+        {
+            return Some(handle.clone());
+        }
+        let (pixels, width, height) = desktop::desktop().icon_preview(
+            std::path::Path::new(""),
+            IconTarget::Application,
+            choice,
+            px,
+        )?;
+        let handle = Handle::from_rgba(width, height, bytes::Bytes::from(pixels));
+        self.application_icons
+            .borrow_mut()
+            .push((choice.clone(), px, handle.clone()));
+        Some(handle)
     }
 
     /// Whether `picture` is opaque all over.
@@ -262,13 +335,22 @@ impl Pictures {
     /// didn't show go, whatever the view returned.
     pub fn view(&self) -> Viewing<'_> {
         self.players.begin();
+        // The shown set is per view: the previous view's background workers
+        // go at the end of this one if this view doesn't show them.
+        self.background_shown.borrow_mut().clear();
         self.fitter.borrow_mut().begin();
         Viewing(self)
     }
 
-    /// The background video at `source`, decoded at `width` by `height`
-    /// pixels and kept while they and `loops` stay the same. None when it
+    /// The background video at `source`, decoded (with the bounded
+    /// background preparation) at `width` by `height` pixels and kept for
+    /// its source however the window is later resized, so a prepared clip is
+    /// a cache hit regardless of small window-size differences. None when it
     /// can't be decoded.
+    ///
+    /// The view uses [`Self::cached_background_video`] instead, which never
+    /// decodes on the UI thread.
+    #[allow(dead_code, reason = "direct callers and tests decode a prepared clip")]
     pub fn background_video(
         &self,
         source: &str,
@@ -276,37 +358,347 @@ impl Pictures {
         height: u32,
         loops: bool,
     ) -> Option<Arc<Picture>> {
+        if width == 0 || height == 0 {
+            return None;
+        }
         let mut cache = self.background_video.borrow_mut();
         if let Some(entry) = cache.as_ref()
             && entry.source == source
-            && entry.width == width
-            && entry.height == height
             && entry.loops == loops
         {
             return entry.picture.clone();
         }
-        let picture =
-            dislarp_core::chat::decode_picture_at(std::path::Path::new(source), width, height).map(
-                |mut picture| {
-                    if let Some(animation) = picture.animation.as_mut() {
-                        animation.plays = if loops { 0 } else { 1 };
-                    }
-                    Arc::new(picture)
-                },
-            );
+        let picture = decode_background_video(source, width, height, loops);
         *cache = Some(BackgroundVideoPicture {
             source: source.to_owned(),
-            width,
-            height,
             loops,
             picture: picture.clone(),
         });
+        {
+            let mut request = self.background_video_request.borrow_mut();
+            if request
+                .as_ref()
+                .is_some_and(|(at_source, at_loops)| at_source == source && *at_loops == loops)
+            {
+                *request = None;
+            }
+        }
         picture
+    }
+
+    /// The prepared background video for `source`, if any is cached. This
+    /// never decodes: a cache miss (startup, resize or a bad file) returns
+    /// `None` and [`Self::request_background_video_prepare`] has the window
+    /// prepare it off the UI thread. A cached picture is reused for small
+    /// size changes, and while a changed `loops` value is re-prepared it is
+    /// still shown rather than flashing away.
+    pub fn cached_background_video(&self, source: &str, loops: bool) -> Option<Arc<Picture>> {
+        let cache = self.background_video.borrow();
+        let entry = cache.as_ref()?;
+        if entry.source != source {
+            return None;
+        }
+        let _ = loops;
+        entry.picture.clone()
+    }
+
+    /// Asks for the background video `source` at the window's `width` by
+    /// `height` pixels to be prepared when no cached entry matches `loops`.
+    /// Returns the capped pixel size to decode at when a new preparation is
+    /// needed (and records it in flight); `None` when it is already cached,
+    /// already being prepared, or a previous attempt failed (a bad file is
+    /// not retried every settle).
+    pub fn request_background_video_prepare(
+        &self,
+        source: &str,
+        loops: bool,
+        width: u32,
+        height: u32,
+    ) -> Option<(u32, u32)> {
+        {
+            let cache = self.background_video.borrow();
+            if let Some(entry) = cache.as_ref()
+                && entry.source == source
+                && entry.loops == loops
+                && entry.picture.is_some()
+            {
+                return None;
+            }
+        }
+        {
+            let request = self.background_video_request.borrow();
+            if let Some((at_source, at_loops)) = request.as_ref()
+                && at_source == source
+                && *at_loops == loops
+            {
+                return None;
+            }
+        }
+        if self
+            .background_video_failed
+            .borrow()
+            .as_ref()
+            .is_some_and(|(at_source, at_loops)| at_source == source && *at_loops == loops)
+        {
+            return None;
+        }
+        let size = dislarp_core::background_video::prepare_size(width, height);
+        *self.background_video_request.borrow_mut() = Some((source.to_owned(), loops));
+        Some(size)
+    }
+
+    /// Stores the background image decoded ahead of the view, for `source`.
+    /// The prepared picture is reused for any window size, so a preparation
+    /// at slightly different pixels from the view's is still a cache hit.
+    /// None when it didn't decode.
+    pub fn store_background_image(
+        &self,
+        source: &str,
+        _width: u32,
+        _height: u32,
+        picture: Option<Arc<Picture>>,
+    ) {
+        *self.background_image.borrow_mut() = Some(BackgroundImagePicture {
+            source: source.to_owned(),
+            picture,
+            fitted: None,
+        });
+    }
+
+    /// The background image at `source`, decoded once for the window and
+    /// fitted to `width` by `height` pixels in `fit` mode. A cached picture
+    /// is re-fitted rather than decoded again when the window resizes.
+    pub fn background_image(
+        &self,
+        source: &str,
+        width: u32,
+        height: u32,
+        fit: BackgroundFit,
+        media: MediaLook,
+    ) -> Option<Handle> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let mut cache = self.background_image.borrow_mut();
+        let stale = cache.as_ref().is_none_or(|entry| entry.source != source);
+        if stale {
+            let picture =
+                dislarp_core::chat::decode_picture_at(std::path::Path::new(source), width, height)
+                    .map(Arc::new);
+            *cache = Some(BackgroundImagePicture {
+                source: source.to_owned(),
+                picture,
+                fitted: None,
+            });
+        }
+        let entry = cache.as_mut()?;
+        if let Some((at_width, at_height, at_fit, at_media, handle)) = &entry.fitted
+            && *at_width == width
+            && *at_height == height
+            && *at_fit == fit
+            && *at_media == media
+        {
+            return Some(handle.clone());
+        }
+        let picture = entry.picture.as_ref()?;
+        let handle = fitted_background(picture, width, height, fit, media)?;
+        entry.fitted = Some((width, height, fit, media, handle.clone()));
+        Some(handle)
+    }
+
+    /// Lets go of the background image's decoded picture.
+    pub fn clear_background_image(&self) {
+        *self.background_image.borrow_mut() = None;
+    }
+
+    /// Stores the background video prepared ahead of the view, for `source`
+    /// at the window's `width` by `height` pixels.
+    pub fn store_background_video(
+        &self,
+        source: &str,
+        _width: u32,
+        _height: u32,
+        loops: bool,
+        picture: Option<Arc<Picture>>,
+    ) {
+        *self.background_video.borrow_mut() = Some(BackgroundVideoPicture {
+            source: source.to_owned(),
+            loops,
+            picture: picture.clone(),
+        });
+        if picture.is_some() {
+            *self.background_video_failed.borrow_mut() = None;
+        } else {
+            // A broken source is remembered so a settle can't spin a decoder
+            // on it every frame; a new choice or enable forgets it.
+            *self.background_video_failed.borrow_mut() = Some((source.to_owned(), loops));
+        }
+        let mut request = self.background_video_request.borrow_mut();
+        if request
+            .as_ref()
+            .is_some_and(|(at_source, at_loops)| at_source == source && *at_loops == loops)
+        {
+            *request = None;
+        }
     }
 
     /// Lets go of the background video's decoded picture.
     pub fn clear_background_video(&self) {
         *self.background_video.borrow_mut() = None;
+        *self.background_video_request.borrow_mut() = None;
+        *self.background_video_failed.borrow_mut() = None;
+    }
+
+    /// Forgets a failed preparation, so re-enabling or re-choosing the same
+    /// file can try again. A new choice forgets it too.
+    pub fn clear_background_video_failure(&self) {
+        *self.background_video_failed.borrow_mut() = None;
+    }
+
+    fn background_key(
+        &self,
+        source: &str,
+        picture: &Arc<Picture>,
+        display: (u32, u32),
+        fit: BackgroundFit,
+    ) -> BackgroundKey {
+        BackgroundKey {
+            source: source.to_owned(),
+            picture: Arc::as_ptr(picture) as usize,
+            prepared: (picture.width, picture.height),
+            display,
+            fit,
+        }
+    }
+
+    /// Starts (or reuses) the off-thread decoder for `picture` and returns a
+    /// widget showing its newest frame, with `still` until the first one
+    /// arrives. None when `picture` has no animation to play.
+    pub fn background_video_widget(
+        &self,
+        source: &str,
+        picture: &Arc<Picture>,
+        display: (u32, u32),
+        fit: BackgroundFit,
+        media: MediaLook,
+        still: Option<Handle>,
+        size: Size,
+        opacity: f32,
+    ) -> Option<BackgroundVideo> {
+        let animation = picture.animation.as_ref()?;
+        let key = self.background_key(source, picture, display, fit);
+        let playback = {
+            let mut playbacks = self.background_playbacks.borrow_mut();
+            let reusable = playbacks
+                .get(&key)
+                .filter(|playback| {
+                    playback.media == media
+                        && playback.delays == animation.delays
+                        && playback.plays == animation.plays
+                })
+                .cloned();
+            match reusable {
+                Some(playback) => playback,
+                None => {
+                    if let Some(old) = playbacks.remove(&key) {
+                        old.stop();
+                    }
+                    let playback = BackgroundPlayback::new(
+                        source,
+                        (picture.width, picture.height),
+                        animation.delays.clone(),
+                        animation.plays,
+                        display,
+                        fit,
+                        media,
+                    );
+                    playbacks.insert(key.clone(), playback.clone());
+                    playback
+                }
+            }
+        };
+        self.background_shown.borrow_mut().insert(key);
+        Some(BackgroundVideo::new(
+            playback,
+            still,
+            size,
+            Rectangle::with_size(size),
+            opacity,
+        ))
+    }
+
+    /// Stops `picture`'s decoder, for when the video is paused (unfocused,
+    /// minimized or reduced motion) and the window draws its still instead.
+    pub fn stop_background_video(
+        &self,
+        source: &str,
+        picture: &Arc<Picture>,
+        display: (u32, u32),
+        fit: BackgroundFit,
+        _media: MediaLook,
+    ) {
+        let key = self.background_key(source, picture, display, fit);
+        if let Some(playback) = self.background_playbacks.borrow_mut().remove(&key) {
+            playback.stop();
+        }
+        self.background_shown.borrow_mut().remove(&key);
+    }
+
+    #[cfg(test)]
+    pub fn background_playback(
+        &self,
+        source: &str,
+        picture: &Arc<Picture>,
+        display: (u32, u32),
+        fit: BackgroundFit,
+        _media: MediaLook,
+    ) -> Option<Arc<BackgroundPlayback>> {
+        let key = self.background_key(source, picture, display, fit);
+        self.background_playbacks.borrow().get(&key).cloned()
+    }
+
+    /// Lets go of every background decoder the current view isn't showing.
+    fn prune_background(&self) {
+        let shown = self.background_shown.borrow().clone();
+        let mut playbacks = self.background_playbacks.borrow_mut();
+        let stale: Vec<BackgroundKey> = playbacks
+            .keys()
+            .filter(|key| !shown.contains(*key))
+            .cloned()
+            .collect();
+        for key in stale {
+            if let Some(playback) = playbacks.get(&key) {
+                playback.stop();
+            }
+            playbacks.remove(&key);
+        }
+        self.background_shown.borrow_mut().clear();
+    }
+
+    /// `picture` fitted to the window's `width` by `height` pixels in `fit`
+    /// mode, made once.
+    pub fn fit_background(
+        &self,
+        picture: &Arc<Picture>,
+        width: u32,
+        height: u32,
+        fit: BackgroundFit,
+        media: MediaLook,
+    ) -> Option<Handle> {
+        if picture.width == 0 || picture.height == 0 || width == 0 || height == 0 {
+            return None;
+        }
+        Some(
+            self.background_fitted
+                .borrow_mut()
+                .entry((width, height, fit))
+                .or_default()
+                .get(picture, |picture| {
+                    let pixels = themed_native(picture, media);
+                    let out = fit_pixels(picture, &pixels, width, height, fit);
+                    Handle::from_rgba(width, height, out)
+                }),
+        )
     }
 
     /// `picture` playing in the view being built, drawn at `at` within a
@@ -335,6 +727,10 @@ impl Pictures {
             converted.prune(0);
             !converted.is_empty()
         });
+        self.background_fitted.borrow_mut().retain(|_, converted| {
+            converted.prune(0);
+            !converted.is_empty()
+        });
     }
 
     /// The window went: every picture made for it goes.
@@ -347,15 +743,29 @@ impl Pictures {
         self.marks.borrow_mut().clear();
         self.emoji.borrow_mut().clear();
         self.players.clear();
+        self.clear_background_image();
         self.clear_background_video();
+        for playback in self.background_playbacks.borrow().values() {
+            playback.stop();
+        }
+        self.background_playbacks.borrow_mut().clear();
+        self.background_shown.borrow_mut().clear();
+        self.background_fitted.borrow_mut().clear();
         self.fitter.borrow_mut().forget();
+        self.application_icons.borrow_mut().clear();
     }
 
     /// Whether nothing is kept: no image, copy, mark or player.
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.previews.borrow().is_empty()
+            && self.background_image.borrow().is_none()
             && self.background_video.borrow().is_none()
+            && self.background_video_request.borrow().is_none()
+            && self.background_video_failed.borrow().is_none()
+            && self.background_playbacks.borrow().is_empty()
+            && self.background_shown.borrow().is_empty()
+            && self.background_fitted.borrow().is_empty()
             && self.opaque.borrow().is_empty()
             && self.scaled.borrow().is_empty()
             && self.group_backs.borrow().is_empty()
@@ -364,6 +774,7 @@ impl Pictures {
             && self.emoji.borrow().is_empty()
             && self.players.is_empty()
             && self.fitter.borrow().is_empty()
+            && self.application_icons.borrow().is_empty()
     }
 }
 
@@ -375,16 +786,179 @@ impl Drop for Viewing<'_> {
         let pictures = self.0;
         pictures.fitter.borrow_mut().end();
         pictures.players.end();
+        pictures.prune_background();
     }
 }
 
-/// The background video's decoded picture, and what it was decoded for.
+/// How a background picture is fitted to the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BackgroundFit {
+    Cover,
+    Contain,
+    Stretch,
+    Tile,
+    Center,
+}
+
+impl From<dislarp_core::background_image::BackgroundImageFit> for BackgroundFit {
+    fn from(fit: dislarp_core::background_image::BackgroundImageFit) -> Self {
+        use dislarp_core::background_image::BackgroundImageFit as Fit;
+        match fit {
+            Fit::Cover => Self::Cover,
+            Fit::Contain => Self::Contain,
+            Fit::Stretch => Self::Stretch,
+            Fit::Tile => Self::Tile,
+            Fit::Center => Self::Center,
+        }
+    }
+}
+
+impl From<dislarp_core::background_video::BackgroundVideoFit> for BackgroundFit {
+    fn from(fit: dislarp_core::background_video::BackgroundVideoFit) -> Self {
+        use dislarp_core::background_video::BackgroundVideoFit as Fit;
+        match fit {
+            Fit::Cover => Self::Cover,
+            Fit::Contain => Self::Contain,
+            Fit::Stretch => Self::Stretch,
+        }
+    }
+}
+
+/// The background image's decoded picture, and what it was fitted for.
+struct BackgroundImagePicture {
+    source: String,
+    picture: Option<Arc<Picture>>,
+    fitted: Option<(u32, u32, BackgroundFit, MediaLook, Handle)>,
+}
+
+/// The background video's decoded picture, and what it was prepared for.
 struct BackgroundVideoPicture {
     source: String,
+    loops: bool,
+    picture: Option<Arc<Picture>>,
+}
+
+/// Decodes a background video with the bounded background preparation and
+/// applies its looping setting.
+#[allow(dead_code, reason = "used by Pictures::background_video and tests")]
+fn decode_background_video(
+    source: &str,
     width: u32,
     height: u32,
     loops: bool,
-    picture: Option<Arc<Picture>>,
+) -> Option<Arc<Picture>> {
+    let (width, height) = dislarp_core::background_video::prepare_size(width, height);
+    dislarp_core::video::decode_background_at(std::path::Path::new(source), width, height).map(
+        |mut picture| {
+            if let Some(animation) = picture.animation.as_mut() {
+                animation.plays = if loops { 0 } else { 1 };
+            }
+            Arc::new(picture)
+        },
+    )
+}
+
+/// `picture` fitted to the window's `width` by `height` pixels in `fit` mode.
+fn fitted_background(
+    picture: &Picture,
+    width: u32,
+    height: u32,
+    fit: BackgroundFit,
+    media: MediaLook,
+) -> Option<Handle> {
+    if picture.width == 0 || picture.height == 0 || width == 0 || height == 0 {
+        return None;
+    }
+    let pixels = themed_native(picture, media);
+    let out = fit_pixels(picture, &pixels, width, height, fit);
+    Some(Handle::from_rgba(width, height, out))
+}
+
+fn fit_pixels(
+    picture: &Picture,
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    fit: BackgroundFit,
+) -> Vec<u8> {
+    fit_pixels_slice(
+        pixels,
+        (picture.width, picture.height),
+        (width, height),
+        fit,
+    )
+}
+
+/// `pixels` (already the source size) fitted to `to` in `fit` mode, with the
+/// theme's media look applied. The background worker calls this off the UI
+/// thread so a frame can be fitted without the window blocking.
+pub(crate) fn fitted_pixels(
+    pixels: &[u8],
+    from: (u32, u32),
+    to: (u32, u32),
+    fit: BackgroundFit,
+    media: MediaLook,
+) -> Vec<u8> {
+    let pixels = themed_native_pixels(pixels, from.0, from.1, media);
+    fit_pixels_slice(&pixels, from, to, fit)
+}
+
+fn fit_pixels_slice(
+    pixels: &[u8],
+    from: (u32, u32),
+    to: (u32, u32),
+    fit: BackgroundFit,
+) -> Vec<u8> {
+    match fit {
+        BackgroundFit::Cover => fitted(pixels, from, to, true),
+        BackgroundFit::Contain => fitted(pixels, from, to, false),
+        BackgroundFit::Stretch => paint::stretched(pixels, from, to),
+        BackgroundFit::Tile => tiled(pixels, from, to),
+        BackgroundFit::Center => centered(pixels, from, to),
+    }
+}
+
+fn tiled(source: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    let ((sw, sh), (w, h)) = (from, to);
+    let (sw, sh) = (sw.max(1), sh.max(1));
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        let sy = y % sh;
+        for x in 0..w {
+            let sx = x % sw;
+            let s = ((sy * sw + sx) * 4) as usize;
+            let d = ((y * w + x) * 4) as usize;
+            if s + 4 <= source.len() {
+                out[d..d + 4].copy_from_slice(&source[s..s + 4]);
+            }
+        }
+    }
+    out
+}
+
+fn centered(source: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+    let ((sw, sh), (w, h)) = (from, to);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let ox = (w as i64 - sw as i64) / 2;
+    let oy = (h as i64 - sh as i64) / 2;
+    for sy in 0..sh {
+        let dy = oy + sy as i64;
+        if dy < 0 || dy >= h as i64 {
+            continue;
+        }
+        for sx in 0..sw {
+            let dx = ox + sx as i64;
+            if dx < 0 || dx >= w as i64 {
+                continue;
+            }
+            let s = ((sy * sw + sx) * 4) as usize;
+            let d = ((dy as u32 * w + dx as u32) * 4) as usize;
+            if s + 4 <= source.len() {
+                out[d..d + 4].copy_from_slice(&source[s..s + 4]);
+            }
+        }
+    }
+    out
 }
 
 /// Plays a moving picture: frames decoded one at a time as they fall due,
@@ -1541,7 +2115,7 @@ mod tests {
 
     use dislarp_core::themes::content::{Dither, Media};
 
-    use super::{MediaLook, NativePixels, Player, apply_media};
+    use super::{IconChoice, MediaLook, NativePixels, Player, apply_media};
 
     #[test]
     fn native_pixels_leave_as_straight_rgba() {
@@ -1676,6 +2250,10 @@ mod tests {
             .background_video(path, 320, 180, true)
             .expect("the video is cached");
         assert!(Arc::ptr_eq(&first, &second), "decoded once");
+        let resized = pictures
+            .background_video(path, 324, 183, true)
+            .expect("a small size change still hits the cache");
+        assert!(Arc::ptr_eq(&first, &resized), "no re-decode on resize");
         assert_eq!(
             first.animation.as_ref().map(|animation| animation.plays),
             Some(0),
@@ -1696,6 +2274,262 @@ mod tests {
                 .background_video("missing.mp4", 320, 180, true)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn prepared_background_video_hits_cache_regardless_of_size() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gif-h264.mp4"
+        );
+        let prepared = Arc::new(
+            dislarp_core::video::decode_background_at(std::path::Path::new(path), 320, 180)
+                .expect("the video prepares"),
+        );
+        pictures.store_background_video(path, 320, 180, true, Some(prepared.clone()));
+        let cached = pictures
+            .cached_background_video(path, true)
+            .expect("the prepared video is cached");
+        assert!(Arc::ptr_eq(&cached, &prepared));
+        let resized = pictures
+            .background_video(path, 640, 360, true)
+            .expect("a different window size reuses the prepared picture");
+        assert!(Arc::ptr_eq(&resized, &prepared), "no decode for a resize");
+        assert!(
+            pictures
+                .request_background_video_prepare(path, true, 800, 600)
+                .is_none(),
+            "nothing to prepare while cached"
+        );
+    }
+
+    #[test]
+    fn background_video_cache_never_decodes_on_a_miss_and_dedupes_preparation() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        assert!(
+            pictures
+                .cached_background_video("missing.mp4", true)
+                .is_none()
+        );
+        assert!(pictures.is_empty(), "a cache-only lookup stores nothing");
+
+        let (width, height) = pictures
+            .request_background_video_prepare("missing.mp4", true, 3840, 2160)
+            .expect("a new source is requested");
+        assert_eq!((width, height), (1920, 1080), "preparation size capped");
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", true, 3840, 2160)
+                .is_none(),
+            "duplicate requests while in flight are ignored"
+        );
+        pictures.store_background_video("missing.mp4", width, height, true, None);
+        assert!(
+            pictures
+                .cached_background_video("missing.mp4", true)
+                .is_none()
+        );
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", true, 3840, 2160)
+                .is_none(),
+            "a failed file is not retried every settle"
+        );
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", false, 3840, 2160)
+                .is_some(),
+            "changing Loop prepares again"
+        );
+        pictures.clear_background_video();
+        assert!(pictures.is_empty());
+    }
+
+    #[test]
+    fn a_failed_background_can_be_retried_after_the_failure_is_forgotten() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", true, 800, 600)
+                .is_some()
+        );
+        pictures.store_background_video("missing.mp4", 320, 180, true, None);
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", true, 800, 600)
+                .is_none(),
+            "a broken file is not retried every settle"
+        );
+        // Re-enabling or re-choosing the same file asks again.
+        pictures.clear_background_video_failure();
+        assert!(
+            pictures
+                .request_background_video_prepare("missing.mp4", true, 800, 600)
+                .is_some(),
+            "a deliberate retry is allowed"
+        );
+        // A success clears the failure for good.
+        let prepared = std::sync::Arc::new(
+            dislarp_core::video::decode_background_at(
+                std::path::Path::new(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../testing/fixtures/gif-h264.mp4"
+                )),
+                320,
+                180,
+            )
+            .expect("the fixture prepares"),
+        );
+        pictures.store_background_video(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../testing/fixtures/gif-h264.mp4"
+            ),
+            320,
+            180,
+            true,
+            Some(prepared),
+        );
+        assert!(pictures.background_video_failed.borrow().is_none());
+    }
+
+    #[test]
+    fn background_video_widget_decodes_off_thread_and_stops() {
+        use super::{BackgroundFit, MediaLook};
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gif-h264.mp4"
+        );
+        let prepared = Arc::new(
+            dislarp_core::video::decode_background_at(std::path::Path::new(path), 64, 36)
+                .expect("the fixture prepares"),
+        );
+        let still = pictures.fit_background(
+            &prepared,
+            64,
+            36,
+            BackgroundFit::Cover,
+            MediaLook::default(),
+        );
+        let started = std::time::Instant::now();
+        let widget = pictures
+            .background_video_widget(
+                path,
+                &prepared,
+                (64, 36),
+                BackgroundFit::Cover,
+                MediaLook::default(),
+                still,
+                iced::Size::new(64.0, 36.0),
+                1.0,
+            )
+            .expect("a background widget");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "starting the worker didn't decode on the UI thread: {:?}",
+            started.elapsed()
+        );
+        let playback = pictures
+            .background_playback(
+                path,
+                &prepared,
+                (64, 36),
+                BackgroundFit::Cover,
+                MediaLook::default(),
+            )
+            .expect("the worker is registered");
+        let mut frames = 0;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while frames < 3 && std::time::Instant::now() < deadline {
+            if playback.poll() && playback.frame().is_some() {
+                frames += 1;
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        assert_eq!(frames, 3, "the widget's worker produced frames");
+        drop(widget);
+        pictures.stop_background_video(
+            path,
+            &prepared,
+            (64, 36),
+            BackgroundFit::Cover,
+            MediaLook::default(),
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !playback.is_finished() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            playback.is_finished(),
+            "stopping the widget's playback ends the worker"
+        );
+    }
+
+    #[test]
+    fn background_image_cache_hits_across_sizes_and_ignores_zero_sizes() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        let gif = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testing/fixtures/gifs/hello.gif"
+        );
+        let picture = Arc::new(
+            dislarp_core::chat::decode_picture_at(std::path::Path::new(gif), 64, 64)
+                .expect("decoded"),
+        );
+        // The prepared picture is used without reading the path, and a
+        // different window size refits it rather than decoding again.
+        let source = "/prepared/background-not-on-disk.png";
+        pictures.store_background_image(source, 320, 180, Some(picture));
+        assert!(
+            pictures
+                .background_image(
+                    source,
+                    320,
+                    180,
+                    super::BackgroundFit::Cover,
+                    MediaLook::default()
+                )
+                .is_some()
+        );
+        assert!(
+            pictures
+                .background_image(
+                    source,
+                    800,
+                    450,
+                    super::BackgroundFit::Contain,
+                    MediaLook::default()
+                )
+                .is_some(),
+            "resized window reuses the prepared picture"
+        );
+        assert!(
+            pictures
+                .background_image(
+                    source,
+                    0,
+                    450,
+                    super::BackgroundFit::Cover,
+                    MediaLook::default()
+                )
+                .is_none(),
+            "a zero-sized window never panics"
+        );
+        pictures.clear_background_image();
+        assert!(pictures.is_empty());
+    }
+
+    #[test]
+    fn an_unavailable_application_icon_is_not_cached() {
+        let pictures = super::Pictures::new(super::Fitter::new().0);
+        let choice = IconChoice::Default;
+        assert!(pictures.application_icon_at(&choice, 40).is_none());
+        assert!(pictures.application_icon_at(&choice, 96).is_none());
+        assert!(pictures.application_icon(&choice).is_none());
+        assert!(pictures.is_empty(), "failed previews leave the cache empty");
     }
 
     #[test]

@@ -110,6 +110,7 @@ mod live;
 pub mod motion;
 mod picture;
 mod pointer;
+pub mod reveal;
 mod rows;
 mod select;
 mod settle;
@@ -131,6 +132,8 @@ pub use self::{
     settle::*,
     smooth::*,
 };
+
+pub use self::reveal::{Easing, Origin, Pose, RevealSpec, reveal, reveal_gone};
 
 // ---------------------------------------------------------------------------
 // One child, wrapped

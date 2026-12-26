@@ -13,7 +13,7 @@ use iced::Task;
 
 use crate::{
     app::{App, Message},
-    desktop::{self, ABOUT, UpdateChoices, UpdateStatus, UpdatesShown},
+    desktop::{self, ABOUT, Offered, UpdateChoices, UpdateStatus, UpdatesShown},
     layout::Layout,
     settings::Section,
 };
@@ -34,11 +34,11 @@ pub enum Event {
     View,
 }
 
-/// Whether a build with this channel looks for updates. Only a development
-/// build does; a release build is told so, as its releases are for another
-/// version.
-pub fn update_checks_allowed_for(channel: &str) -> bool {
-    channel == "Development build"
+/// Whether a build with this channel looks for updates. Every release
+/// channel may look; development builds find nothing to install because
+/// `decide()` reports them as `Outcome::FromSource`.
+pub fn update_checks_allowed_for(_channel: &str) -> bool {
+    true
 }
 
 /// Whether this build looks for updates.
@@ -81,8 +81,30 @@ pub fn look_for_updates(app: &mut App, announce: bool) {
     updates.look();
 }
 
-/// The look or the update went further: a release to tell of, or an
-/// update ready to finish.
+/// Whether an offered update should install without being asked. The
+/// setting must be on, nothing else may be installing, the offer must be
+/// available and installable and not skipped, and the same tag mustn't
+/// already have been tried in this run so a failure doesn't loop.
+pub fn should_install_automatically(
+    install_automatically: bool,
+    shown: &UpdatesShown,
+    offered: Option<&Offered>,
+    tried: Option<&str>,
+    installing: bool,
+) -> bool {
+    let Some(offered) = offered else {
+        return false;
+    };
+    install_automatically
+        && !installing
+        && shown.status == UpdateStatus::Available
+        && shown.can_install
+        && !offered.skipped
+        && tried != Some(offered.tag.as_str())
+}
+
+/// The look or the update went further: a release to tell of, an automatic
+/// install, or an update ready to finish.
 pub fn updates_heard(app: &mut App) -> Task<Message> {
     let Some(updates) = desktop::desktop().updates() else {
         return Task::none();
@@ -93,9 +115,24 @@ pub fn updates_heard(app: &mut App) -> Task<Message> {
         return app.quit();
     }
     let choices = update_choices(app);
-    if app.announce_updates && updates.shown(&choices).status != UpdateStatus::Checking {
+    let shown = updates.shown(&choices);
+    let offered = updates.offered(&choices);
+    if should_install_automatically(
+        app.layout.prefs.install_updates_automatically,
+        &shown,
+        offered.as_ref(),
+        app.auto_update_attempted.as_deref(),
+        updates.installing(),
+    ) {
+        if let Some(offered) = offered {
+            app.auto_update_attempted = Some(offered.tag);
+        }
+        updates.install(&choices);
+        return Task::none();
+    }
+    if app.announce_updates && shown.status != UpdateStatus::Checking {
         app.announce_updates = false;
-        announce_update(app, updates.offered(&choices));
+        announce_update(app, offered);
     }
     Task::none()
 }
@@ -183,24 +220,98 @@ mod tests {
 
     #[test]
     fn an_unasked_for_look_needs_both_the_setting_and_a_build_that_may_look() {
-        assert!(should_look_for_updates(true, "Development build"));
-        assert!(!should_look_for_updates(false, "Development build"));
-        for channel in ["Stable", "Nightly", "Pre-release"] {
+        for channel in ["Development build", "Stable", "Nightly", "Pre-release"] {
+            assert!(should_look_for_updates(true, channel), "{channel} may look");
             assert!(
-                !should_look_for_updates(true, channel),
-                "{channel} must not look even with the setting on"
+                !should_look_for_updates(false, channel),
+                "{channel} must not look with the setting off"
             );
         }
     }
 
     #[test]
-    fn update_checks_are_allowed_only_for_a_development_build() {
-        for channel in ["Stable", "Nightly", "Pre-release"] {
+    fn update_checks_are_allowed_for_every_channel() {
+        for channel in ["Development build", "Stable", "Nightly", "Pre-release"] {
             assert!(
-                !update_checks_allowed_for(channel),
-                "{channel} is a release build"
+                update_checks_allowed_for(channel),
+                "{channel} must be allowed to look"
             );
         }
-        assert!(update_checks_allowed_for("Development build"));
+    }
+
+    fn shown(status: UpdateStatus, can_install: bool) -> UpdatesShown {
+        UpdatesShown {
+            status,
+            can_install,
+            ..UpdatesShown::default()
+        }
+    }
+
+    fn offered(tag: &str, skipped: bool) -> Offered {
+        Offered {
+            tag: tag.into(),
+            page: String::new(),
+            skipped,
+        }
+    }
+
+    #[test]
+    fn automatic_install_needs_its_setting_and_a_fresh_installable_offer() {
+        let available = shown(UpdateStatus::Available, true);
+        let release = offered("v0.5.0", false);
+        assert!(!should_install_automatically(
+            false,
+            &available,
+            Some(&release),
+            None,
+            false
+        ));
+        let skipped = offered("v0.5.0", true);
+        assert!(!should_install_automatically(
+            true,
+            &available,
+            Some(&skipped),
+            None,
+            false
+        ));
+        let cannot_install = shown(UpdateStatus::Available, false);
+        assert!(!should_install_automatically(
+            true,
+            &cannot_install,
+            Some(&release),
+            None,
+            false
+        ));
+        assert!(!should_install_automatically(
+            true,
+            &available,
+            Some(&release),
+            Some("v0.5.0"),
+            false
+        ));
+        assert!(should_install_automatically(
+            true,
+            &available,
+            Some(&release),
+            None,
+            false
+        ));
+        assert!(should_install_automatically(
+            true,
+            &available,
+            Some(&release),
+            Some("v0.4.0"),
+            false
+        ));
+        assert!(!should_install_automatically(
+            true,
+            &available,
+            Some(&release),
+            None,
+            true
+        ));
+        assert!(!should_install_automatically(
+            true, &available, None, None, false
+        ));
     }
 }
