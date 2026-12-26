@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — plugin rebuild and Wave A (2026-12-25)
+## 3.1.0-pre — plugin rebuild and Wave A (2026-12-27)
 
 ### Added
 

@@ -1,6 +1,6 @@
 [package]
 name = "dislarp"
-version = "3.0.1-pre"
+version = "3.1.0-pre"
 edition = "2024"
 rust-version = "1.100"
 publish = false
