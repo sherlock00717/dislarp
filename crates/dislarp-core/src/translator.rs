@@ -1,10 +1,11 @@
 //! Translator plugin: faithful BetterDiscord Translator v2.8.6 semantics.
 //!
 //! The default engine is Google's keyless `translate_a/single` endpoint, so
-//! translation works out of the box with no API key or endpoint setup. Keyless
-//! Google is the default; DeepSeek and OpenAI-compatible require the user's own
-//! API key, while Microsoft, DeepL, iTranslate, Yandex, Papago and Baidu use
-//! either the original's embedded credentials or their own fetched key.
+//! translation works out of the box with no API key or endpoint setup.
+//! Microsoft, DeepL, DeepSeek, OpenAI-compatible, Yandex, Papago and Baidu
+//! require credentials entered by the user in settings; no credentials are
+//! embedded in the source. iTranslate uses the user's key or fetches its own
+//! published key at runtime when no user key is set.
 //! `Settings::endpoint` is required for LibreTranslate and is the optional
 //! HTTPS override for OpenAI-compatible. The original's `$fr`/`$de`/`$es`/`$jp`
 //! outgoing prefixes, `!` exception prefixes, quote/spoiler original-message
@@ -13,10 +14,6 @@
 //! Nine of the original's engines are implemented: Google, Microsoft,
 //! DeepL (free and paid), DeepSeek, OpenAI-compatible, iTranslate, Yandex,
 //! Papago and Baidu, plus LibreTranslate as an advanced generic endpoint.
-//! Microsoft, DeepL, Yandex, Papago and Baidu ship the original's embedded
-//! public credentials, so they work without a key; DeepSeek and
-//! OpenAI-compatible need a user key (an empty one is a validation error);
-//! iTranslate falls back to the key published on its own website.
 //!
 //! Dislarp's explicit Translate action, `$xx` search prefix and per-channel
 //! incoming Auto remain compatible additions. [`translate`] checks settings
@@ -52,16 +49,12 @@ pub const MAX_AUTO_MESSAGES_PER_MINUTE: usize = 10;
 pub const MAX_AUTO_CHARS_PER_MINUTE: usize = 5000;
 /// Google's keyless translate endpoint (as used by BetterDiscord Translator).
 pub const GOOGLE_ENDPOINT: &str = "https://translate.googleapis.com/translate_a/single";
-/// Microsoft's translate endpoint; its fallback key is the original's public one.
+/// Microsoft's translate endpoint.
 pub const MICROSOFT_ENDPOINT: &str = "https://api.cognitive.microsofttranslator.com/translate";
-/// Microsoft's shared public key from the original plugin.
-pub const MICROSOFT_PUBLIC_KEY: &str = "1ea861033a56423f860fd6f5ff33e308";
 /// DeepL's free endpoint.
 pub const DEEPL_ENDPOINT: &str = "https://api-free.deepl.com/v2/translate";
 /// DeepL's paid (Pro) endpoint, chosen by `Settings::deepl_paid`.
 pub const DEEPL_PAID_ENDPOINT: &str = "https://api.deepl.com/v2/translate";
-/// DeepL's shared public key from the original plugin.
-pub const DEEPL_PUBLIC_KEY: &str = "75cc2f40-fdae-14cd-7242-6a384e2abb9c:fx";
 /// DeepSeek's chat-completions endpoint and model (the original's literals).
 pub const DEEPSEEK_ENDPOINT: &str = "https://api.deepseek.com/v1/chat/completions";
 pub const DEEPSEEK_MODEL: &str = "deepseek-v4-flash";
@@ -71,20 +64,14 @@ pub const OPENAI_COMPATIBLE_MODEL: &str = "gpt-3.5-turbo";
 /// iTranslate's JSON endpoint and the page that publishes its public key.
 pub const ITRANSLATE_ENDPOINT: &str = "https://web-api.itranslateapp.com/v3/texts/translate";
 pub const ITRANSLATE_KEY_SCRIPT: &str = "https://www.itranslate.com/js/webapp/main.js";
-/// Yandex's endpoint and shared public key from the original plugin.
+/// Yandex's endpoint.
 pub const YANDEX_ENDPOINT: &str = "https://translate.yandex.net/api/v1.5/tr/translate";
-pub const YANDEX_PUBLIC_KEY: &str =
-    "trnsl.1.1.20191206T223907Z.52bd512eca953a5b.1ec123ce4dcab3ae859f312d27cdc8609ab280de";
-/// Papago's endpoints and shared public credentials (`id secret`) from the
-/// original plugin.
+/// Papago's endpoints.
 pub const PAPAGO_ENDPOINT: &str = "https://openapi.naver.com/v1/papago/n2mt";
 pub const PAPAGO_DETECT_ENDPOINT: &str = "https://openapi.naver.com/v1/papago/detectLangs";
-pub const PAPAGO_PUBLIC_CREDENTIALS: &str = "kUNGxtAmTJQFbaFehdjk zC70k3VhpM";
-/// Baidu's endpoint and shared public credentials (`appid secret`) from the
-/// original plugin.
+/// Baidu's endpoint.
 pub const BAIDU_ENDPOINT: &str = "https://fanyi-api.baidu.com/api/trans/vip/translate";
-pub const BAIDU_PUBLIC_CREDENTIALS: &str = "20221009001380882 TOPnUKz8jJ32AZNOuUhX";
-/// Microsoft's default subscription region, and the key's fallback key.
+/// Microsoft's default subscription region.
 pub const MICROSOFT_DEFAULT_REGION: &str = "global";
 /// The separator the window uses between a message's body, reply quote and
 /// embed parts. It is translated part-by-part so a provider that cannot
@@ -552,7 +539,7 @@ pub enum Engine {
     #[default]
     #[serde(rename = "googleapi", alias = "google")]
     Google,
-    /// Microsoft Translator, with the original's public fallback key.
+    /// Microsoft Translator; needs a user API key.
     #[serde(rename = "microsoft")]
     Microsoft,
     /// DeepL free API, or the paid endpoint with `Settings::deepl_paid`.
@@ -569,13 +556,13 @@ pub enum Engine {
     /// iTranslate; uses the user's key or the key published by iTranslate.
     #[serde(rename = "itranslate")]
     ITranslate,
-    /// Yandex Translate, with the original's public fallback key.
+    /// Yandex Translate; needs a user API key.
     #[serde(rename = "yandex")]
     Yandex,
-    /// Naver Papago, with the original's public credentials.
+    /// Naver Papago; needs user API credentials (`id secret`).
     #[serde(rename = "papago")]
     Papago,
-    /// Baidu Translate, with the original's public credentials.
+    /// Baidu Translate; needs user API credentials (`appid secret`).
     #[serde(rename = "baidu")]
     Baidu,
     /// A LibreTranslate-compatible endpoint with an optional key.
@@ -660,12 +647,21 @@ impl Engine {
         matches!(self, Self::LibreTranslate)
     }
 
-    /// Whether a user API key is required. DeepSeek and OpenAI-compatible have
-    /// no public fallback key in the original, so an empty key is a validation
-    /// error. Every other engine has an embedded key or fetches its own
-    /// (iTranslate), so no key is mandatory for them.
+    /// Whether a user API key is required. These engines have no embedded
+    /// fallback credentials, so an empty key is a validation error. Google
+    /// needs no key, LibreTranslate's key is optional, and iTranslate fetches
+    /// its own published key when the user leaves the field empty.
     pub fn needs_key(self) -> bool {
-        matches!(self, Self::DeepSeek | Self::OpenAICompatible)
+        matches!(
+            self,
+            Self::Microsoft
+                | Self::DeepL
+                | Self::DeepSeek
+                | Self::OpenAICompatible
+                | Self::Yandex
+                | Self::Papago
+                | Self::Baidu
+        )
     }
 
     /// The label for this engine's endpoint field in settings. Only shown
@@ -682,10 +678,12 @@ impl Engine {
 
     /// The label for this engine's API key field in settings.
     pub fn key_label(self) -> &'static str {
-        if self.needs_key() {
-            "API key (required)"
-        } else {
-            "API key (optional override; a built-in key is used when empty)"
+        match self {
+            Self::Google => "API key (not needed)",
+            Self::Papago => "API credentials (required: id secret)",
+            Self::Baidu => "API credentials (required: appid secret)",
+            _ if self.needs_key() => "API key (required)",
+            _ => "API key (optional)",
         }
     }
 
@@ -693,18 +691,29 @@ impl Engine {
     pub fn key_note(self) -> &'static str {
         match self {
             Self::Google => "Google needs no key.",
+            Self::Microsoft => "Microsoft requires your own API key.",
+            Self::DeepL => "DeepL requires your own API key.",
             Self::DeepSeek => "DeepSeek requires your own API key.",
             Self::OpenAICompatible => "OpenAI-compatible requires your own API key.",
-            _ => "Uses the original's built-in credentials unless you enter a key.",
+            Self::ITranslate => "Uses your API key, or fetches iTranslate's published key.",
+            Self::Yandex => "Yandex requires your own API key.",
+            Self::Papago => "Papago requires your own API credentials (id secret).",
+            Self::Baidu => "Baidu requires your own API credentials (appid secret).",
+            Self::LibreTranslate => "API key is optional; depends on the server.",
         }
     }
 
     /// The validation error when a required key is missing, or `None` when
-    /// this engine has a built-in or fetched key.
+    /// this engine can work without a user key.
     pub fn missing_key_error(self) -> Option<&'static str> {
         match self {
+            Self::Microsoft => Some("Set a Microsoft API key first."),
+            Self::DeepL => Some("Set a DeepL API key first."),
             Self::DeepSeek => Some("Set a DeepSeek API key first."),
             Self::OpenAICompatible => Some("Set an OpenAI-compatible API key first."),
+            Self::Yandex => Some("Set a Yandex API key first."),
+            Self::Papago => Some("Set Papago API credentials first (id secret)."),
+            Self::Baidu => Some("Set Baidu API credentials first (appid secret)."),
             _ => None,
         }
     }
@@ -870,10 +879,9 @@ pub struct Settings {
     /// Optional HTTPS endpoint. It is the OpenAI-compatible override (empty
     /// means the OpenAI default) and the LibreTranslate address.
     pub endpoint: String,
-    /// Optional API key. Never required for Google, Microsoft, DeepL, iTranslate,
-    /// Yandex, Papago or Baidu, whose credentials ship with the original;
-    /// DeepSeek and OpenAI-compatible require one. For Papago and Baidu it
-    /// holds two space-separated credentials (`id secret`), as upstream.
+    /// Optional API key. Google needs none; Microsoft, DeepL, DeepSeek,
+    /// OpenAI-compatible and Yandex require one. For Papago and Baidu it
+    /// holds two space-separated credentials (`id secret` / `appid secret`).
     pub api_key: String,
     /// Microsoft's subscription region (`global` means the default).
     pub region: String,
@@ -1502,6 +1510,11 @@ pub fn validate(settings: &Settings) -> Result<(), String> {
     {
         return Err(error.to_string());
     }
+    if matches!(settings.engine, Engine::Papago | Engine::Baidu)
+        && settings.api_key.split_whitespace().count() < 2
+    {
+        return Err("Set two space-separated API credentials first (id secret).".to_string());
+    }
     if !is_supported_source(&settings.source_language) {
         return Err("Set a source language first (or auto).".to_string());
     }
@@ -1974,15 +1987,6 @@ enum Request {
     },
 }
 
-fn configured_key(settings: &Settings, fallback: &str) -> String {
-    let key = settings.api_key.trim();
-    if key.is_empty() {
-        fallback.to_string()
-    } else {
-        key.to_string()
-    }
-}
-
 /// The shared prompt body DeepSeek and OpenAI-compatible engines send.
 fn chat_completion_body(model: &str, settings: &Settings, text: &str) -> serde_json::Value {
     let source = resolve_source(&settings.source_language);
@@ -2015,13 +2019,7 @@ fn chat_completion_body(model: &str, settings: &Settings, text: &str) -> serde_j
 }
 
 fn papago_credentials(settings: &Settings) -> (String, String) {
-    let key = settings.api_key.trim();
-    let credentials = if key.is_empty() {
-        PAPAGO_PUBLIC_CREDENTIALS
-    } else {
-        key
-    };
-    let mut parts = credentials.split_whitespace();
+    let mut parts = settings.api_key.trim().split_whitespace();
     (
         parts.next().unwrap_or_default().to_string(),
         parts.next().unwrap_or_default().to_string(),
@@ -2029,13 +2027,7 @@ fn papago_credentials(settings: &Settings) -> (String, String) {
 }
 
 fn baidu_credentials(settings: &Settings) -> (String, String) {
-    let key = settings.api_key.trim();
-    let credentials = if key.is_empty() {
-        BAIDU_PUBLIC_CREDENTIALS.to_string()
-    } else {
-        key.to_string()
-    };
-    let mut parts = credentials.split_whitespace();
+    let mut parts = settings.api_key.trim().split_whitespace();
     let appid = parts.next().unwrap_or_default().to_string();
     // The original's MD5 uses an optional third token when the key has one;
     // with only appid/secret the secret signs the request.
@@ -2158,7 +2150,7 @@ fn build_request(settings: &Settings, text: &str) -> Result<Request, String> {
                 headers: vec![
                     (
                         "Ocp-Apim-Subscription-Key",
-                        configured_key(settings, MICROSOFT_PUBLIC_KEY),
+                        settings.api_key.trim().to_string(),
                     ),
                     ("Ocp-Apim-Subscription-Region", region.to_string()),
                 ],
@@ -2180,10 +2172,7 @@ fn build_request(settings: &Settings, text: &str) -> Result<Request, String> {
                 body: body.to_string(),
                 headers: vec![(
                     "Authorization",
-                    format!(
-                        "DeepL-Auth-Key {}",
-                        configured_key(settings, DEEPL_PUBLIC_KEY)
-                    ),
+                    format!("DeepL-Auth-Key {}", settings.api_key.trim()),
                 )],
             }
         }
@@ -2245,7 +2234,7 @@ fn build_request(settings: &Settings, text: &str) -> Result<Request, String> {
                 content_type: "application/x-www-form-urlencoded",
                 body: format!(
                     "key={}&text={}&lang={}&options=1",
-                    encode(&configured_key(settings, YANDEX_PUBLIC_KEY)),
+                    encode(settings.api_key.trim()),
                     encode(text),
                     encode(&lang)
                 ),
@@ -3555,6 +3544,7 @@ mod tests {
         });
         let settings = Settings {
             target_language: "de".into(),
+            api_key: "user-key".into(),
             backup_engine: Some(Engine::Microsoft),
             ..Settings::default()
         };
@@ -3732,14 +3722,14 @@ mod tests {
         assert_eq!(labels.len(), 10, "every engine has a distinct label");
         for (engine, needs_endpoint, needs_key) in [
             (Engine::Google, false, false),
-            (Engine::Microsoft, false, false),
-            (Engine::DeepL, false, false),
+            (Engine::Microsoft, false, true),
+            (Engine::DeepL, false, true),
             (Engine::DeepSeek, false, true),
             (Engine::OpenAICompatible, true, true),
             (Engine::ITranslate, false, false),
-            (Engine::Yandex, false, false),
-            (Engine::Papago, false, false),
-            (Engine::Baidu, false, false),
+            (Engine::Yandex, false, true),
+            (Engine::Papago, false, true),
+            (Engine::Baidu, false, true),
             (Engine::LibreTranslate, true, false),
         ] {
             assert_eq!(engine.needs_endpoint(), needs_endpoint, "{engine:?}");
@@ -3757,7 +3747,15 @@ mod tests {
         assert!(Engine::LibreTranslate.endpoint_label().contains("required"));
         assert_eq!(Engine::DeepSeek.key_label(), "API key (required)");
         assert_eq!(Engine::OpenAICompatible.key_label(), "API key (required)");
-        assert!(Engine::Google.key_label().contains("optional override"));
+        assert_eq!(Engine::Google.key_label(), "API key (not needed)");
+        assert_eq!(
+            Engine::Papago.key_label(),
+            "API credentials (required: id secret)"
+        );
+        assert_eq!(
+            Engine::Baidu.key_label(),
+            "API credentials (required: appid secret)"
+        );
         assert!(
             Engine::DeepSeek
                 .key_note()
@@ -3773,8 +3771,23 @@ mod tests {
         assert_eq!(Engine::DeepSeek.label(), "DeepSeek");
         assert_eq!(
             Engine::Microsoft.missing_key_error(),
-            None,
-            "built-in key needs no validation error"
+            Some("Set a Microsoft API key first.")
+        );
+        assert_eq!(
+            Engine::DeepL.missing_key_error(),
+            Some("Set a DeepL API key first.")
+        );
+        assert_eq!(
+            Engine::Yandex.missing_key_error(),
+            Some("Set a Yandex API key first.")
+        );
+        assert_eq!(
+            Engine::Papago.missing_key_error(),
+            Some("Set Papago API credentials first (id secret).")
+        );
+        assert_eq!(
+            Engine::Baidu.missing_key_error(),
+            Some("Set Baidu API credentials first (appid secret).")
         );
         assert_eq!(
             Engine::DeepSeek.missing_key_error(),
@@ -3794,7 +3807,7 @@ mod tests {
         let keyed = Settings {
             source_language: "en".into(),
             target_language: "de".into(),
-            api_key: "user-key".into(),
+            api_key: "app-id app-secret".into(),
             ..Settings::default()
         };
         let google = Settings {
@@ -3893,10 +3906,8 @@ mod tests {
             "Set a DeepSeek API key first."
         );
         for engine in [
-            Engine::Google,
             Engine::Microsoft,
             Engine::DeepL,
-            Engine::ITranslate,
             Engine::Yandex,
             Engine::Papago,
             Engine::Baidu,
@@ -3904,8 +3915,32 @@ mod tests {
             let mut settings = keyed.clone();
             settings.engine = engine;
             settings.api_key.clear();
+            let error = validate(&settings).unwrap_err();
+            assert_eq!(
+                Some(error.as_str()),
+                engine.missing_key_error(),
+                "{engine:?}"
+            );
+            assert!(endpoint_url(&settings, "Hello").is_err(), "{engine:?}");
+        }
+        for engine in [Engine::Google, Engine::ITranslate] {
+            let mut settings = keyed.clone();
+            settings.engine = engine;
+            settings.api_key.clear();
             assert!(validate(&settings).is_ok(), "{engine:?} needs no key");
             assert!(endpoint_url(&settings, "Hello").is_ok(), "{engine:?}");
+        }
+        // Papago and Baidu need two space-separated credentials.
+        for engine in [Engine::Papago, Engine::Baidu] {
+            let mut settings = keyed.clone();
+            settings.engine = engine;
+            settings.api_key = "only-id".into();
+            assert_eq!(
+                validate(&settings).unwrap_err(),
+                "Set two space-separated API credentials first (id secret)."
+            );
+            settings.api_key = "id secret".into();
+            assert!(validate(&settings).is_ok(), "{engine:?}");
         }
     }
 
@@ -3975,6 +4010,7 @@ mod tests {
         });
         let settings = Settings {
             target_language: "de".into(),
+            api_key: "user-key".into(),
             backup_engine: Some(Engine::DeepL),
             ..Settings::default()
         };
@@ -4053,6 +4089,7 @@ mod tests {
             backup_engine: Some(Engine::Microsoft),
             source_language: "en".into(),
             target_language: "af".into(),
+            api_key: "user-key".into(),
             ..Settings::default()
         };
         assert_eq!(block_on(translate("Hello", &settings)).unwrap(), "Hallo");
@@ -4064,6 +4101,7 @@ mod tests {
             backup_engine: Some(Engine::Papago),
             source_language: "en".into(),
             target_language: "af".into(),
+            api_key: "user-key".into(),
             ..Settings::default()
         };
         let error = block_on(translate("Hello", &unavailable)).unwrap_err();
@@ -4092,6 +4130,7 @@ mod tests {
             engine: Engine::Google,
             backup_engine: Some(Engine::DeepL),
             target_language: "de".into(),
+            api_key: "user-key".into(),
             ..Settings::default()
         };
         assert_eq!(block_on(translate("Hello", &settings)).unwrap(), "Hallo");
@@ -4409,5 +4448,28 @@ mod tests {
                 .unwrap_err()
                 .contains("401")
         );
+    }
+
+    #[test]
+    fn translator_source_does_not_embed_provider_credentials() {
+        let source = include_str!("translator.rs");
+        let banned = [
+            ["MICROSOFT", "_PUBLIC_KEY"].concat(),
+            ["DEEPL", "_PUBLIC_KEY"].concat(),
+            ["YANDEX", "_PUBLIC_KEY"].concat(),
+            ["PAPAGO", "_PUBLIC_CREDENTIALS"].concat(),
+            ["BAIDU", "_PUBLIC_CREDENTIALS"].concat(),
+            ["trnsl", ".1.1."].concat(),
+            [":", "fx"].concat(),
+            ["sk", "-"].concat(),
+            ["gh", "p_"].concat(),
+            ["github", "_pat_"].concat(),
+        ];
+        for needle in banned {
+            assert!(
+                !source.contains(&needle),
+                "translator.rs embeds credentials ({needle}); keep provider credentials in user settings"
+            );
+        }
     }
 }

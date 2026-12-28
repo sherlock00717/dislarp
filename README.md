@@ -61,7 +61,7 @@ Fourteen optional plugins ship inside Dislarp and are enabled individually under
 
 **ClearURLs**, **Direct File Download**, **Message Logger**, **Voice Messages**, **Translator**, **GIF Provider Switcher**, **Send Stickers As Links**, **Staff Tag**, **Embed More Images**, **Better Chat Names**, **FakeNitro**, **Fake Profile Themes**, **BetterAnimations** and **ReadAllNotificationsButton**.
 
-They are native implementations, not Vencord or BetterDiscord extensions. Defaults work without API keys; some translation engines accept an optional key.
+They are native implementations, not Vencord or BetterDiscord extensions. Google translation works without a key; other translation engines ask for your own API credentials.
 
 ## Download
 
