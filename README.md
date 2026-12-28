@@ -1,532 +1,129 @@
-<p align="center">
-  <img src="assets/icons/app/icon.svg" width="96" height="96" alt="">
-</p>
+# <img src="assets/icons/app/icon.svg" width="52" height="52" alt="Dislarp icon"> Dislarp
 
-<h1 align="center">Dislarp</h1>
+**A native Discord client for Windows and Linux.** Chat, voice, video and screen sharing in one Rust window, with no embedded browser.
 
-<p align="center">
-  <a href="https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre"><img src="https://img.shields.io/github/v/release/sherlock00717/dislarp?label=beta&color=f0b232&include_prereleases" alt="The latest release, a beta"></a>
-  <a href="#get-started"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-0078D4" alt="Windows and Linux"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/sherlock00717/dislarp?color=blue" alt="License: GPL 3.0"></a>
-  <a href="https://discord.gg/9sBGzAZxe"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Dislarp Discord server"></a>
-</p>
+[![Current pre-release](https://img.shields.io/github/v/release/sherlock00717/dislarp?include_prereleases&label=pre-release&color=f0b232)](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre)
+[![License](https://img.shields.io/github/license/sherlock00717/dislarp?color=blue)](LICENSE)
 
-<p align="center">
-  <b>A Discord client without the web browser.</b><br>
-  About 24 MB of RAM idle, where Discord's app takes 720 MB (<a href="#measured-against-discord">measured as Vesktop</a>).
-</p>
+[Download](#download) · [Features](#features) · [Plugins](#built-in-plugins) · [Documentation](#building-and-documentation) · [Community](#community-and-support)
 
-<p align="center">
-  Native app written in Rust · Voice, video and screen sharing
-</p>
+## Overview
 
-<p align="center">
-  <a href="#windows-10-and-11"><b>Download for Windows</b></a>
-  &nbsp;·&nbsp;
-  <a href="#linux"><b>Download for Linux</b></a>
-  &nbsp;·&nbsp;
-  <a href="https://github.com/sherlock00717/dislarp">GitHub</a>
-</p>
+Dislarp talks to Discord directly and draws its interface with [iced](https://iced.rs). There is no Electron shell, no Chromium and no web wrapper: the message list, voice engine, media pipeline and settings are native code.
 
-<p align="center">
-  <sub>A test account on a fake Discord server. Nobody in there said any of this, or endorses Dislarp (sadly).</sub>
-</p>
+Sign-in uses a QR code scanned from Discord's mobile app, so your password never passes through Dislarp. Accounts are linked without a Dislarp account or service in the middle.
 
-## Warning
+On the reference machine used for the October 2026 measurements, Dislarp used **24 MB of RAM while idle** and opened in **0.14 s**. The same machine measured 724 MB idle for Vesktop, an Electron-based Discord client, and Discord's own desktop app took 8 s to show the message view. See the [measurement notes](docs/measurements/README.md) for hardware, workloads and method.
 
-Dislarp is an unofficial, third-party Discord client. Using it may violate
-Discord's Terms of Service (including the prohibition on self-bots and
-automated user accounts). Use at your own risk; the author is not responsible
-for any account action taken by Discord.
-
-
-Discord's desktop app is a whole ass Chromium running Discord's website, and it
-sits at about 720 MB of RAM doing nothing (insane, I know right?!?). That
-annoyed me enough to write my own in Rust.
-
-Dislarp does the same job (doing nothing) in about 24 MB. There's no browser
-engine anywhere in it or near it: it talks to Discord's API itself and draws its
-own window with [iced](https://iced.rs), like a game would. Your
-servers, DMs, friends, voice and GIFs are all there, and if you know Discord,
-you already know where everything is.
-
-It opens fast af, too. I timed both, from clicking the icon to reading my
-messages: Discord took 8 seconds on my Windows PC, Dislarp took 0.14 seconds,
-because it shows the messages it saved last time and catches up while you read.
-
-## Measured against Discord
+## A look inside
 
 <table>
-  <tr><th></th><th>Vesktop memory</th><th>Dislarp memory</th><th>Vesktop CPU</th><th>Dislarp CPU</th></tr>
-  <tr><td>Idle</td><td>724 MB</td><td>24 MB (−97%)</td><td>0.11%</td><td>0.015% (−86%)</td></tr>
-  <tr><td>Image-heavy channel</td><td>706 MB</td><td>41 MB (−94%)</td><td>0.17%</td><td>0.008% (−95%)</td></tr>
-  <tr><td>In a call</td><td>888 MB</td><td>44 MB (−95%)</td><td>0.46%</td><td>0.33% (−28%)</td></tr>
-  <tr><td>Sharing your screen¹</td><td>1,013 MB</td><td>113 MB (−89%)</td><td>2.15%</td><td>1.1% (−48%)</td></tr>
-  <tr><th></th><th colspan="2">Discord</th><th colspan="2">Dislarp</th></tr>
-  <tr><td>Opening the app²</td><td colspan="2" align="center">8 s</td><td colspan="2" align="center">0.14 s (57× faster)</td></tr>
+  <tr>
+    <td width="50%"><img src="assets/images/features/voice.webp" alt="A voice channel with participants, cameras and a Go Live stream"></td>
+    <td width="50%"><img src="assets/images/features/gif-picker.webp" alt="The GIF picker open on its saved favorites"></td>
+  </tr>
+  <tr>
+    <td>Voice channels, calls, cameras and Go Live.</td>
+    <td>A GIF picker that opens on locally saved favorites.</td>
+  </tr>
+  <tr>
+    <td><img src="assets/images/features/forum.webp" alt="A forum shown as cards beside an open post"></td>
+    <td><img src="assets/images/features/themes.webp" alt="The same channel shown in several built-in themes"></td>
+  </tr>
+  <tr>
+    <td>Forums as browsable cards, with posts open beside the list.</td>
+    <td>Themes change the whole window immediately.</td>
+  </tr>
 </table>
-
-<details>
-<summary><b>About these numbers</b></summary>
-
-<br>
-
-Vesktop is basically Discord's own app: the same Discord web app, in the same
-Electron, with Vencord on top. So its numbers stand in for Discord's. CPU counts
-the whole processor as 100%.
-
-¹ Sharing a 1920×1080 monitor at 30 frames a second, while in the call.
-Dislarp encodes on the graphics card when it has an encoder, here an NVIDIA
-RTX 3090 sending H264. Encoding on the processor with x264 instead, it takes
-2.5%, a little more than Vesktop.
-
-² From clicking the icon to reading your messages, against Discord's own app
-rather than Vesktop, timed on my Windows PC. Dislarp shows the messages it saved
-last time and catches up while you read.
-
-Measured on 25 October 2026, and screen sharing on 27 October, on the same PC,
-with idle memory, opening and CPU re-measured on the current build. The
-machine, what "memory" counts and how each scenario ran are in [the
-measurements](docs/measurements/README.md). Your numbers will depend on how
-many servers and DMs you have.
-
-</details>
 
 ## Features
 
-### Favorites
+- **Messaging:** Send, reply, edit, react, pin, forward, mark unread, copy links and attach files. Markdown, embeds, custom emoji, stickers, spoilers and voice messages are supported, along with bot buttons, dropdowns and forms, and slash commands with autocomplete. Start threads from messages or read them beside their channel, and search a server using Discord's filters.
+- **Forums, polls and favorites:** Browse forum posts as cards with tags and previews, create posts and open them beside the list. Vote in polls, create your own and end them early. Discord's Favorites, including categories and order, appear in the server rail and stay in sync with your Discord account.
+- **Calls and streaming:** Join voice channels and DM calls with mute, deafen, per-person volume, noise suppression, echo removal, a tunable voice gate and push-to-talk. Go live, watch multiple streams at once, use your camera and the soundboard, and keep a call connected while reading other channels. Keybinds for mute, deafen and push-to-mute work from any application.
+- **Servers and moderation:** Server Settings covers roles, emoji, stickers, bans, the audit log and the pages your permissions allow. Create and edit channels, categories, invites and roles; change nicknames, time out, kick and ban; move, server-mute and server-deafen people in voice; open scheduled events and manage your server profile.
+- **Friends, profiles and accounts:** Manage friend requests, nicknames, notes and custom statuses; block, ignore and review message requests. Profiles show badges, server tags, avatar decorations, nameplates, name styles, effects and frames, plus Rich Presence, Spotify listening and detected games. Link several Discord accounts and switch between them from the account card.
+- **Notifications and sounds:** Notification behavior follows Discord's own settings, including per-channel, per-category and per-server muting. The inbox collects unread channels and recent mentions, and six soft sound sets cover joins, leaves, mutes and messages.
+- **Personalization:** Twenty-seven built-in themes, with Catppuccin Macchiato as the default. Build custom themes in a live editor, add an image or video background, change keybinds, and enable the built-in plugins you want one at a time.
 
-Discord's saved Favorites appear behind the star in the server rail, with their
-categories and order. Right-click a channel, DM or group DM to add or remove it;
-the change syncs to the same Discord account list. See [Favorites](docs/discord/favorites.md).
-
-### The GIF picker
-
-My favorite part :p Your favorites live on disk as 40 KB clips, so they're
-there the moment it opens, and you're done sitting there cringing while the
-GOATed GIF loads.
-
-<img src="assets/images/features/gif-picker.webp" alt="The GIF picker opening on its favorites over #general, and one of them sent to the channel.">
-
-### Voice, cameras and Go Live
-
-Voice channels and DM calls, with mute, deafen, a volume for each person,
-noise suppression, echo removal, and a voice gate you can tune, or
-push-to-talk on any key or combination, held in any app. Keybinds mute,
-deafen or push to mute from any app too ([keybinds](docs/keybinds.md)). Go
-Live, watch other people's streams, as many at once as you like, turn on
-your camera and play the soundboard. The call stays up while you read other
-channels, busy voice channels say how long their call has gone on, and
-pointing at a Discord voice channel shows who is in it, who is live and
-whose camera is on.
-
-The noise suppression could be better, though. Know an open source one that
-does a better job? PLEASE tell me.
-
-<img src="assets/images/features/voice.webp" alt="A voice channel of seven people, two with their cameras on. One person's stream opens large, then the grid comes back.">
-
-### Forums and polls
-
-Browse a forum's posts as cards, with their tags, first message, top reaction
-and thumbnail, search them, post in them, and read one beside the forum. Vote
-in polls, watch the votes come in, make your own and end them early.
-
-<img src="assets/images/features/forum.webp" alt="A help forum's posts as cards; one opens beside the list with its replies, then closes.">
-
-<p align="center">
-  <img src="assets/images/features/poll.webp" width="640" alt="A movie night poll: an answer is picked and voted for, and the results fill in.">
-</p>
-
-### Themes
-
-Twenty-seven of them, Catppuccin and Tokyo Night among them, and Bonfire,
-which is Discord's own colors. Catppuccin Macchiato is the default. Or make
-your own in the editor, and watch the window change as you type each color.
-
-<img src="assets/images/features/themes.webp" alt="The same channel in ten of the built-in themes, one after another.">
-
-### Games on your profile
-
-The game you play, found among your running programs on Linux, Windows and
-macOS, Steam's and Wine's included, and on Linux and Windows the Rich Presence
-games send, with details, elapsed time, images and buttons.
-
-**Settings → Game activity** turns sharing on and off as Discord's own setting
-does, names games Dislarp doesn't know, and lists programs it never shows as a
-game. See
-[game detection](docs/discord/people.md#game-detection) and
-[Rich Presence](docs/discord/people.md#rich-presence).
-
-What your linked Spotify account plays shows as "Listening to Spotify" with only
-Dislarp open, from any player, as Discord's own "Display Spotify as your status"
-setting says. See [Spotify](docs/discord/people.md#listening-to-spotify).
-
-<p align="center">
-  <img src="assets/images/features/playing.webp" width="260" alt="A profile card saying Playing Deadlock, with the game's icon.">
-</p>
-
-### Running a server
-
-Server Settings with roles, emoji, stickers, bans, the audit log and the rest of
-the pages your roles let you use, and channel settings with their permissions.
-Make and edit channels and categories, invite people, hand out roles, change
-nicknames, time out, kick and ban. In voice, server mute, deafen and move people
-to another channel, from their menu or by dragging them there. Edit your server
-profile, and leave. Join a server by invite, from the + under your servers or a
-link in chat, and open a scheduled event from its link to mark yourself
-interested. Folders show up as they do in Discord.
-
-<p align="center">
-  <img src="assets/images/features/server-settings.webp" width="640" alt="Server Settings on a role's Display page: its name, a gold color picked, and its icon.">
-</p>
-
-### Everything else
-
-- **Servers, channels, DMs and group DMs**, all live, with member lists. Pin,
-  mute or close a DM from its menu, leave a group DM, and accept or ignore
-  message requests.
-- **Messages** you can send, reply to, edit, react to, pin, forward, mark
-  unread, copy a link to and attach files to, with Markdown, embeds, custom
-  emoji, stickers and spoilers. Voice messages play, with their speed and
-  volume. Bots' buttons, dropdown menus and forms work too, radio buttons,
-  checkboxes and file uploads included, and so do apps' slash commands: type
-  `/`, pick one and fill in its options, files and autocomplete included; an
-  app's answer says who used which command. Apps' message and user commands
-  are under Apps in a message's or a person's menu. Discord's own links to servers, channels, messages and profiles open in
-  Dislarp, including one handed to it by the desktop.
-- **Threads**: start one from a message, browse a channel's threads, join or
-  leave one, and read it beside its channel.
-- **Search** a whole server with Discord's filters, and browse a channel's pins.
-- **Profiles** as Discord draws them: badges, server tags, avatar decorations,
-  nameplates, name styles, profile effects and frames, what others are doing
-  with their Rich Presence buttons, and the full profile's Board, Wishlist and
-  recent activity. Edit Profile changes your own theme, name style and server
-  tag.
-- **Friends**: requests, adding by username, nicknames, notes, profile cards,
-  your status and custom status (custom emoji included). Block and ignore
-  people from their menu, block and unblock them from their profile, hide what
-  blocked people write, and unblock them from a list in Settings. Active Now
-  sits beside the friends list.
-- **Several accounts**: link as many as you like, and switch between them from your
-  account card or manage them in a dialog, as Discord's own apps do.
-- **Notifications** that follow your Discord settings, muting for channels,
-  categories and servers, and unread markers. The inbox lists unread channels
-  and your recent mentions, filtered by ping, jumping to their messages.
-- **Soft sounds** for joining, leaving, muting and messages, in six sets.
-
-### Not there yet
+### Not in this release
 
 - Activities.
-- Making and changing server folders.
-- Captchas, sort of. If Discord asks for one while you link or join a server,
-  Dislarp opens it in your browser, but I haven't hit one against real
-  Discord yet, so who knows..
+- Creating and editing server folders. Existing folders still appear.
+- In-app captcha solving. When Discord challenges a link or join, Dislarp opens the challenge in your browser.
+- macOS builds.
+- Vencord and BetterDiscord plugins, which need a JavaScript runtime. Dislarp's own plugins are native.
+- Matrix support. It remains available in source builds, while official release builds are Discord-only.
 
-Use Discord in a browser for these until then; it has all of it, and you have a
-browser open anyway. [The Discord plan](docs/discord/README.md) has the rest, in the
-order I'm working on it.
+## Built-in plugins
 
-It's a beta, and it's what I use for Discord every day, so it had better
-be usable. Still, there are rough edges; when you hit one,
-[open an issue](https://github.com/sherlock00717/dislarp/issues) and I'll fix it, or
-come hang out on the [Dislarp Discord server](https://discord.gg/9sBGzAZxe)
-and tell me there.
+Fourteen optional plugins ship inside Dislarp and are enabled individually under **Settings → Plugins**:
 
-### Not for you?
+**ClearURLs**, **Direct File Download**, **Message Logger**, **Voice Messages**, **Translator**, **GIF Provider Switcher**, **Send Stickers As Links**, **Staff Tag**, **Embed More Images**, **Better Chat Names**, **FakeNitro**, **Fake Profile Themes**, **BetterAnimations** and **ReadAllNotificationsButton**.
 
-- [Vesktop](https://vesktop.dev) if you want Vencord's plugin ecosystem.
-  Dislarp ships 14 native built-in plugins of its own, but not Vencord's.
-- [Ripcord](https://cancel.fm/ripcord/) if you want something even plainer.
-  It's native too, but closed source, and it does Slack on the side.
+They are native implementations, not Vencord or BetterDiscord extensions. Defaults work without API keys; some translation engines accept an optional key.
 
-## Will Discord ban me?
+## Download
 
-> [!WARNING]
-> Probably not, but I can't promise it. Third-party clients, Dislarp included,
-> are against Discord's Terms of Service. In practice Discord rarely bans anyone
-> for using one; the accounts that get banned are almost always spamming or
-> running automation. Dislarp only does what you click, and keeps to the same
-> limits Discord's own app does.
->
-> If losing your account would be a disaster, don't use any third-party client,
-> this one or another. And don't post screenshots of it in a server whose
-> moderators might ban you for it. Dislarp tells you all this again before it
-> shows the sign-in code.
+The current pre-release is **Dislarp 3.1.007 prebuild hotfix** ([`v3.1.0-pre`](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre)). It ships for Windows x64 and Linux x86_64. Every file is also listed on the [release page](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre) with SHA-256 checksums and a minisign signature.
 
-## Where your messages go
+| Platform | Package | Install |
+| --- | --- | --- |
+| Windows 10/11 x64 | [`Dislarp-3.1.0-pre-windows-x64-setup.exe`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64-setup.exe) | Run the installer. It installs for the current user without an administrator prompt. Until the installer is code-signed, SmartScreen may ask you to choose **More info → Run anyway**. |
+| Windows x64, portable | [`Dislarp-3.1.0-pre-windows-x64.zip`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64.zip) | Extract the ZIP and run `dislarp.exe`. |
+| Linux x86_64 | [`Dislarp-3.1.0-pre-x86_64.AppImage`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-x86_64.AppImage) | Needs glibc 2.39 or newer. Make it executable and run it; it adds itself to the app menu. |
+| Arch Linux | [`dislarp-3.1.0pre-1-x86_64.pkg.tar.zst`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0pre-1-x86_64.pkg.tar.zst) | `sudo pacman -U ./dislarp-3.1.0pre-1-x86_64.pkg.tar.zst` |
+| Debian / Ubuntu | [`dislarp_3.1.0.pre_amd64.deb`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp_3.1.0.pre_amd64.deb) | `sudo apt install ./dislarp_3.1.0.pre_amd64.deb` |
+| Fedora / openSUSE | [`dislarp-3.1.0.pre-1.x86_64.rpm`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0.pre-1.x86_64.rpm) | `sudo dnf install ./dislarp-3.1.0.pre-1.x86_64.rpm` |
 
-Straight from your PC to Discord, or to your Matrix server. I don't run a
-Dislarp server, so nothing in between could keep a copy (I'd have to pay for
-servers just to snoop on your DMs, and no thanks :D).
-
-- You link your account by scanning a QR code with Discord's phone app, so
-  Dislarp never sees your password.
-- The login token stays in your system's credential store, and only ever goes
-  to Discord. Unlinking deletes it, and signs out the session the QR code
-  made. A pasted token's session stays, as it's the app you copied it from.
-- It sends no analytics or crash reports. It looks for updates only if you
-  turn on **Check for updates** in **Settings → About**, with one request to
-  GitHub that says nothing about you.
-- Pictures and GIFs load from wherever they're hosted, such as Discord or
-  Tenor.
-
-Don't want to take my word for it? Fair, the code's all right here.
-
-## Get started
-
-The current release is [Dislarp 3.1.007 prebuild hotfix](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre),
-for Windows x64 and Linux x86_64.
-
-### Windows 10 and 11
-
-1. Download
-   [`Dislarp-3.1.0-pre-windows-x64-setup.exe`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64-setup.exe).
-2. Run it. It installs just for you, with no administrator prompt. The
-   installer isn't signed yet, so SmartScreen may get nervous: choose **More
-   info**, then **Run anyway**.
-3. Dislarp shows a QR code. On your phone, open Discord, go to **Settings →
-   Scan QR Code**, and point the camera at it.
-
-Rather skip the installer? Take the
-[`Dislarp-3.1.0-pre-windows-x64.zip`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64.zip)
-instead: extract it and double-click `dislarp.exe`. This release is x64 only;
-ARM64 builds are in the nightly builds below.
-
-Dislarp starts with Windows and waits in the tray, so messages and calls still
-reach you. Untick that in the installer, or turn it off later in **Settings →
-Advanced**.
-
-### Linux
-
-It runs great on both X11 and Wayland, screen sharing too (Hyprland here).
-The current release has these x86_64 packages, on the
-[3.1.007 prebuild hotfix](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre):
-
-- **AppImage**, [`Dislarp-3.1.0-pre-x86_64.AppImage`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-x86_64.AppImage),
-  for any distro with glibc 2.39 or newer, like Ubuntu 24.04, Fedora 40 or
-  Debian 13. Make it executable (`chmod +x`, or "Allow executing" in its
-  properties) and run it. It adds itself to your app menu, and uses your own
-  graphics driver, Mesa or NVIDIA. ARM64 builds are in the nightly builds
-  below.
-- **Arch package**, [`dislarp-3.1.0pre-1-x86_64.pkg.tar.zst`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0pre-1-x86_64.pkg.tar.zst).
-  Install it with `sudo pacman -U` and the file or its link. Rather build it
-  yourself? The [PKGBUILD](packaging/arch/PKGBUILD) builds the release's tag
-  from source.
-- **Debian/Ubuntu package**, [`dislarp_3.1.0.pre_amd64.deb`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp_3.1.0.pre_amd64.deb).
-  Install it with `sudo apt install ./dislarp_*.deb`.
-- **Fedora/openSUSE package**, [`dislarp-3.1.0.pre-1.x86_64.rpm`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0.pre-1.x86_64.rpm).
-  Install it with `sudo dnf install ./dislarp-*.rpm`.
-
-Then link your account with the QR code, as on Windows.
-
-<details>
-<summary><b>With Nix</b></summary>
-
-<br>
-
-It's one command (pretty sure, anyway :D), and you get the same Discord-only
-app the releases ship, in your launcher:
+With Nix, build the tagged release directly:
 
 ```sh
-nix profile add github:sherlock00717/dislarp#dislarp
+nix profile add github:sherlock00717/dislarp/v3.1.0-pre#dislarp
 ```
 
-It compiles from source, so give it a few minutes. An older glibc and no Nix?
-Then [build it yourself](#build-it-yourself).
+The Nix install compiles from source and can take several minutes.
 
-</details>
+### First launch
 
-### Updates
+Scan the QR code with Discord on your phone under **Settings → Scan QR Code** and approve the login there. On Windows, the installer also enables start-at-login and keeps Dislarp in the tray so messages and calls arrive; both can be changed later in **Settings → Advanced** or during installation.
 
-Turn on **Check for updates** in **Settings → About**, and Dislarp tells you
-when a new release is out. The Windows installer's copy and the AppImage can
-then update themselves with **Update and restart**; they install only a
-release signed with Dislarp's key. Update the portable ZIP and the Arch
-package the way you installed them.
+### Updates and other builds
 
-### macOS
+Turn on **Check for updates** under **Settings → About**. The Windows installer build and the AppImage can download and install signed updates with **Update and restart**; updates are accepted only when signed with Dislarp's minisign key. Portable ZIPs and distro packages are updated through their own install path.
 
-Not yet, sorry :( I'd love to make one, but I don't own an Apple machine to
-test it on.
+Development builds are published on the [releases page](https://github.com/sherlock00717/dislarp/releases) as pre-releases. The exact architectures and packages in each build are listed on its release page; the current 3.1.007 release is x64/x86_64 only. ARM64 builds appear when the nightly workflow publishes them.
 
-<details>
-<summary><b>Nightly builds</b></summary>
+## Privacy and account safety
 
-<br>
+Dislarp has no backend service of its own. Messages travel between your computer and Discord.
 
-Want what's in development right now, without waiting for a release or building
-it yourself? Every now and then I put out a nightly build of the Discord-only
-app. They're on the [releases page](https://github.com/sherlock00717/dislarp/releases),
-marked **Pre-release**, newest first, each with a list of what changed:
+- Login tokens stay in your operating system's credential store and are sent only to Discord. Unlinking deletes the stored token and signs out the session created by the QR code.
+- Dislarp sends no analytics or crash reports. If you enable update checks, it makes one request to GitHub that contains no account information.
+- Images and GIFs load from the hosts they are served from, such as Discord or Tenor.
+- Dislarp is an unofficial third-party client. Discord's Terms of Service prohibit third-party clients and automated or self-bot accounts, so use is at your own risk. The client performs only actions you trigger and respects the same rate limits as Discord's own apps. If losing your account would be unacceptable, do not use a third-party client. The app repeats this warning before QR sign-in.
 
-- **Windows:** the installer, or the portable ZIP for x64 or ARM64. Extract
-  the ZIP and double-click `dislarp.exe`.
-- **Linux:** the AppImage for x86_64 or aarch64. `chmod +x` it and run it.
-- **Distro packages:** the Arch `.pkg.tar.zst`, Debian/Ubuntu `.deb` and
-  Fedora/openSUSE `.rpm`. Install them with `sudo pacman -U`, `sudo apt
-  install ./dislarp_*.deb` or `sudo dnf install ./dislarp-*.rpm`.
+## Building and documentation
 
-Not every build ships every architecture; the release page lists what is in
-that one. The 3.1.007 pre-release above is x64/x86_64 only. These builds are
-untested between releases, so expect the odd rough edge.
+Windows builds require Visual Studio C++ build tools, a Windows SDK, LLVM/Clang and NASM. Linux uses the pinned Nix environment, or rustup with the packages listed in the Arch PKGBUILD. Start with [Building](docs/building.md); contribution checks and commit conventions are in [Contributing](CONTRIBUTING.md).
 
-</details>
-
-## Other questions
-
-<details>
-<summary><b>What about Matrix?</b></summary>
-
-<br>
-
-Dislarp started as a [Matrix](https://matrix.org) client, and Matrix still
-works: encrypted rooms, Spaces as servers, and voice channels over MatrixRTC, in
-the same window as Discord. The release is Discord-only for now, so
-[build it yourself](#build-it-yourself) to get both.
-
-After that I'd like Telegram, Signal, WhatsApp, Instagram and Messenger in there
-too. No clue when, but hopefully at some point :p
-
-</details>
-
-<details>
-<summary><b>Why not Tauri?</b></summary>
-
-<br>
-
-Tauri apps run a website too; they just borrow your system's web view instead
-of shipping their own Chromium. The browser is the exact thing I wanted gone, so
-hell no.
-
-</details>
-
-<details>
-<summary><b>Why draw on the processor?</b></summary>
-
-<br>
-
-It already keeps a 180 Hz monitor fed, and it takes less memory. There's a GPU
-renderer too, behind **Render with the GPU** in Settings, if you'd rather use
-that.
-
-</details>
-
-<details>
-<summary><b>Can I use my Vencord plugins?</b></summary>
-
-<br>
-
-Nope. They need a JavaScript runtime, and Dislarp's insides look nothing like
-what they expect. Dislarp has its own 14 built-in plugins under Settings →
-Plugins, written natively; open source Vencord and BetterDiscord plugins were
-studied for behavior, not executed.
-
-</details>
-
-<details>
-<summary><b>How is it different from Serein?</b></summary>
-
-<br>
-
-Serein draws with wgpu, which costs more memory before you've opened a single
-channel. Dislarp draws with iced, on the processor by default (WAY lighter) or
-the GPU if you ask. It also does Matrix (from source, for now), DeepFilterNet
-noise suppression on top of RNNoise, voice gates, and the cached GIF picker.
-It's still missing a few things, like media channels and activities.
-
-</details>
-
-<details>
-<summary><b>Did you use AI to write it?</b></summary>
-
-<br>
-
-Yep. Opus 5.5 wrote most of the code, and 6.1 Sol and 6 Astra did adversarial
-review and helped with the nastiest bugs (networking protocols mixed with VP8 is
-a bit much for a side project :D). It wasn't one prompt and done, though. I've
-used it every day for weeks, profiled it with perf, read the code, and bent the
-UX to my muscle memory, so switching over hurts as little as it can.
-
-</details>
-
-## Build it yourself
-
-On Windows, develop, build and test directly with Cargo. Install Visual
-Studio Build Tools with C++ and a Windows SDK, LLVM/Clang (including
-`clang-cl` and `libclang`) and NASM as described in the
-[native prerequisites](docs/building.md#windows), then run from the project
-folder in Developer PowerShell for VS:
-
-```powershell
-cargo build --locked --profile fast
-cargo run --locked --profile fast -- --preview
-cargo test --locked --profile fast --workspace
-```
-
-On Linux, use the pinned [Nix](https://nixos.org) environment, which brings
-the right Rust, Clang and native libraries. From the project folder:
-
-```sh
-# Try the UI without an account
-nix develop path:./nix --command cargo run --locked --profile fast -- --preview
-
-# Run it for real: Discord only, like the release
-nix develop path:./nix --command cargo run --locked --profile fast
-
-# With Matrix too
-nix develop path:./nix --command cargo run --locked --profile fast --features matrix
-
-# Windows installer and ZIP, cross-built from Linux, into target/dist
-nix develop path:./nix#windows --command scripts/build-windows
-# The ARM64 ZIP, the same way
-nix develop path:./nix#windows-arm64 --command scripts/build-windows
-
-# Format, lint and test everything
-scripts/check --fast
-```
-
-The Windows commands use the Rust version pinned in `rust-toolchain.toml`.
-See [Contributing](CONTRIBUTING.md#build-and-test) for the complete checks
-on each system and for running against the fake Discord server.
-
-### Without Nix
-
-On Linux, `cargo run --locked` works without Nix too, with rustup, which
-installs Rust 1.100.1 from `rust-toolchain.toml`, and the tools and libraries
-the Arch package builds with, in `packaging/arch/PKGBUILD`. Cargo downloads
-the same libwebrtc archive the Nix shell pins.
-
-| Read this | For |
+| Document | Contents |
 | --- | --- |
-| [Contributing](CONTRIBUTING.md) | What a pull request needs: checks, memory numbers, commit style |
-| [Development](docs/development.md) | Day-to-day work: the preview, local Matrix and LiveKit servers, voice tests |
+| [Building](docs/building.md) | Toolchains, Cargo features, checks and release builds |
+| [Contributing](CONTRIBUTING.md) | Pull request requirements, tests, memory checks and style |
 | [Architecture](docs/architecture.md) | How `dislarp-core` and the window fit together |
-| [Building](docs/building.md) | Toolchain, Cargo features, checks, releases |
-| [Discord](docs/discord/README.md) | What's done, what's next, and the fake server the tests use |
-| [Voice](docs/voice.md) | Calls, devices and audio processing |
-| [Windows](docs/windows-beta.md) | Packaging, the installer and Windows checks |
-| [Measurements](docs/measurements/README.md) | How memory and CPU are measured |
+| [Discord](docs/discord/README.md) | Feature coverage, the Discord plan and the fake test server |
+| [Voice](docs/voice.md) | Calls, audio devices and processing |
+| [Measurements](docs/measurements/README.md) | How memory, CPU and startup numbers are measured |
+| [Development](docs/development.md) | Preview mode, local test services and voice tests |
+| [Windows](docs/windows-beta.md) | Packaging, installer details and Windows checks |
+
+## Community and support
+
+Dislarp is a beta used daily by its author, but rough edges remain. Report bugs or request features on [GitHub Issues](https://github.com/sherlock00717/dislarp/issues), or join the [Dislarp Discord server](https://discord.gg/9sBGzAZxe) to ask questions and follow development.
 
 ## License
 
-Dislarp is free software under the [GNU General Public License](LICENSE),
-version 3 or later. Builds with Matrix also include MatrixRTC libraries under
-the AGPL. Every release carries its dependencies' own licenses. Take it, I
-don't even care, baka.
+Dislarp is free software licensed under the [GNU General Public License](LICENSE), version 3 or later. See [NOTICE](NOTICE) for third-party components and credited plugin authors. Builds with Matrix also include MatrixRTC libraries under the AGPL.
 
-See [NOTICE](NOTICE) for attribution, including Yapfast (the upstream
-Dislarp is forked from) and credited plugin authors.
-
-## Thanks
-
-Dislarp speaks to Discord the way its own apps do, as documented by
-[Discord Userdoccers](https://docs.discord.food), a community effort to
-document the user side of Discord's API. Thanks to everyone who writes it <3
-
-It stands on [iced](https://iced.rs), [LiveKit](https://livekit.io) and WebRTC,
-[matrix-rust-sdk](https://github.com/matrix-org/matrix-rust-sdk) and
-[DeepFilterNet](https://github.com/Rikorose/DeepFilterNet). My patches to
-iced live in [`vendor/`](vendor), with the rest of the code.
-
-<sub>Dislarp isn't affiliated with or endorsed by Discord Inc. Discord is a
-trademark of Discord Inc.</sub>
+Dislarp is not affiliated with or endorsed by Discord Inc. Discord is a trademark of Discord Inc.
