@@ -66,6 +66,11 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     };
     let item = &message.item;
     let shared = ctx.row_item(index);
+    let room = if index >= crate::timeline::ASIDE {
+        ctx.lanes.aside.map(|aside| aside.room.as_str())
+    } else {
+        ctx.state.selected.as_deref()
+    };
     let writes = if index >= crate::timeline::ASIDE {
         crate::thread::aside_writes(ctx)
     } else {
@@ -107,11 +112,6 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     }
     if message.can_react && super::reaction_chips::reacts(ctx, index) == chat::Reacts::Any {
         if !quick {
-            let room = if index >= crate::timeline::ASIDE {
-                ctx.lanes.aside.map(|aside| aside.room.as_str())
-            } else {
-                ctx.state.selected.as_deref()
-            };
             for key in ctx.app.frequent_reactions_in(room, quick_reactions) {
                 buttons = buttons.push(crate::suggest::emoji_button(
                     ctx,
@@ -142,6 +142,28 @@ pub fn hover_bar<'a>(ctx: crate::ctx::Ctx<'a>, index: usize) -> Option<Element<'
     // Beside Reply, as in Discord, whether or not Shift is held.
     if message.can_forward && crate::forward::allowed(ctx.state) {
         buttons = buttons.push(button(Icon::Forward, "Forward", act(MenuAct::Forward)));
+    }
+    // The Translator plugin's quick-translate button: the message's own
+    // hover bar carries it, on the same row as the other actions, when the
+    // room's effective settings turn it on and the message has text to
+    // translate or is already translated.
+    let translated = ctx.translations.state(&message.item).is_some();
+    let raw = dislarp_core::translator::settings();
+    let settings = crate::translator::effective_settings(&raw, room.unwrap_or_default());
+    let translatable =
+        crate::translator::entry_for(&raw, message, room.unwrap_or_default()).is_some();
+    if crate::translator::quick_translate_enabled(&settings)
+        && (translated || (translatable && message.notice.is_none()))
+    {
+        buttons = buttons.push(button(
+            Icon::TextSelect,
+            if translated {
+                "Untranslate Message"
+            } else {
+                "Translate Message"
+            },
+            act(MenuAct::QuickTranslate(item.clone())),
+        ));
     }
     // The Message Logger's Clear history, on a message it holds edits or
     // deleted attachments for, as Vencord's message popover button.

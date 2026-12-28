@@ -197,7 +197,7 @@ pub fn webm_to_ogg(webm: &[u8]) -> anyhow::Result<Vec<u8>> {
             EBML_CODEC_PRIVATE => opus_head = Some(body.to_vec()),
             EBML_CODEC_ID => {
                 if let Ok(text) = std::str::from_utf8(body) {
-                    track_codec = text.trim_end_matches('\0').to_owned();
+                    text.trim_end_matches('\0').clone_into(&mut track_codec);
                     if in_track && track_codec == "A_OPUS" {
                         audio_track = current_track;
                     }
@@ -492,7 +492,7 @@ mod tests {
         // a valid TOC/payload for the muxer, which only copies it.
         let head = opus_head_with_preskip(312);
         let mut packet = vec![0x00u8];
-        packet.extend(std::iter::repeat(0x11u8).take(299));
+        packet.extend(std::iter::repeat_n(0x11u8, 299));
         let packet: &[u8] = &packet;
         let webm = webm_with(&head, &[packet]);
         let ogg = webm_to_ogg(&webm).expect("remux a WebM with large elements");

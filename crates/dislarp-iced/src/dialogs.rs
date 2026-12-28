@@ -102,7 +102,7 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                 && let Some(item) = app.client.state().confirm_delete.clone()
             {
                 closing(|closing| {
-                    closing.delete = Some((Instant::now(), spec.exit_duration, item))
+                    closing.delete = Some((Instant::now(), spec.exit_duration, item));
                 });
                 return crate::after(
                     spec.exit_duration.saturating_add(Duration::from_millis(20)),

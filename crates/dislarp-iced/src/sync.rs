@@ -328,6 +328,10 @@ impl App {
         }
         if switched {
             self.selected = state.selected.clone();
+            // What the room left reported and asked for pictures belongs to
+            // that room; the same visible row indices in the next one still
+            // need their own report and pictures.
+            self.timeline.clocks.scroll = Default::default();
             // Spoilers cover what they hid again, as Discord's client's do
             // when the channel opens again: it keeps them uncovered only
             // while the messages stay on screen.
@@ -778,15 +782,29 @@ impl App {
         }
     }
 
-    /// The timeline's viewport moved or changed size.
+    /// The timeline's viewport moved or changed size. Books where it is
+    /// cheaply; reporting rows and asking for pictures waits on their
+    /// throttles and only runs when the rows built changed (see
+    /// [`App::ask_scrolled`]), so a scroll frame does no full scan.
     pub fn timeline_scrolled(&mut self, viewport: Viewport) -> Task<Message> {
-        self.timeline.from_end = viewport.absolute_offset().y;
-        self.timeline.height = viewport.bounds().height;
-        self.timeline.place.set(viewport.bounds());
+        let offset = viewport.absolute_offset().y;
+        let bounds = viewport.bounds();
+        let moved = (offset - self.timeline.from_end).abs() > 0.001
+            || (bounds.height - self.timeline.height).abs() > 0.001;
+        let resized = bounds.width > 0.0 && (bounds.width - self.timeline.width).abs() > 1.0;
+        self.timeline.from_end = offset;
+        self.timeline.height = bounds.height;
         self.timeline.at_end = self.timeline.from_end <= timeline::TAIL;
-        let width = viewport.bounds().width;
-        if (width - self.timeline.width).abs() > 1.0 {
-            self.timeline.width = width;
+        let place = self.timeline.place.get();
+        if place.x != bounds.x
+            || place.y != bounds.y
+            || place.width != bounds.width
+            || place.height != bounds.height
+        {
+            self.timeline.place.set(bounds);
+        }
+        if resized {
+            self.timeline.width = bounds.width;
             self.timeline.heights.clear();
             let same = self.timeline.messages.clone();
             self.measure(&same, true);
@@ -799,7 +817,58 @@ impl App {
             self.timeline.at_end = self.timeline.from_end <= timeline::TAIL;
             return Task::batch([back, self.report(), self.ask()]);
         }
-        Task::batch([self.report(), self.ask()])
+        if !moved && !resized {
+            return Task::none();
+        }
+        let mut tasks = Vec::new();
+        if !self.reporting && !self.timeline.messages.is_empty() {
+            let (first, last) = self.timeline.in_view(0.0);
+            let seen = (first, last, self.timeline.at_end);
+            if self.timeline.clocks.scroll.reported != Some(seen) {
+                tasks.push(self.report());
+            }
+        }
+        if let Some(task) = self.ask_scrolled() {
+            tasks.push(task);
+        }
+        match tasks.len() {
+            0 => Task::none(),
+            1 => tasks.pop().unwrap_or_else(Task::none),
+            _ => Task::batch(tasks),
+        }
+    }
+
+    /// Asks for pictures the rows scrolled into view show: only when the
+    /// rows built changed, and at most once each `ASK_EVERY`; a batch
+    /// already due reads what's wanted when it falls due, so scroll frames
+    /// don't scan the whole window for pictures.
+    fn ask_scrolled(&mut self) -> Option<Task<Message>> {
+        if self.asking {
+            return None;
+        }
+        let view = self.timeline.in_view(MARGIN);
+        if self.timeline.clocks.scroll.asked == Some(view) {
+            return None;
+        }
+        if let Some(last) = self.timeline.clocks.scroll.asked_at
+            && last.elapsed() < timeline::ASK_EVERY
+        {
+            // Rows changed inside the throttle window. Don't scan now, but
+            // make sure one batch still falls due when the window closes: it
+            // reads the rows on screen then, so a scroll that stopped here
+            // still asks for its newly exposed pictures.
+            let wait = timeline::ASK_EVERY.saturating_sub(last.elapsed());
+            self.timeline.clocks.scroll.asked = Some(view);
+            self.asking = true;
+            return Some(after(wait, Message::AskPictures));
+        }
+        self.timeline.clocks.scroll.asked = Some(view);
+        self.timeline.clocks.scroll.asked_at = Some(Instant::now());
+        if self.wanted().is_empty() {
+            return None;
+        }
+        self.asking = true;
+        Some(after(timeline::ASK_EVERY, Message::AskPictures))
     }
 
     /// Tells the core which rows are in view, at most every 50 ms.
@@ -808,6 +877,7 @@ impl App {
             return Task::none();
         }
         let (first, last) = self.timeline.in_view(0.0);
+        self.timeline.clocks.scroll.reported = Some((first, last, self.timeline.at_end));
         let reads = self.reads();
         let was_reading = self.client.state().reading;
         if !self.client.visible(

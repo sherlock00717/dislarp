@@ -306,7 +306,7 @@ pub struct ClearUrls {
 
 #[derive(Debug)]
 struct ProviderRules {
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "the provider's name, kept beside its patterns")]
     name: String,
     url_pattern: Regex,
     rules: Vec<Regex>,
@@ -461,7 +461,7 @@ impl ClearUrls {
                     .unwrap_or_default()
             };
             compiled.push(ProviderRules {
-                name: name.to_string(),
+                name: name.clone(),
                 url_pattern,
                 rules: list("rules"),
                 raw_rules: list("rawRules"),
@@ -792,9 +792,7 @@ impl Regex {
                 None => true,
             };
             if failed {
-                let Some((next_pc, next_pos)) = stack.pop() else {
-                    return None;
-                };
+                let (next_pc, next_pos) = stack.pop()?;
                 pc = next_pc;
                 pos = next_pos;
             }

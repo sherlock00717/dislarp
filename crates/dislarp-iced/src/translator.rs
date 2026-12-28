@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use iced::Task;
 
+use dislarp_core::application::Action;
+
 use crate::app::{App, Message};
 
 /// What separates the texts a message's translation carries: the body, the
@@ -277,8 +279,8 @@ pub fn directed(
     base: &dislarp_core::translator::Settings,
 ) -> dislarp_core::translator::Settings {
     let mut settings = effective_settings(base, &entry.room);
-    settings.source_language = entry.source.clone();
-    settings.target_language = entry.target.clone();
+    settings.source_language.clone_from(&entry.source);
+    settings.target_language.clone_from(&entry.target);
     settings
 }
 
@@ -316,15 +318,43 @@ fn translate_request(app: &mut App, item: &str) -> Task<Message> {
     let Some(message) = app.client.state().message(item) else {
         return Task::none();
     };
-    let room = message
-        .channel_id
-        .clone()
-        .or(app.client.state().selected.clone())
-        .unwrap_or_default();
+    let in_aside = app
+        .aside
+        .as_deref()
+        .is_some_and(|aside| aside.messages.iter().any(|message| message.item == item));
+    let room = if in_aside {
+        app.aside
+            .as_ref()
+            .map(|aside| aside.room.clone())
+            .unwrap_or_default()
+    } else {
+        message
+            .channel_id
+            .clone()
+            .or(app.client.state().selected.clone())
+            .unwrap_or_default()
+    };
     let settings = dislarp_core::translator::settings();
     let Some(entry) = entry_for(&settings, message, &room) else {
+        // Auto source can't tell the text is already in the target
+        // language; say so instead of looking dead.
+        let effective = effective_settings(&settings, &room);
+        if dislarp_core::translator::enabled() && has_content(message) {
+            let source = dislarp_core::translator::resolve_source(&effective.source_language);
+            let target = dislarp_core::translator::resolve_target(&effective.target_language);
+            if source == target {
+                let name =
+                    dislarp_core::translator::language_name(&target).unwrap_or(target.as_str());
+                app.client.dispatch(Action::Notice(format!(
+                    "Already in {name} — nothing to translate."
+                )));
+            }
+        }
         return Task::none();
     };
+    app.translations
+        .room
+        .clone_from(&app.client.state().selected);
     app.translations.set_request(item, entry.clone());
     app.translations.set(item, State::Pending);
     let payload = entry.payload();
@@ -367,7 +397,10 @@ pub fn google_translate_url(source: &str, target: &str, text: &str) -> String {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
             encoded.push(char::from(byte));
         } else {
-            encoded.push_str(&format!("%{byte:02X}"));
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            encoded.push('%');
+            encoded.push(HEX[usize::from(byte >> 4)] as char);
+            encoded.push(HEX[usize::from(byte & 0x0F)] as char);
         }
     }
     format!("https://translate.google.com/#{source}/{target}/{encoded}")
@@ -448,7 +481,7 @@ pub fn outgoing_send(app: &mut App, text: &str) -> Option<Task<Message>> {
     Some(Task::perform(
         async move { dislarp_core::translator::translate_outgoing(&text, &settings, &room, auto).await },
         move |result| Message::OutgoingTranslated {
-            room: message_room.clone(),
+            room: message_room,
             result,
         },
     ))
@@ -538,7 +571,7 @@ mod tests {
 
         // A server override applies to its channels unless a channel entry
         // overrides it.
-        let mut with_guild = settings.clone();
+        let mut with_guild = settings;
         with_guild.guild_languages.insert(
             "10".to_string(),
             ChannelLanguage {

@@ -195,6 +195,12 @@ pub(super) mod motion {
         if look.item.is_empty() {
             return child;
         }
+        if !active(
+            dislarp_core::better_animations::enabled(),
+            ctx.layout.reduced_motion(),
+        ) {
+            return child;
+        }
         let now = dislarp_core::clock::now_ms();
         if !crate::timeline::clocks::row_is_fresh(&look.item, now) {
             return child;
@@ -477,19 +483,19 @@ fn translated_embeds(
                     continue;
                 }
                 match part {
-                    translator::Part::EmbedTitle { .. } => translated.title = value.clone(),
+                    translator::Part::EmbedTitle { .. } => translated.title.clone_from(value),
                     translator::Part::EmbedDescription { .. } => {
-                        translated.description = value.clone()
+                        translated.description.clone_from(value);
                     }
-                    translator::Part::EmbedFooter { .. } => translated.footer = value.clone(),
+                    translator::Part::EmbedFooter { .. } => translated.footer.clone_from(value),
                     translator::Part::EmbedFieldName { field, .. } => {
                         if let Some(name) = translated.fields.get_mut(*field) {
-                            name.name = value.clone();
+                            name.name.clone_from(value);
                         }
                     }
                     translator::Part::EmbedFieldValue { field, .. } => {
                         if let Some(field) = translated.fields.get_mut(*field) {
-                            field.value = value.clone();
+                            field.value.clone_from(value);
                         }
                     }
                     translator::Part::Body | translator::Part::Reply => {}
@@ -544,57 +550,6 @@ pub(crate) fn render_translation(
         reply,
         embeds: translated_embeds(entry, values, message),
     }
-}
-
-/// The message's quick-translate button, shown while its row is pointed
-/// at (and not while its menu or picker is open): it translates the
-/// message, or untranslates it when one is already shown. The plugin's
-/// `add_quick_translate_button` turns it off.
-fn quick_translate_button<'a>(
-    ctx: crate::ctx::Ctx<'a>,
-    index: usize,
-    message: &ChatMessage,
-) -> Option<Element<'a, Message>> {
-    let settings = dislarp_core::translator::settings();
-    if !crate::translator::quick_translate_enabled(&settings)
-        || message.deleted
-        || message.delivery != chat::Delivery::default()
-    {
-        return None;
-    }
-    let translated = ctx.translations.state(&message.item).is_some();
-    let label = if translated {
-        "Untranslate Message"
-    } else {
-        "Translate Message"
-    };
-    let theme = ctx.look.theme;
-    let face = ctx.look.glyph(
-        Icon::TextSelect,
-        16,
-        if translated {
-            theme.secondary
-        } else {
-            theme.link
-        },
-    );
-    let button = iced::widget::button(face)
-        .padding(0)
-        .on_press(Message::Menu(crate::menus::Event::Act(
-            crate::menus::MenuAct::QuickTranslate(message.item.clone()),
-            message.item.clone(),
-            crate::message::hover_bar::bar_menu_at(ctx, index),
-        )))
-        .style(controls::ink_style(theme.secondary, theme.text));
-    Some(
-        iced::widget::tooltip(
-            button,
-            controls::tip(theme, label),
-            iced::widget::tooltip::Position::Top,
-        )
-        .gap(3)
-        .into(),
-    )
 }
 
 /// Row `index`'s message, beside its gutter.
@@ -660,11 +615,18 @@ pub fn message_content<'a>(
         && message.notice.is_none()
         && !editing_row(ctx, message);
     let mut content = column![].width(if hugs { Length::Shrink } else { Length::Fill });
+    // The width text and pictures take in the row: worked out only for the
+    // rows that need it (attachments, embeds, or an author line).
+    let mut content_width: Option<f32> = None;
     // A translated message puts its body, reply quote and embeds back where
     // they were; the layout was worked out when the answer arrived.
-    let rendered = match ctx.translations.state(&message.item) {
-        Some(crate::translator::State::Done(_)) => ctx.translations.rendered(&message.item),
-        _ => None,
+    let rendered = if ctx.translations.states.is_empty() {
+        None
+    } else {
+        match ctx.translations.state(&message.item) {
+            Some(crate::translator::State::Done(_)) => ctx.translations.rendered(&message.item),
+            _ => None,
+        }
     };
     let body_ref = rendered
         .and_then(|rendered| rendered.body.as_ref())
@@ -686,7 +648,12 @@ pub fn message_content<'a>(
             container(timed_out_mark(
                 ctx,
                 message,
-                author_line(ctx, index, message),
+                author_line(
+                    ctx,
+                    index,
+                    message,
+                    *content_width.get_or_insert_with(|| content_width_of(ctx, index)),
+                ),
             ))
             .padding(Padding::ZERO.bottom(AUTHOR_GAP)),
         );
@@ -744,13 +711,15 @@ pub fn message_content<'a>(
         let indicator = thinking(ctx, message);
         content = content.push(motion::inline(ctx, 220.0, indicator));
     }
-    let history = dislarp_core::message_logger::edits(&message.item);
-    let shows_edits = message.edited || !history.is_empty();
+    // The history is only read for a message that was edited, and only
+    // when its earlier wordings show inline; most rows skip the logger.
+    let shows_edits = message.edited;
     // Earlier wordings inline beneath the current content, dimmed with an
     // "(edited)" timestamp, as Vencord's inlineEdits does; suppressed when
     // that setting is off, while the marker still opens the history modal.
     if shows_edits && message.notice.is_none() && !editing {
         if dislarp_core::message_logger::inline_edits() {
+            let history = dislarp_core::message_logger::edits(&message.item);
             let now = dislarp_core::clock::now_ms() / 1000;
             let twelve = ctx.layout.prefs.twelve_hour_clock;
             let dim = iced::Color {
@@ -784,60 +753,54 @@ pub fn message_content<'a>(
         .style(controls::ink_style(theme.muted, theme.text));
         content = content.push(marker);
     }
-    if let Some(line) = translation_line(ctx, message) {
+    if !ctx.translations.states.is_empty()
+        && let Some(line) = translation_line(ctx, message)
+    {
         content = content.push(container(line).padding(Padding::ZERO.top(4)));
     }
-    if hover_bar::lit(ctx, &message.item)
-        && let Some(quick) = quick_translate_button(ctx, index, message)
-    {
-        content = content.push(
-            container(quick)
-                .padding(Padding::ZERO.top(2))
-                .width(Length::Shrink),
-        );
-    }
-    let gallery = Gallery::of(
-        &message.attachments,
-        Placement::Message,
-        content_width_of(ctx, index),
-    );
-    if !gallery.is_empty() {
-        content = content.push(
-            container(crate::message::attachments::gallery(
-                ctx, index, message, &gallery,
-            ))
-            // Discord leaves 3px under a picture, measured against its next
-            // message.
-            .padding(Padding::ZERO.top(4).bottom(3)),
-        );
-    }
-    if let Some(stickers) = crate::message::attachments::stickers(ctx, message) {
-        content = content.push(container(stickers).padding(Padding::ZERO.top(4)));
-    }
-    for (at, (index, attachment)) in files(message, Placement::Message).enumerate() {
-        // A voice message's recording is its first attachment.
-        if at == 0
-            && let Some(voice) = &message.voice
-        {
-            content = content.push(crate::playback::voice_card(ctx, message, voice));
-            continue;
-        }
-        if attachment.audio {
+    // Most messages carry no attachments: skip the gallery and file passes
+    // (and the width work they need) entirely.
+    if !message.attachments.is_empty() {
+        let width = *content_width.get_or_insert_with(|| content_width_of(ctx, index));
+        let gallery = Gallery::of(&message.attachments, Placement::Message, width);
+        if !gallery.is_empty() {
             content = content.push(
-                container(crate::playback::audio_card(ctx, message, index, attachment))
-                    .padding(Padding::ZERO.top(4)),
+                container(crate::message::attachments::gallery(
+                    ctx, index, message, &gallery,
+                ))
+                // Discord leaves 3px under a picture, measured against its
+                // next message.
+                .padding(Padding::ZERO.top(4).bottom(3)),
             );
-            continue;
         }
-        content = content.push(
-            container(crate::message::attachments::file_card(
-                ctx,
-                &message.item,
-                index,
-                attachment,
-            ))
-            .padding(Padding::ZERO.top(4)),
-        );
+        if let Some(stickers) = crate::message::attachments::stickers(ctx, message) {
+            content = content.push(container(stickers).padding(Padding::ZERO.top(4)));
+        }
+        for (at, (index, attachment)) in files(message, Placement::Message).enumerate() {
+            // A voice message's recording is its first attachment.
+            if at == 0
+                && let Some(voice) = &message.voice
+            {
+                content = content.push(crate::playback::voice_card(ctx, message, voice));
+                continue;
+            }
+            if attachment.audio {
+                content = content.push(
+                    container(crate::playback::audio_card(ctx, message, index, attachment))
+                        .padding(Padding::ZERO.top(4)),
+                );
+                continue;
+            }
+            content = content.push(
+                container(crate::message::attachments::file_card(
+                    ctx,
+                    &message.item,
+                    index,
+                    attachment,
+                ))
+                .padding(Padding::ZERO.top(4)),
+            );
+        }
     }
     if let Some(poll) = &message.poll {
         content = content.push(crate::polls::view(ctx, message, poll));
@@ -848,8 +811,9 @@ pub fn message_content<'a>(
                 let (embed, laid) = rendered
                     .and_then(|rendered| rendered.embeds.get(place))
                     .map_or((embed, default), |(embed, laid)| (embed, laid));
+                let width = *content_width.get_or_insert_with(|| content_width_of(ctx, index));
                 content = content.push(crate::message::embed::embed(
-                    ctx, index, message, place, embed, laid,
+                    ctx, index, message, place, embed, laid, width,
                 ));
             }
         }
@@ -1882,11 +1846,10 @@ fn timed_out_mark<'a>(
     message: &ChatMessage,
     line: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let now = dislarp_core::clock::now_ms();
-    if !message
-        .author_timed_out_until
-        .is_some_and(|until| until > now)
-    {
+    let Some(until) = message.author_timed_out_until else {
+        return line;
+    };
+    if until <= dislarp_core::clock::now_ms() {
         return line;
     }
     let theme = ctx.look.theme;
@@ -1956,6 +1919,7 @@ fn author_line<'a>(
     ctx: crate::ctx::Ctx<'a>,
     index: usize,
     message: &'a ChatMessage,
+    content_width: f32,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let cosmetics = ctx.state.cosmetics;
@@ -2006,7 +1970,7 @@ fn author_line<'a>(
     let hover = crate::theme_effects::name_hover_effect(ctx, &shown_author);
     // A name longer than its room (the bubble's share, or the lane, less
     // its time) ends in "…" rather than widening its bubble past it.
-    let room = (content_width_of(ctx, index) - NAME_TIME_ROOM).max(48.0);
+    let room = (content_width - NAME_TIME_ROOM).max(48.0);
     let name_size = theme.type_size("names", text_size(ctx));
     let long = shown_author.chars().count() as f32 * name_size * 0.62 > room;
     let name_font = {
@@ -2617,9 +2581,11 @@ pub fn irc_left(
 /// column on.
 pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
     let (lane, _) = ctx.lane_place(row);
-    if let Some(left) = ctx
-        .row_message(row)
-        .and_then(|message| irc_column_left(ctx, message))
+    let layout = ctx.themes.package_layout(&ctx.look.theme.id);
+    if let Some(message) = ctx.row_message(row)
+        && message.notice.is_none()
+        && let Some(layout) = layout
+        && let Some(left) = irc_left(layout, ctx.look.theme, text_size(ctx))
     {
         return (lane.width - left - END_PAD).max(0.0);
     }
@@ -2627,7 +2593,6 @@ pub fn content_width_of(ctx: crate::ctx::Ctx<'_>, row: usize) -> f32 {
     // In a theme's bubbles, what's sized from the room (pictures, embeds)
     // fits inside the bubble: its share of the lane, less its padding. A
     // picture wider than that widened the bubble's words past it.
-    let layout = ctx.themes.package_layout(&ctx.look.theme.id);
     match layout.filter(|layout| layout.messages == Some(MessageStyle::Bubbles)) {
         Some(layout) => {
             let (across, _) = layout

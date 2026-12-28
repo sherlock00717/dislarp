@@ -13,7 +13,7 @@
 
 <p align="center">
   <b>A Discord client without the web browser.</b><br>
-  About 30 MB of RAM idle, where Discord's app takes 720 MB (<a href="#measured-against-discord">measured as Vesktop</a>).
+  About 24 MB of RAM idle, where Discord's app takes 720 MB (<a href="#measured-against-discord">measured as Vesktop</a>).
 </p>
 
 <p align="center">
@@ -44,26 +44,26 @@ Discord's desktop app is a whole ass Chromium running Discord's website, and it
 sits at about 720 MB of RAM doing nothing (insane, I know right?!?). That
 annoyed me enough to write my own in Rust.
 
-Dislarp does the same job (doing nothing) in about 30 MB. There's no browser
+Dislarp does the same job (doing nothing) in about 24 MB. There's no browser
 engine anywhere in it or near it: it talks to Discord's API itself and draws its
 own window with [iced](https://iced.rs), like a game would. Your
 servers, DMs, friends, voice and GIFs are all there, and if you know Discord,
 you already know where everything is.
 
 It opens fast af, too. I timed both, from clicking the icon to reading my
-messages: Discord took 8 seconds on my Windows PC, Dislarp took 0.22 seconds,
+messages: Discord took 8 seconds on my Windows PC, Dislarp took 0.14 seconds,
 because it shows the messages it saved last time and catches up while you read.
 
 ## Measured against Discord
 
 <table>
   <tr><th></th><th>Vesktop memory</th><th>Dislarp memory</th><th>Vesktop CPU</th><th>Dislarp CPU</th></tr>
-  <tr><td>Idle</td><td>724 MB</td><td>30 MB (−96%)</td><td>0.11%</td><td>0.015% (−86%)</td></tr>
+  <tr><td>Idle</td><td>724 MB</td><td>24 MB (−97%)</td><td>0.11%</td><td>0.015% (−86%)</td></tr>
   <tr><td>Image-heavy channel</td><td>706 MB</td><td>41 MB (−94%)</td><td>0.17%</td><td>0.008% (−95%)</td></tr>
   <tr><td>In a call</td><td>888 MB</td><td>44 MB (−95%)</td><td>0.46%</td><td>0.33% (−28%)</td></tr>
   <tr><td>Sharing your screen¹</td><td>1,013 MB</td><td>113 MB (−89%)</td><td>2.15%</td><td>1.1% (−48%)</td></tr>
   <tr><th></th><th colspan="2">Discord</th><th colspan="2">Dislarp</th></tr>
-  <tr><td>Opening the app²</td><td colspan="2" align="center">8 s</td><td colspan="2" align="center">0.22 s (36× faster)</td></tr>
+  <tr><td>Opening the app²</td><td colspan="2" align="center">8 s</td><td colspan="2" align="center">0.14 s (57× faster)</td></tr>
 </table>
 
 <details>
@@ -84,10 +84,11 @@ RTX 3090 sending H264. Encoding on the processor with x264 instead, it takes
 rather than Vesktop, timed on my Windows PC. Dislarp shows the messages it saved
 last time and catches up while you read.
 
-Memory and CPU measured on 25 October 2026, and screen sharing on 27 October,
-all on the same PC. The machine, what "memory" counts and how each scenario ran
-are in [the measurements](docs/measurements/README.md). Your numbers will depend
-on how many servers and DMs you have.
+Measured on 25 October 2026, and screen sharing on 27 October, on the same PC,
+with idle memory, opening and CPU re-measured on the current build. The
+machine, what "memory" counts and how each scenario ran are in [the
+measurements](docs/measurements/README.md). Your numbers will depend on how
+many servers and DMs you have.
 
 </details>
 
@@ -294,7 +295,7 @@ Advanced**.
 ### Linux
 
 It runs great on both X11 and Wayland, screen sharing too (Hyprland here).
-Every release has two packages, on the
+Every release has these packages, on the
 [latest release](https://github.com/sherlock00717/dislarp/releases/latest):
 
 - **AppImage**, `Dislarp-…-x86_64.AppImage`, or `Dislarp-…-aarch64.AppImage`
@@ -305,6 +306,10 @@ Every release has two packages, on the
 - **Arch package**, `dislarp-…-x86_64.pkg.tar.zst`. Install it with
   `sudo pacman -U` and the file or its link. Rather build it yourself? The
   [PKGBUILD](packaging/arch/PKGBUILD) builds the release's tag from source.
+- **Debian/Ubuntu package**, `dislarp_…_amd64.deb`. Install it with
+  `sudo apt install ./dislarp_*.deb`.
+- **Fedora/openSUSE package**, `dislarp-….x86_64.rpm`. Install it with
+  `sudo dnf install ./dislarp-*.rpm`.
 
 Then link your account with the QR code, as on Windows.
 
@@ -351,8 +356,9 @@ marked **Pre-release**, newest first, each with a list of what changed:
 - **Windows:** the installer, or the portable ZIP for x64 or ARM64. Extract
   the ZIP and double-click `dislarp.exe`.
 - **Linux:** the AppImage for x86_64 or aarch64. `chmod +x` it and run it.
-- **Arch Linux:** the `.pkg.tar.zst`. Install it with `sudo pacman -U` and the
-  file or its link.
+- **Distro packages:** the Arch `.pkg.tar.zst`, Debian/Ubuntu `.deb` and
+  Fedora/openSUSE `.rpm`. Install them with `sudo pacman -U`, `sudo apt
+  install ./dislarp_*.deb` or `sudo dnf install ./dislarp-*.rpm`.
 
 They're untested between releases, so expect the odd rough edge.
 

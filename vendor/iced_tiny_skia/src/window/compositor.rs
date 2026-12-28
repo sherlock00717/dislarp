@@ -255,50 +255,69 @@ pub fn present(
             })
         })
         .unwrap_or_else(|| vec![Rectangle::with_size(viewport.logical_size())]);
+    // Dislarp port (patch 46): a frame with no visual change still has to
+    // commit. winit asked for a Wayland frame callback through
+    // `on_pre_present`; the compositor only fires it on a surface commit.
+    // Skipping the commit leaves that callback outstanding forever, so winit
+    // never sends another RedrawRequested and the window freezes while its
+    // event loop stays alive. A commit with zero damage is no better: KWin
+    // does not repaint it and never releases the buffer. One damaged corner
+    // pixel is a real commit for KWin and costs nothing to draw.
+    let corner = Rectangle {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let damage = if damage.is_empty() {
+        vec![corner]
+    } else {
+        damage
+    };
     let shown = if buffer.age() == 1 {
         Some(damage.clone())
     } else {
         shown
     }
-    .map(|shown| physical(&merged(damage::group(shown, bounds)), viewport));
+    .map(|shown| {
+        let mut shown = physical(&merged(damage::group(shown, bounds)), viewport);
+        if shown.is_empty() {
+            shown = physical(&[corner], viewport);
+        }
+        shown
+    });
 
     let diffed = start.map(|_| Instant::now());
     let (mut regions, mut area) = (0, 0.0);
 
-    if damage.is_empty() {
-        if let Some(last_layers) = last_layers {
-            surface.layer_stack.push_front(last_layers.clone());
-        }
-    } else {
-        surface
-            .layer_stack
-            .push_front((renderer.layers().to_vec(), background_color));
+    surface
+        .layer_stack
+        .push_front((renderer.layers().to_vec(), background_color));
 
-        let damage = merged(damage::group(
-            damage,
-            Rectangle::with_size(viewport.logical_size()),
-        ));
+    let damage = merged(damage::group(
+        damage,
+        Rectangle::with_size(viewport.logical_size()),
+    ));
 
-        let mut pixels = tiny_skia::PixmapMut::from_bytes(
-            bytemuck::cast_slice_mut(&mut buffer),
-            physical_size.width,
-            physical_size.height,
-        )
-        .expect("Create pixel map");
+    let mut pixels = tiny_skia::PixmapMut::from_bytes(
+        bytemuck::cast_slice_mut(&mut buffer),
+        physical_size.width,
+        physical_size.height,
+    )
+    .expect("Create pixel map");
 
-        if hook.is_some() {
-            regions = damage.len();
-            area = damage.iter().map(Rectangle::area).sum();
-        }
-
-        renderer.draw(
-            &mut pixels,
-            &mut surface.clip_mask,
-            viewport,
-            &damage,
-            background_color,
-        );
+    if hook.is_some() {
+        regions = damage.len();
+        area = damage.iter().map(Rectangle::area).sum();
     }
+
+    renderer.draw(
+        &mut pixels,
+        &mut surface.clip_mask,
+        viewport,
+        &damage,
+        background_color,
+    );
 
     let drawn = start.map(|_| Instant::now());
     let shown_area = hook.and(shown.as_ref()).map(|shown| {
@@ -308,6 +327,8 @@ pub fn present(
             .sum()
     });
     on_pre_present();
+    // Dislarp port (patch 46): the frame always commits, even when its
+    // damage is the one-pixel keepalive above; see the comment there.
     let presented = match shown {
         Some(shown) => buffer.present_with_damage(&shown),
         None => buffer.present(),

@@ -1966,7 +1966,8 @@ fn preview_add_friend_page_sends_local_requests_without_errors() {
     );
     let _ = app.update(Message::Friends(friends::Event::AddName("Erin".into())));
     interact(&mut app, |ui| {
-        ui.click("Send Friend Request").expect("Send Friend Request");
+        ui.click("Send Friend Request")
+            .expect("Send Friend Request");
     });
     let state = app.client.state();
     assert!(
@@ -1977,13 +1978,17 @@ fn preview_add_friend_page_sends_local_requests_without_errors() {
         "the request stays in the local list"
     );
     assert!(state.notice.is_none(), "no backend error notice");
-    assert_eq!(app.friends.add_name, "", "the field clears for the next name");
+    assert_eq!(
+        app.friends.add_name, "",
+        "the field clears for the next name"
+    );
     assert!(shows(&app, "Sent Erin a friend request."));
 
     // A second send clears again and keeps both requests.
     let _ = app.update(Message::Friends(friends::Event::AddName("Maya".into())));
     interact(&mut app, |ui| {
-        ui.click("Send Friend Request").expect("Send Friend Request");
+        ui.click("Send Friend Request")
+            .expect("Send Friend Request");
     });
     assert_eq!(app.client.state().friend_requests.len(), 2);
     assert_eq!(app.friends.add_name, "");

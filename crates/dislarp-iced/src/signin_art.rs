@@ -6,35 +6,32 @@
 //! window size and pixel density, composited into a single opaque
 //! full-window picture, and copied onto the frame 1:1.
 //!
-//! The living layer is drawn every frame as vector paths and circles under
-//! the canvas transform: drifting aurora ribbons, a twinkling starfield,
-//! orbiting light trails, floating motes, soft pulsing rings and parallax
-//! sparkles. tiny-skia rasterises vectors with anti-aliasing at sub-pixel
-//! positions, so their motion is continuous at any speed instead of
-//! stepping a whole device pixel at a time the way translating a cached
-//! raster does, and there is no per-frame bilinear resampling of large
-//! sprites. The two layers are separate canvases stacked by [`ambient`] so
-//! the vectors draw over the baked backdrop.
+//! The living layer is drawn every frame as soft vector aurora ribbons
+//! under the canvas transform. tiny-skia rasterises vectors with
+//! anti-aliasing at sub-pixel positions, so their motion is continuous at
+//! any speed instead of stepping a whole device pixel at a time the way
+//! translating a cached raster does, and there is no per-frame bilinear
+//! resampling of large sprites. The two layers are separate canvases
+//! stacked by [`ambient`] so the ribbons draw over the baked backdrop.
+//!
+//! There are no dot, speck or sparkle decorations in the scene: the
+//! backdrop is a calm wash of soft gradients and drifting aurora only.
 //!
 //! Everything is a pure function of `phase` (seconds): with reduced motion
 //! the caller stops advancing the clock and the scene rests.
 
 use std::cell::RefCell;
-use std::f32::consts::{PI, SQRT_2, TAU};
+use std::f32::consts::{SQRT_2, TAU};
 use std::fmt::Write as _;
-use std::sync::LazyLock;
 use std::time::Instant;
 
 use dislarp_iced_kit::canvas::{Canvas, handle as canvas_handle, svg_handle};
 use dislarp_iced_kit::renderer::gpu;
 use iced::advanced::image::Handle;
 use iced::widget::canvas;
-use iced::widget::canvas::{Path, path::arc::Elliptical};
+use iced::widget::canvas::Path;
 use iced::widget::stack;
-use iced::{
-    Color, Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme as IcedTheme, Vector,
-    mouse,
-};
+use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme as IcedTheme, mouse};
 
 /// Advances a scene clock by the time since the last tick. A clock that has
 /// not ticked yet starts at `now` without moving.
@@ -66,24 +63,6 @@ pub fn ambient<'a, Message: 'a>(phase: f32, scale: f32) -> Element<'a, Message> 
 // ---------------------------------------------------------------------------
 // Motion helpers.
 // ---------------------------------------------------------------------------
-
-/// Smooth 0→1→0 progress over `period` seconds (0 at phase 0, 0.5 a quarter
-/// of the way in, 1 at half a period).
-fn progress(phase: f32, period: f32) -> f32 {
-    if !phase.is_finite() || !period.is_finite() || period <= 0.0 {
-        return 0.0;
-    }
-    (0.5 - 0.5 * (TAU * phase / period).cos()).clamp(0.0, 1.0)
-}
-
-/// A deterministic 0→1 hash for scattering elements without storing state.
-fn hash01(n: u32) -> f32 {
-    let mut x = n.wrapping_add(0x9e_37_79_b9);
-    x = (x ^ (x >> 16)).wrapping_mul(0x7f_eb_35_2d);
-    x = (x ^ (x >> 15)).wrapping_mul(0x84_6c_a6_8b);
-    x ^= x >> 16;
-    (x as f64 / f64::from(u32::MAX)) as f32
-}
 
 /// A colour from `0xRRGGBB` and an alpha, clamped to valid canvas colour
 /// bounds.
@@ -123,17 +102,6 @@ const ORB_TWO: f32 = 90.0;
 const GLOW_SCALE: f32 = 0.25;
 
 // Living layer tuning.
-const STAR_COUNT: usize = 48;
-const MOTE_COUNT: usize = 8;
-/// Four-point sparkles: the three of the original mockup plus two fainter
-/// accents away from the centre.
-const SPARKLE_SPOTS: [(f32, f32, f32, f32); 5] = [
-    (0.72, 0.07, 0.0, 15.0),
-    (0.96, 0.44, 1.0, 16.0),
-    (0.07, 0.74, 1.7, 15.0),
-    (0.54, 0.93, 0.6, 11.0),
-    (0.26, 0.06, 2.1, 10.0),
-];
 /// (vertical fraction, amplitude fraction, wavelength fraction, speed, shift)
 const RIBBONS: [(f32, f32, f32, f32, f32); 3] = [
     (0.13, 0.045, 1.05, 0.21, 0.4),
@@ -141,10 +109,6 @@ const RIBBONS: [(f32, f32, f32, f32, f32); 3] = [
     (0.87, 0.045, 1.22, 0.18, 4.0),
 ];
 const AURORA_STEPS: usize = 16;
-const ORBITS: [(bool, f32, f32, f32, f32, f32); 2] = [
-    (true, 136.0, 48.0, -0.42, 11.0, 0.0),
-    (false, 68.0, 26.0, 0.55, 8.5, 2.3),
-];
 
 // ---------------------------------------------------------------------------
 // Baked backdrop: one static full-window picture.
@@ -226,6 +190,10 @@ fn premultiplied(handle: &Handle) -> Option<(u32, u32, Vec<u8>)> {
 
 /// Lays premultiplied `source` over opaque premultiplied `target` at
 /// `(left, top)` in device pixels, scaled by `opacity`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "two raster sizes and the paste position"
+)]
 fn composite(
     target: &mut [u8],
     tw: u32,
@@ -283,6 +251,10 @@ fn composite(
 }
 
 /// Draws a sprite handle centred on logical `(cx, cy)` over the backdrop.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the backdrop and the sprite's place over it"
+)]
 fn overlay(
     target: &mut [u8],
     tw: u32,
@@ -428,234 +400,12 @@ struct Living {
     phase: f32,
 }
 
-/// A twinkling star: fixed position with a small sub-pixel drift. Its
-/// `radius` breathes with the twinkle, and `tier` picks one of three
-/// brightness groups so a whole tier can be filled as one path.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Star {
-    x: f32,
-    y: f32,
-    radius: f32,
-    halo: f32,
-    tier: u8,
-}
-
-/// The phase-independent part of a star, computed once.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct StarSeed {
-    u: f32,
-    v: f32,
-    seed: f32,
-    drift: f32,
-    period: f32,
-    base: f32,
-    tier: u8,
-}
-
-impl StarSeed {
-    fn at(i: usize) -> Self {
-        let n = i as u32;
-        let u = 0.02 + 0.96 * hash01(n * 7 + 1);
-        let v = 0.02 + 0.96 * hash01(n * 7 + 2);
-        let seed = hash01(n * 7 + 3);
-        let drift = 4.0 + 9.0 * hash01(n * 7 + 4);
-        let period = 3.0 + 4.5 * hash01(n * 7 + 5);
-        let bright = hash01(n * 7 + 6);
-        let tier = if bright > 0.86 {
-            2
-        } else if bright > 0.45 {
-            1
-        } else {
-            0
-        };
-        let base = match tier {
-            2 => 1.55 + 0.55 * bright,
-            1 => 0.9 + 0.5 * bright,
-            _ => 0.55 + 0.55 * bright,
-        };
-        Self {
-            u,
-            v,
-            seed,
-            drift,
-            period,
-            base,
-            tier,
-        }
-    }
-}
-
-static STAR_SEEDS: LazyLock<[StarSeed; STAR_COUNT]> =
-    LazyLock::new(|| std::array::from_fn(StarSeed::at));
-
-fn star(i: usize, w: f32, h: f32, phase: f32) -> Star {
-    let seed = &STAR_SEEDS[i];
-    let sway_x = (phase * 0.035 + seed.seed * TAU).sin();
-    let sway_y = (phase * 0.028 + seed.seed * 3.7).cos();
-    let twinkle = 0.5 + 0.5 * (TAU * phase / seed.period + seed.seed * TAU * 2.0).sin();
-    let radius = seed.base * (0.55 + 0.45 * twinkle);
-    Star {
-        x: (seed.u * w + sway_x * seed.drift).clamp(0.0, w),
-        y: (seed.v * h + sway_y * seed.drift * 0.6).clamp(0.0, h),
-        radius,
-        halo: if seed.tier == 2 { radius * 3.2 } else { 0.0 },
-        tier: seed.tier,
-    }
-}
-
-/// A floating mote: drifts upward, sways, breathes, and shrinks to nothing
-/// at the window's top and bottom edges so its wrap is invisible.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Mote {
-    x: f32,
-    y: f32,
-    radius: f32,
-    halo: f32,
-}
-
-/// The phase-independent part of a mote, computed once.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct MoteSeed {
-    u: f32,
-    v: f32,
-    seed: f32,
-    speed: f32,
-    base: f32,
-    period: f32,
-}
-
-impl MoteSeed {
-    fn at(i: usize) -> Self {
-        let n = i as u32;
-        let u = 0.04 + 0.92 * hash01(n * 11 + 31);
-        let v = hash01(n * 11 + 32);
-        let seed = hash01(n * 11 + 33);
-        let speed = 5.0 + 9.0 * hash01(n * 11 + 34);
-        let base = 1.1 + 1.1 * hash01(n * 11 + 35);
-        Self {
-            u,
-            v,
-            seed,
-            speed,
-            base,
-            period: 5.5 + 3.0 * seed,
-        }
-    }
-}
-
-static MOTE_SEEDS: LazyLock<[MoteSeed; MOTE_COUNT]> =
-    LazyLock::new(|| std::array::from_fn(MoteSeed::at));
-
-fn mote(i: usize, w: f32, h: f32, phase: f32) -> Mote {
-    let seed = &MOTE_SEEDS[i];
-    let y = (seed.v * h - phase * seed.speed).rem_euclid(h.max(1.0));
-    let x = (seed.u * w + (phase * 0.12 + seed.seed * TAU).sin() * 22.0).clamp(0.0, w);
-    let breathe = 0.5 + 0.5 * (TAU * phase / seed.period + seed.seed * TAU).sin();
-    let edge = ((y / h.max(1.0)).min(1.0 - y / h.max(1.0)) * 10.0).clamp(0.0, 1.0);
-    let radius = seed.base * (0.6 + 0.4 * breathe) * edge;
-    Mote {
-        x,
-        y,
-        radius,
-        halo: radius * 4.5,
-    }
-}
-
 /// The vertical displacement of an aurora ribbon at `x`: two summed waves,
 /// bounded by `amplitude`.
 fn wave_y(x: f32, base_y: f32, amplitude: f32, wavelength: f32, shift: f32) -> f32 {
     let primary = (TAU * x / wavelength + shift).sin();
     let secondary = (TAU * x / (wavelength * 0.43) - shift * 1.3).sin();
     base_y + amplitude * (0.75 * primary + 0.25 * secondary)
-}
-
-/// A fill with the even-odd rule, so a ring is an outer shape with an
-/// inner hole in one filled path.
-fn ring_fill(rgb: u32, alpha: f32) -> canvas::Fill {
-    canvas::Fill {
-        style: canvas::Style::Solid(ink(rgb, alpha)),
-        rule: canvas::fill::Rule::EvenOdd,
-    }
-}
-
-/// A pulsing ring's radius factor and opacity at `phase`: expands from
-/// `0.86` to `1.26` while its opacity rises and falls smoothly over one
-/// period, so the loop has no visible restart.
-fn pulse_ring(phase: f32, period: f32, delay: f32) -> (f32, f32) {
-    if !phase.is_finite() || !period.is_finite() || period <= 0.0 {
-        return (0.86, 0.0);
-    }
-    let t = ((phase - delay) / period).rem_euclid(1.0);
-    let envelope = (PI * t).sin().max(0.0);
-    (0.86 + 0.40 * t, 0.18 * envelope)
-}
-
-/// A point on a tilted ellipse, running clockwise from the right, with the
-/// tilt's sine and cosine already resolved.
-fn orbit_point_tilted(
-    center: Point,
-    rx: f32,
-    ry: f32,
-    sin_t: f32,
-    cos_t: f32,
-    angle: f32,
-) -> Point {
-    let (sin_a, cos_a) = angle.sin_cos();
-    let (ex, ey) = (rx * cos_a, ry * sin_a);
-    Point::new(
-        center.x + ex * cos_t - ey * sin_t,
-        center.y + ex * sin_t + ey * cos_t,
-    )
-}
-
-/// A point on a tilted ellipse, running clockwise from the right.
-#[cfg(test)]
-fn orbit_point(center: Point, rx: f32, ry: f32, tilt: f32, angle: f32) -> Point {
-    let (sin_t, cos_t) = tilt.sin_cos();
-    orbit_point_tilted(center, rx, ry, sin_t, cos_t, angle)
-}
-
-/// Appends a four-point sparkle to a path builder, centred on `center`,
-/// turned by `rotation`.
-fn append_sparkle(path: &mut canvas::path::Builder, center: Point, radius: f32, rotation: f32) {
-    let point = |angle: f32, reach: f32| -> Point {
-        Point::new(
-            center.x + angle.cos() * reach,
-            center.y + angle.sin() * reach,
-        )
-    };
-    for k in 0..4 {
-        let tip = rotation - PI / 2.0 + k as f32 * PI / 2.0;
-        let control = tip + PI / 4.0;
-        let next = tip + PI / 2.0;
-        if k == 0 {
-            path.move_to(point(tip, radius));
-        }
-        path.quadratic_curve_to(point(control, radius * 0.18), point(next, radius));
-    }
-    path.close();
-}
-
-/// The two orb centres the baked backdrop uses.
-fn orb_center(which: bool, w: f32, h: f32) -> Point {
-    if which {
-        Point::new(w * 0.89 - ORB_ONE / 2.0, h * 0.14 + ORB_ONE / 2.0)
-    } else {
-        Point::new(w * 0.08 + ORB_TWO / 2.0, h * 0.81 - ORB_TWO / 2.0)
-    }
-}
-
-/// Fills one path containing all `spots` as circles.
-fn fill_circles(frame: &mut canvas::Frame<Renderer>, spots: &[(Point, f32)], color: Color) {
-    if spots.is_empty() {
-        return;
-    }
-    let path = Path::new(|path| {
-        for &(center, radius) in spots {
-            path.circle(center, radius);
-        }
-    });
-    frame.fill(&path, color);
 }
 
 fn draw_aurora(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) {
@@ -703,172 +453,6 @@ fn draw_aurora(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) 
     }
 }
 
-/// The two static orbit outlines, built once per window size: they do not
-/// depend on `phase`, so they are cached instead of rebuilt every frame.
-fn orbit_rings_path(w: f32, h: f32) -> Path {
-    let half_width = 0.55;
-    let centers = [orb_center(false, w, h), orb_center(true, w, h)];
-    Path::new(|path| {
-        for &(which, rx, ry, tilt, _, _) in &ORBITS {
-            let center = centers[usize::from(which)];
-            for grow in [half_width, -half_width] {
-                path.ellipse(Elliptical {
-                    center,
-                    radii: Vector::new(rx + grow, ry + grow),
-                    rotation: Radians(tilt),
-                    start_angle: Radians(0.0),
-                    end_angle: Radians(TAU),
-                });
-            }
-        }
-    })
-}
-
-thread_local! {
-    static ORBIT_RINGS: RefCell<Vec<((u32, u32), Path)>> =
-        const { RefCell::new(Vec::new()) };
-}
-
-/// Fills the cached orbit outlines for a `w`×`h` canvas.
-fn fill_orbit_rings(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32) {
-    let key = (w.round() as u32, h.round() as u32);
-    ORBIT_RINGS.with_borrow_mut(|cache| {
-        if !cache.iter().any(|(k, _)| *k == key) {
-            if cache.len() >= 3 {
-                cache.remove(0);
-            }
-            cache.push((key, orbit_rings_path(w, h)));
-        }
-        let (_, path) = cache.last().expect("the ring path was just cached");
-        frame.fill(path, ring_fill(0x7b66ff, 0.15));
-    });
-}
-
-fn draw_orbits(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) {
-    let centers = [orb_center(false, w, h), orb_center(true, w, h)];
-    fill_orbit_rings(frame, w, h);
-
-    // Comets: halo, bright head + first trailing light, and fainter tails,
-    // each group one filled path.
-    let zero = (Point::new(0.0, 0.0), 0.0);
-    let mut halos = [zero; 2];
-    let mut halo_count = 0;
-    let mut heads = [zero; 4];
-    let mut head_count = 0;
-    let mut tails = [zero; 4];
-    let mut tail_count = 0;
-    for &(which, rx, ry, tilt, period, delay) in &ORBITS {
-        let center = centers[usize::from(which)];
-        let (sin_t, cos_t) = tilt.sin_cos();
-        let angle = (TAU * (phase - delay) / period).rem_euclid(TAU);
-        for trail in 0..4 {
-            let at = orbit_point_tilted(center, rx, ry, sin_t, cos_t, angle - trail as f32 * 0.11);
-            let core = 2.4 * (1.0 - 0.24 * trail as f32);
-            match trail {
-                0 => {
-                    halos[halo_count] = (at, core * 2.8);
-                    halo_count += 1;
-                    heads[head_count] = (at, core);
-                    head_count += 1;
-                }
-                1 => {
-                    heads[head_count] = (at, core);
-                    head_count += 1;
-                }
-                _ => {
-                    tails[tail_count] = (at, core);
-                    tail_count += 1;
-                }
-            }
-        }
-    }
-    fill_circles(frame, &halos[..halo_count], ink(0x7762ff, 0.16));
-    fill_circles(frame, &heads[..head_count], ink(0xc4b5ff, 0.82));
-    fill_circles(frame, &tails[..tail_count], ink(0xa48fff, 0.36));
-
-    // Soft pulsing rings around each orb. Two delays so the rings blink
-    // alternately; each delay is one path across both orbs.
-    for delay in [0.0, 2.4] {
-        let (factor, alpha) = pulse_ring(phase, 4.8, delay);
-        if alpha <= 0.0 {
-            continue;
-        }
-        let path = Path::new(|path| {
-            for (which, base) in [(false, 26.0), (true, 46.0)] {
-                let center = centers[usize::from(which)];
-                let radius = base * factor;
-                path.circle(center, radius + 0.6);
-                path.circle(center, radius - 0.6);
-            }
-        });
-        frame.fill(&path, ring_fill(0x8d7aff, alpha));
-    }
-}
-
-fn draw_starfield(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) {
-    let zero = (Point::new(0.0, 0.0), 0.0);
-    let mut tiers = [[zero; STAR_COUNT]; 3];
-    let mut counts = [0usize; 3];
-    let mut halos = [zero; STAR_COUNT];
-    let mut halo_count = 0;
-    for i in 0..STAR_COUNT {
-        let star = star(i, w, h, phase);
-        if star.radius <= 0.02 {
-            continue;
-        }
-        let center = Point::new(star.x, star.y);
-        let tier = usize::from(star.tier);
-        tiers[tier][counts[tier]] = (center, star.radius);
-        counts[tier] += 1;
-        if star.halo > 0.0 {
-            halos[halo_count] = (center, star.halo);
-            halo_count += 1;
-        }
-    }
-    fill_circles(frame, &halos[..halo_count], ink(0x7762ff, 0.12));
-    let alpha = [0.34, 0.56, 0.86];
-    for (tier, spots) in tiers.iter().enumerate() {
-        fill_circles(frame, &spots[..counts[tier]], ink(0xd8cdff, alpha[tier]));
-    }
-}
-
-fn draw_motes(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) {
-    let zero = (Point::new(0.0, 0.0), 0.0);
-    let mut halos = [zero; MOTE_COUNT];
-    let mut cores = [zero; MOTE_COUNT];
-    let mut count = 0;
-    for i in 0..MOTE_COUNT {
-        let mote = mote(i, w, h, phase);
-        if mote.radius <= 0.03 {
-            continue;
-        }
-        let center = Point::new(mote.x, mote.y);
-        halos[count] = (center, mote.halo);
-        cores[count] = (center, mote.radius);
-        count += 1;
-    }
-    fill_circles(frame, &halos[..count], ink(0x7762ff, 0.035));
-    fill_circles(frame, &cores[..count], ink(0xc9bcff, 0.22));
-}
-
-fn draw_sparkles(frame: &mut canvas::Frame<Renderer>, w: f32, h: f32, phase: f32) {
-    let zero = (Point::new(0.0, 0.0), 0.0);
-    let mut halos = [zero; SPARKLE_SPOTS.len()];
-    let mut halo_count = 0;
-    for (fx, fy, delay, base) in SPARKLE_SPOTS {
-        let pulse = progress(phase - delay, 3.0);
-        let alpha = 0.26 + 0.66 * pulse;
-        let rotation = 0.35 * pulse;
-        let radius = base * (0.8 + 0.34 * pulse);
-        let center = Point::new(w * fx, h * fy);
-        halos[halo_count] = (center, radius * 0.62);
-        halo_count += 1;
-        let path = Path::new(|path| append_sparkle(path, center, radius, rotation));
-        frame.fill(&path, ink(0x8f7bff, alpha));
-    }
-    fill_circles(frame, &halos[..halo_count], ink(0x7762ff, 0.045));
-}
-
 impl<Message> canvas::Program<Message> for Living {
     type State = ();
 
@@ -890,10 +474,6 @@ impl<Message> canvas::Program<Message> for Living {
         };
 
         draw_aurora(&mut frame, w, h, phase);
-        draw_orbits(&mut frame, w, h, phase);
-        draw_starfield(&mut frame, w, h, phase);
-        draw_motes(&mut frame, w, h, phase);
-        draw_sparkles(&mut frame, w, h, phase);
 
         vec![frame.into_geometry()]
     }
@@ -1406,90 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_starts_rests_and_peaks_smoothly() {
-        close(progress(0.0, 18.0), 0.0);
-        close(progress(4.5, 18.0), 0.5);
-        close(progress(9.0, 18.0), 1.0);
-        close(progress(18.0, 18.0), 0.0);
-        assert_eq!(progress(f32::NAN, 3.0), 0.0);
-        assert_eq!(progress(1.0, 0.0), 0.0);
-        for step in 0..1000 {
-            let phase = step as f32 * 0.037;
-            let p = progress(phase, 18.0);
-            assert!((0.0..=1.0).contains(&p), "{p} at {phase}");
-        }
-    }
-
-    #[test]
-    fn the_hash_scatters_deterministically_in_range() {
-        for n in 0..200 {
-            let v = hash01(n);
-            assert!((0.0..=1.0).contains(&v), "{v}");
-            assert_eq!(v, hash01(n));
-        }
-        assert!(hash01(1) != hash01(2));
-        // Spread over low and high halves rather than clustering.
-        let low = (0..200).filter(|&n| hash01(n) < 0.5).count();
-        assert!((60..140).contains(&low), "{low}");
-    }
-
-    #[test]
-    fn stars_stay_inside_the_window_and_twinkle() {
-        let (w, h) = (941.0, 1066.0);
-        let mut changed = false;
-        for i in 0..STAR_COUNT {
-            let a = star(i, w, h, 0.0);
-            let b = star(i, w, h, 0.5);
-            assert!((0.0..=w).contains(&a.x));
-            assert!((0.0..=h).contains(&a.y));
-            assert!(a.radius > 0.0 && a.tier <= 2);
-            if (a.x - b.x).abs() > 1e-3 || (a.radius - b.radius).abs() > 1e-3 {
-                changed = true;
-            }
-        }
-        assert!(changed, "the starfield should move with phase");
-        // Sub-pixel smoothness: a 1/60 s step moves no star by a whole
-        // device pixel.
-        for i in 0..STAR_COUNT {
-            let a = star(i, w, h, 2.0);
-            let b = star(i, w, h, 2.0 + 1.0 / 60.0);
-            assert!((a.x - b.x).abs() < 1.0, "star {i} jumped");
-            assert!((a.y - b.y).abs() < 1.0, "star {i} jumped");
-        }
-    }
-
-    #[test]
-    fn motes_wrap_without_popping_and_fade_at_the_edges() {
-        let (w, h) = (941.0, 1066.0);
-        for i in 0..MOTE_COUNT {
-            let mut moved = false;
-            let first = mote(i, w, h, 0.0);
-            // At the top and bottom of their travel they are invisible.
-            assert!(first.y >= 0.0 && first.y <= h);
-            for step in 1..240 {
-                let phase = step as f32 * 0.25;
-                let m = mote(i, w, h, phase);
-                assert!(m.y >= 0.0 && m.y <= h, "{m:?}");
-                assert!(m.radius >= 0.0 && m.radius <= 2.3, "{m:?}");
-                if (m.y - first.y).abs() > 0.5 {
-                    moved = true;
-                }
-            }
-            assert!(moved, "mote {i} should drift");
-        }
-        // At the wrap edges a mote shrinks to nothing, so it never pops.
-        for step in 0..5000 {
-            let phase = step as f32 * 0.013;
-            for i in 0..MOTE_COUNT {
-                let m = mote(i, w, h, phase);
-                if m.y < 1.0 || m.y > h - 1.0 {
-                    assert!(m.radius < 0.24, "edge mote {i} visible: {m:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn ribbons_stay_within_their_amplitude() {
         let (base, amp) = (140.0, 42.0);
         for step in 0..400 {
@@ -1504,62 +1000,6 @@ mod tests {
             (wave_y(100.0, base, amp, 900.0, 0.0) - wave_y(100.0, base, amp, 900.0, 0.6)).abs()
                 > 1.0
         );
-    }
-
-    #[test]
-    fn pulse_rings_expand_and_fade_without_a_seam() {
-        let (factor0, alpha0) = pulse_ring(0.0, 5.0, 0.0);
-        let (factor_mid, alpha_mid) = pulse_ring(2.5, 5.0, 0.0);
-        let (factor_end, alpha_end) = pulse_ring(4.95, 5.0, 0.0);
-        close(alpha0, 0.0);
-        assert!(alpha_end < 0.02);
-        close(factor0, 0.86);
-        assert!(alpha_mid > 0.1);
-        assert!(factor_mid > factor0);
-        close(factor_mid, 1.06);
-        assert!(factor_end > factor_mid);
-        // The loop restarts exactly where it started: no visible pop.
-        let (factor_restart, alpha_restart) = pulse_ring(5.0, 5.0, 0.0);
-        close(factor_restart, factor0);
-        close(alpha_restart, alpha0);
-    }
-
-    #[test]
-    fn orbit_points_ride_the_tilted_ellipse() {
-        let center = Point::new(100.0, 200.0);
-        let (rx, ry, tilt) = (68.0, 26.0, 0.55);
-        for step in 0..360 {
-            let angle = step as f32 * TAU / 360.0;
-            let p = orbit_point(center, rx, ry, tilt, angle);
-            let (sin_t, cos_t) = tilt.sin_cos();
-            let dx = p.x - center.x;
-            let dy = p.y - center.y;
-            let ex = dx * cos_t + dy * sin_t;
-            let ey = -dx * sin_t + dy * cos_t;
-            let on = (ex / rx).powi(2) + (ey / ry).powi(2);
-            close(on, 1.0);
-            assert!((dx * dx + dy * dy).sqrt() <= rx + 1e-2);
-        }
-        // A tenth of a second at 60 fps is well under a pixel of travel.
-        let a = orbit_point(center, rx, ry, tilt, TAU * 2.0 / 8.5);
-        let b = orbit_point(center, rx, ry, tilt, TAU * (2.0 + 1.0 / 60.0) / 8.5);
-        assert!((a.x - b.x).hypot(a.y - b.y) < 1.5);
-    }
-
-    #[test]
-    fn sparkles_pulse_between_their_bounds() {
-        let (w, h) = (941.0, 1066.0);
-        for i in 0..SPARKLE_SPOTS.len() {
-            let phase = i as f32 * 0.8;
-            let s = star(i, w, h, phase);
-            assert!(s.radius > 0.0);
-        }
-        // The phase offsets make the five sparkles peak at different times.
-        let levels: Vec<f32> = SPARKLE_SPOTS
-            .iter()
-            .map(|&(_, _, delay, _)| progress(1.5 - delay, 3.0))
-            .collect();
-        assert!(levels[0] > levels[1]);
     }
 
     #[test]
@@ -1596,7 +1036,7 @@ mod tests {
             assert!(!source.contains(gone), "{gone} should be retired");
         }
         let svg = scene_svg(941.0, 1066.0);
-        assert!(!svg.contains(concat!("#5635e8")));
+        assert!(!svg.contains("#5635e8"));
         // The bake itself still succeeds with the overlay removed.
         let handle = backdrop_handle(320.0, 240.0, 1.0).expect("backdrop bakes");
         assert!(matches!(handle, Handle::Rgba { .. }));
@@ -1605,39 +1045,40 @@ mod tests {
     #[test]
     fn phase_zero_composes_a_finite_calm_frame() {
         let (w, h) = (941.0, 1066.0);
-        for i in 0..STAR_COUNT {
-            let s = star(i, w, h, 0.0);
-            assert!(s.x.is_finite() && s.y.is_finite());
-            assert!(s.radius.is_finite() && s.radius > 0.0);
-            assert!(s.halo.is_finite() && s.halo >= 0.0);
-            assert!((0.0..=w).contains(&s.x) && (0.0..=h).contains(&s.y));
+        // Every ribbon sample is finite and stays inside its amplitude at
+        // rest and at motion phases.
+        for phase in [0.0, 1.0, f32::NAN, f32::INFINITY] {
+            for &(base, amp, wavelength, speed, shift) in &RIBBONS {
+                let base_y = h * base;
+                let amplitude = h * amp;
+                let shift = shift
+                    + if phase.is_finite() {
+                        phase * speed
+                    } else {
+                        0.0
+                    };
+                for step in 0..AURORA_STEPS {
+                    let x = step as f32 / AURORA_STEPS as f32 * w;
+                    let y = wave_y(x, base_y, amplitude, w * wavelength, shift);
+                    assert!(y.is_finite());
+                    assert!((y - base_y).abs() <= amplitude + 1e-3);
+                }
+            }
         }
-        for i in 0..MOTE_COUNT {
-            let m = mote(i, w, h, 0.0);
-            assert!(m.x.is_finite() && m.y.is_finite());
-            assert!(m.radius.is_finite() && m.radius >= 0.0);
-            assert!(m.halo.is_finite() && m.halo >= 0.0);
-            assert!((0.0..=w).contains(&m.x) && (0.0..=h).contains(&m.y));
+        // The living layer has no dot decorations left to compose.
+        let source = include_str!("signin_art.rs");
+        for gone in [
+            concat!("fn ", "draw_", "starfield"),
+            concat!("fn ", "draw_", "motes"),
+            concat!("fn ", "draw_", "sparkles"),
+            concat!("fn ", "append_", "sparkle"),
+            concat!("struct ", "Star"),
+            concat!("struct ", "Mote"),
+            concat!("STAR_", "SEEDS"),
+            concat!("MOTE_", "SEEDS"),
+        ] {
+            assert!(!source.contains(gone), "{gone} should be removed");
         }
-        for &(_, _, delay, base) in &SPARKLE_SPOTS {
-            let pulse = progress(0.0 - delay, 3.0);
-            assert!((0.0..=1.0).contains(&pulse), "{pulse}");
-            let alpha = 0.26 + 0.66 * pulse;
-            let radius = base * (0.8 + 0.34 * pulse);
-            assert!(alpha.is_finite() && (0.0..=1.0).contains(&alpha));
-            assert!(radius.is_finite() && radius > 0.0);
-        }
-        // The delay-0 pulse ring is invisible at rest; the other is visible
-        // and stable, so the frozen frame still reads as composed.
-        let (factor0, alpha0) = pulse_ring(0.0, 4.8, 0.0);
-        assert_eq!(alpha0, 0.0);
-        assert!(factor0.is_finite());
-        let (factor1, alpha1) = pulse_ring(0.0, 4.8, 2.4);
-        assert!(factor1.is_finite() && (0.86..=1.26).contains(&factor1));
-        assert!(alpha1.is_finite() && (0.0..=0.18).contains(&alpha1));
-        // Non-finite clocks degrade to the resting pose instead of NaN.
-        assert_eq!(pulse_ring(f32::NAN, 4.8, 0.0), (0.86, 0.0));
-        assert_eq!(progress(f32::INFINITY, 4.8), 0.0);
         // Building the element for a non-finite phase must not panic.
         let _: Element<'_, ()> = ambient(f32::NAN, 1.0);
         let _: Element<'_, ()> = ambient(0.0, 1.0);
@@ -1727,7 +1168,12 @@ mod tests {
         assert_eq!((width, height), (bw, bh));
         let mut glow_only = 0;
         let mut lifted = 0;
-        for (body, merged) in body.chunks_exact(4).zip(merged.chunks_exact(4)) {
+        for (body, merged) in body
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(merged.as_chunks::<4>().0)
+        {
             for channel in 0..3 {
                 assert!(merged[channel] <= merged[3], "premultiplied");
             }
@@ -1775,7 +1221,7 @@ mod tests {
             panic!("backdrop should be an in-memory raster");
         };
         assert_eq!((width, height), (320, 240));
-        for pixel in pixels.chunks_exact(4) {
+        for pixel in pixels.as_chunks::<4>().0 {
             assert_eq!(pixel[3], 255, "backdrop should be opaque");
         }
     }

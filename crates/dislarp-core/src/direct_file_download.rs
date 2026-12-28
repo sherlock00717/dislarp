@@ -228,8 +228,8 @@ pub fn disposition_name(header: &str) -> Option<String> {
         let value = value.trim();
         if key.trim().eq_ignore_ascii_case("filename*") {
             let decoded = value
-                .splitn(2, '\'')
-                .nth(1)
+                .split_once('\'')
+                .map(|x| x.1)
                 .and_then(|rest| rest.split_once('\'').map(|(_, encoded)| encoded))
                 .unwrap_or(value);
             let decoded = percent_decode_path(decoded.trim_matches('"'));

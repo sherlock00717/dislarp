@@ -17,10 +17,7 @@ const NEW_SERVERS: [(&str, &str); 4] = [
     ("dev", "Dev corner"),
 ];
 
-fn server<'a>(
-    app: &'a crate::app::App,
-    id: &str,
-) -> &'a dislarp_core::chat::ChatServer {
+fn server<'a>(app: &'a crate::app::App, id: &str) -> &'a dislarp_core::chat::ChatServer {
     app.client
         .state()
         .servers
@@ -30,10 +27,7 @@ fn server<'a>(
         .unwrap_or_else(|| panic!("the preview has the {id} server"))
 }
 
-fn room<'a>(
-    app: &'a crate::app::App,
-    id: &str,
-) -> &'a dislarp_core::chat::ChatRoom {
+fn room<'a>(app: &'a crate::app::App, id: &str) -> &'a dislarp_core::chat::ChatRoom {
     app.client
         .state()
         .rooms
@@ -92,7 +86,9 @@ fn the_preview_opens_with_friends_reachable_and_sample_friends() {
         state
             .friends
             .iter()
-            .filter(|friend| matches!(friend.presence, Some(presence) if presence != Presence::Offline))
+            .filter(
+                |friend| matches!(friend.presence, Some(presence) if presence != Presence::Offline)
+            )
             .take(8)
             .any(|friend| shows(&app, &friend.name)),
         "the Friends screen lists sample friends"
@@ -157,7 +153,10 @@ fn selecting_a_new_channel_shows_its_timeline_messages() {
         ui.click(row.as_str()).expect("the new channel row");
     });
     let _ = app.sync();
-    assert_eq!(app.client.state().selected.as_deref(), Some(channel.as_str()));
+    assert_eq!(
+        app.client.state().selected.as_deref(),
+        Some(channel.as_str())
+    );
     assert_eq!(app.header.name, room(&app, &channel).name);
     let messages = app.client.state().messages.clone();
     assert!(

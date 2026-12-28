@@ -1402,7 +1402,9 @@ fn mask_outgoing_exceptions(text: &str, exceptions: &[String]) -> (String, Vec<S
         if is_exception {
             let index = stored.len();
             stored.push(word.to_string());
-            masked.push_str(&format!("{{{{{index}}}}}"));
+            masked.push_str("{{");
+            masked.push_str(&index.to_string());
+            masked.push_str("}}");
         } else {
             masked.push_str(word);
         }
@@ -1601,7 +1603,8 @@ pub fn microsoft_url(settings: &Settings) -> String {
         encode(&target)
     );
     if source != "auto" {
-        url.push_str(&format!("&from={}", encode(&microsoft_language(&source))));
+        url.push_str("&from=");
+        url.push_str(&encode(&microsoft_language(&source)));
     }
     url
 }
@@ -2093,9 +2096,9 @@ fn md5_hex(input: &str) -> String {
     let mut b0: u32 = 0xefcdab89;
     let mut c0: u32 = 0x98badcfe;
     let mut d0: u32 = 0x10325476;
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut words = [0u32; 16];
-        for (index, word) in chunk.chunks_exact(4).enumerate() {
+        for (index, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
             words[index] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
@@ -2591,7 +2594,7 @@ fn braille_encode(text: &str) -> String {
     for character in text.to_lowercase().chars() {
         match BRAILLE
             .iter()
-            .find(|(from, _)| from.chars().next() == Some(character))
+            .find(|(from, _)| from.starts_with(character))
             .map(|(_, to)| *to)
         {
             Some(cell) => out.push_str(cell),
@@ -2606,7 +2609,7 @@ fn braille_decode(text: &str) -> String {
     for character in text.chars() {
         match BRAILLE
             .iter()
-            .find(|(_, to)| to.chars().next() == Some(character))
+            .find(|(_, to)| to.starts_with(character))
             .map(|(from, _)| *from)
         {
             Some(character) => out.push_str(character),
@@ -2623,7 +2626,7 @@ fn morse_encode(text: &str) -> String {
         for character in word.to_lowercase().chars() {
             match MORSE
                 .iter()
-                .find(|(from, _)| from.chars().next() == Some(character))
+                .find(|(from, _)| from.starts_with(character))
                 .map(|(_, to)| *to)
             {
                 Some(code) => {
@@ -2776,12 +2779,12 @@ fn engine_language_error(settings: &Settings) -> Option<String> {
 async fn translate_engine_text(text: &str, settings: &Settings) -> Result<String, String> {
     let primary = settings.clone();
     let mut candidates: Vec<Settings> = vec![primary.clone()];
-    if let Some(backup) = settings.backup_engine {
-        if backup != settings.engine {
-            let mut fallback = settings.clone();
-            fallback.engine = backup;
-            candidates.push(fallback);
-        }
+    if let Some(backup) = settings.backup_engine
+        && backup != settings.engine
+    {
+        let mut fallback = settings.clone();
+        fallback.engine = backup;
+        candidates.push(fallback);
     }
     let mut primary_error: Option<String> = None;
     let mut primary_empty = false;

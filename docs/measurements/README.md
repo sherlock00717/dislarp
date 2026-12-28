@@ -4,7 +4,7 @@
 
 | | Vesktop memory | Dislarp memory | Vesktop CPU | Dislarp CPU |
 | --- | --- | --- | --- | --- |
-| Idle | 724 MB | 30 MB (−96%) | 0.11% | 0.015% (−86%) |
+| Idle | 724 MB | 24 MB (−97%) | 0.11% | 0.015% (−86%) |
 | Image-heavy channel | 706 MB | 41 MB (−94%) | 0.17% | 0.008% (−95%) |
 | In a call | 888 MB | 44 MB (−95%) | 0.46% | 0.33% (−28%) |
 | Sharing your screen¹ | 1,013 MB | 113 MB (−89%) | 2.15% | 1.1% (−48%) |

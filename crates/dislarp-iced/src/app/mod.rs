@@ -582,20 +582,40 @@ impl App {
                         .is_some_and(|aside| aside.messages.iter().any(|m| m.item == item));
                 match result {
                     Ok(Some(translated)) => {
-                        if shown {
+                        if shown && self.translations.state(&item).is_some() {
                             if let Some(entry) = self.translations.request(&item).cloned() {
+                                let values = crate::translator::parts(&entry, &translated);
+                                let unchanged = values
+                                    .iter()
+                                    .zip(&entry.parts)
+                                    .all(|(value, (_, original))| value.trim() == original.trim());
                                 let message = self
                                     .timeline
                                     .messages
                                     .iter()
                                     .find(|message| message.item == item)
+                                    .or_else(|| {
+                                        self.aside.as_deref().and_then(|aside| {
+                                            aside
+                                                .messages
+                                                .iter()
+                                                .find(|message| message.item == item)
+                                        })
+                                    })
                                     .cloned();
                                 if let Some(message) = message {
-                                    let values = crate::translator::parts(&entry, &translated);
                                     let rendered = crate::message::render_translation(
                                         &entry, &values, &message,
                                     );
                                     self.translations.set_rendered(&item, rendered);
+                                }
+                                if unchanged {
+                                    let name =
+                                        dislarp_core::translator::language_name(&entry.target)
+                                            .unwrap_or(entry.target.as_str());
+                                    self.client.dispatch(Action::Notice(format!(
+                                        "Already in {name} — nothing to translate."
+                                    )));
                                 }
                             }
                             self.translations

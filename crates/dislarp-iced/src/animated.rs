@@ -290,8 +290,10 @@ impl<M> Widget<M, Theme, Renderer> for Animated<'_> {
         let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
             return;
         };
-        if let Some(due) = self.step(layout.position(), viewport, *now) {
-            shell.request_redraw_at(due);
+        if self.step(layout.position(), viewport, *now).is_some() {
+            // Paint the next refresh; the frame due is picked up on the
+            // first refresh at or after it.
+            shell.request_redraw();
         }
     }
 
@@ -468,17 +470,17 @@ impl BackgroundPlayback {
         let (tx, rx) = std::sync::mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let finished = Arc::new(AtomicBool::new(false));
+        #[allow(
+            clippy::arc_with_non_send_sync,
+            reason = "the playback stays on the window thread; only its stop flags cross to the worker"
+        )]
         let playback = Arc::new(Self {
             rx,
             stored: RefCell::new(None),
             stop: stop.clone(),
             finished: finished.clone(),
             media,
-            delays: if delays.is_empty() {
-                vec![100]
-            } else {
-                delays.clone()
-            },
+            delays: if delays.is_empty() { vec![100] } else { delays },
             plays,
         });
         let delays_for_worker = playback.delays.clone();
@@ -496,7 +498,7 @@ impl BackgroundPlayback {
                     tx,
                     stop,
                     finished.clone(),
-                )
+                );
             }));
             if result.is_err() {
                 tracing::error!("background video worker panicked");
@@ -570,7 +572,7 @@ impl dislarp_core::video::Source for FileSource {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, reason = "every background frame's inputs")]
 fn run_background(
     source: PathBuf,
     prepared: (u32, u32),
@@ -710,18 +712,19 @@ impl<M> Widget<M, Theme, Renderer> for BackgroundVideo {
         _renderer: &Renderer,
         _clipboard: &mut dyn Clipboard,
         shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
-        let iced::Event::Window(window::Event::RedrawRequested(now)) = event else {
+        let iced::Event::Window(window::Event::RedrawRequested(_now)) = event else {
             return;
         };
-        if self.playback.poll() {
-            shell.request_redraw();
-        } else if self.playback.is_finished() {
-            // Nothing left to show but the still; don't redraw forever.
-        } else {
-            shell.request_redraw_at(*now + Duration::from_millis(16));
+        // Offscreen layers don't play and finish cells stop asking.
+        if !self.at.intersects(viewport) || self.playback.is_finished() {
+            return;
         }
+        // Poll every refresh: a new frame is drawn on the first refresh
+        // after the worker puts it on the channel, at the display's pace.
+        self.playback.poll();
+        shell.request_redraw();
     }
 
     fn draw(

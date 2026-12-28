@@ -142,12 +142,24 @@ pub fn format_badge(name: &str) -> Option<String> {
 /// have no decoder, so their preview falls over to the ordinary file card.
 pub fn decodable_extension(extension: &str) -> bool {
     let extension = extension.trim_start_matches('.').to_ascii_lowercase();
-    match extension.as_str() {
-        "png" | "apng" | "jpg" | "jpeg" | "jpe" | "jfif" | "jif" | "jfi" | "gif" | "webp"
-        | "bmp" | "dib" | "rle" | "ico" | "cur" => true,
-        "avif" => cfg!(feature = "discord"),
-        _ => false,
-    }
+    matches!(
+        extension.as_str(),
+        "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "jpe"
+            | "jfif"
+            | "jif"
+            | "jfi"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "dib"
+            | "rle"
+            | "ico"
+            | "cur"
+    ) || (extension == "avif" && cfg!(feature = "discord"))
 }
 
 #[cfg(test)]
@@ -227,7 +239,7 @@ mod tests {
         set_enabled(false);
         // The saved default remains true; the original's load-time bug that
         // forced an explicit false back on is not repeated.
-        assert_eq!(Settings::default().enable_format_extension, true);
+        assert!(Settings::default().enable_format_extension);
     }
 
     #[test]
@@ -353,7 +365,7 @@ mod tests {
         set(Settings {
             enable_format_extension: false,
         });
-        assert_eq!(settings().enable_format_extension, false);
+        assert!(!settings().enable_format_extension);
         set(Settings::default());
         assert!(decodable_extension("png"));
         assert_eq!(decodable_extension("AVIF"), cfg!(feature = "discord"));
@@ -399,7 +411,14 @@ mod tests {
         set_enabled(false);
         assert_eq!((picture.width, picture.height), (8, 6));
         assert!(picture.animation.is_none(), "a still AVIF is not animated");
-        assert!(picture.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            picture
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
         let [red, green, blue, _] = picture.rgba[..4] else {
             unreachable!()
         };

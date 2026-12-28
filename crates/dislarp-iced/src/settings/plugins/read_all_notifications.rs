@@ -13,7 +13,7 @@ impl<'a> Page<'a> {
                 "batch_muted",
                 "Left-click marks every server read (including muted)",
             ),
-            ("batch_dms", "Left-click also marks pinged DMs read"),
+            ("batch_dms", "Left-click also marks unread DMs read"),
         ] {
             let value = match setting {
                 "add_clear_button" => settings.add_clear_button,

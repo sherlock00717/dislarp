@@ -47,7 +47,7 @@ mod id_list {
     use serde::de::{self, SeqAccess, Visitor};
     use serde::{Deserializer, Serializer};
 
-    pub fn serialize<S: Serializer>(ids: &Vec<String>, serializer: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(ids: &[String], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&ids.join(","))
     }
 
@@ -105,10 +105,7 @@ pub struct Settings {
     #[serde(rename = "logEdits", alias = "keepEdits", alias = "keep_edits")]
     pub keep_edits: bool,
     /// `logDeletedAttachments`: mark attachments an edit removed.
-    #[serde(
-        rename = "logDeletedAttachments",
-        alias = "log_deleted_attachments"
-    )]
+    #[serde(rename = "logDeletedAttachments", alias = "log_deleted_attachments")]
     pub log_deleted_attachments: bool,
     /// `inlineEdits`: show earlier wordings under the current content.
     #[serde(rename = "inlineEdits", alias = "inline_edits")]
@@ -128,11 +125,7 @@ pub struct Settings {
         with = "id_list"
     )]
     pub ignore_people: Vec<String>,
-    #[serde(
-        rename = "ignoreChannels",
-        alias = "ignore_channels",
-        with = "id_list"
-    )]
+    #[serde(rename = "ignoreChannels", alias = "ignore_channels", with = "id_list")]
     pub ignore_channels: Vec<String>,
     #[serde(
         rename = "ignoreGuilds",
@@ -239,7 +232,7 @@ impl Log {
         }
         let entry = self.entries.get_mut(id).expect("just inserted");
         if entry.channel.is_empty() && !channel.is_empty() {
-            entry.channel = channel.to_owned();
+            channel.clone_into(&mut entry.channel);
         }
         entry
     }
@@ -330,6 +323,10 @@ impl Log {
 
     /// An edited message's attachments changed: ones no longer there are
     /// marked deleted, as Vencord's `handleUpdateAttachments` does.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the log entry and every field the edit carries"
+    )]
     pub fn attachments_changed(
         &mut self,
         set: &Settings,

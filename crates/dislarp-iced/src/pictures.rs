@@ -574,6 +574,10 @@ impl Pictures {
     /// Starts (or reuses) the off-thread decoder for `picture` and returns a
     /// widget showing its newest frame, with `still` until the first one
     /// arrives. None when `picture` has no animation to play.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the picture and how the backdrop shows it"
+    )]
     pub fn background_video_widget(
         &self,
         source: &str,

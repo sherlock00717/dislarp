@@ -1,13 +1,14 @@
 //! Animated preview, sheen and brand art for the sign-in screen.
 //!
-//! The three canvases here mirror the "Quiet Orbit" sign-in art direction:
+//! The canvases here carry the "Quiet Orbit" sign-in art direction:
 //!
-//! * [`preview`] — the living orrery: a breathing halo, two incommensurate
-//!   rings (A is 13 s with two satellites half a period apart; B is 8.5 s,
-//!   reversed, with one), each ring drawn in two halves so it passes behind
-//!   the tile on its far side and in front of it on its near side, the softly
-//!   floating tile, the axis-aligned mark at its centre, and a ring of slow
-//!   specks twinkling around the stage.
+//! * [`preview`] — the quiet stage: a soft violet halo breathing behind a
+//!   rounded tile, the tile, a faint inner rim, the mark's own halo and the
+//!   application mark itself. The tile, rim, halo and mark are composed in
+//!   one rigid transform (a slow vertical float and a small breathing scale),
+//!   so the mark always sits exactly at the centre of its tile and never
+//!   slips, rocks or hangs relative to it. There are no orbits, satellites or
+//!   speck dots: the tile, its halo and the card sheen carry the stage.
 //! * [`sheen`] — the low-alpha diagonal band sweeping across the card
 //!   (`sheen`, 9 s).
 //! * [`brand`] — the static header mark: centred and axis-aligned, with no
@@ -17,25 +18,23 @@
 //! reduced motion the caller simply stops advancing `phase`; the module
 //! itself keeps no animation state and owns no clock. Every pose is composed
 //! at `phase = 0`: the tile is level and at rest, the halo is at full breath,
-//! each satellite sits on a ring vertex and the sheen is parked off the card.
+//! the breathing scale is 1 and the sheen is parked off the card.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 use std::thread::LocalKey;
 
 use dislarp_iced_kit::canvas as kit_canvas;
 use iced::Color;
 use iced::advanced::image::{FilterMethod, Handle};
 use iced::border;
-use iced::widget::canvas::{self, Path, Stroke, path::arc::Elliptical};
-use iced::{
-    Element, Length, Point, Radians, Rectangle, Renderer, Size, Theme as IcedTheme, Vector, mouse,
-};
+use iced::widget::canvas::{self, Path, Stroke};
+use iced::{Element, Length, Point, Rectangle, Renderer, Size, Theme as IcedTheme, Vector, mouse};
 
-/// The preview canvas, in logical pixels: the orrery is centred on a 340×320
-/// stage, which is the width the right-hand live-window column holds, so the
-/// rings and specks are never clipped at the canvas corners.
+/// The preview canvas, in logical pixels: the stage is centred on a 340×320
+/// rectangle, which is the width the right-hand live-window column holds, so
+/// the breathing halo is never clipped at the canvas corners.
 const PREVIEW_WIDTH: f32 = 340.0;
 const PREVIEW_HEIGHT: f32 = 320.0;
 
@@ -55,43 +54,26 @@ const TILE_SHADOW_SWING: f32 = 30.0;
 const HALO_BASE_OPACITY: f32 = 0.12;
 const HALO_SWING_OPACITY: f32 = 0.13;
 /// The glow behind the mark, at full breath.
-const LOGO_HALO_OPACITY: f32 = 0.35;
+const LOGO_HALO_OPACITY: f32 = 0.30;
 /// How far the halo's breath dips from full at the middle of its period.
 const HALO_DIP: f32 = 0.45;
 
-/// Ring A: the long 13 s orbit.
-const ORBIT_RADIUS_X: f32 = 78.0;
-const ORBIT_RADIUS_Y: f32 = 29.0;
-const ORBIT_TILT_DEG: f32 = -16.0;
-const ORBIT_PERIOD: f32 = 13.0;
-/// Ring B: the smaller, faster, reversed orbit. The direction's 46×17 ring
-/// would sit wholly inside the 104 px mark and never be seen, so it is
-/// widened just enough to clear the mark (and the 138 px tile) on both sides.
-const ORBIT2_RADIUS_X: f32 = 76.0;
-const ORBIT2_RADIUS_Y: f32 = 25.0;
-const ORBIT2_TILT_DEG: f32 = 12.0;
-const ORBIT2_PERIOD: f32 = 8.5;
-const ORBIT2_REVERSE: bool = true;
-
-/// The ring strokes: width, then `(rgb, alpha)` for ring A and ring B.
-const RING_WIDTH: f32 = 1.0;
+/// The violet accent pair shared by the stage: the tile edge and the faint
+/// inner rim drawn just inside it.
 const RING_INK: [(u32, f32); 2] = [(0xc6a0f6, 0.56), (0x8a7bff, 0.66)];
+/// How far inside the tile's edge the inner rim sits.
+const TILE_RIM_INSET: f32 = 1.0;
 
-/// A satellite's soft halo as a multiple of its core radius, and its alpha.
-const SATELLITE_HALO_RATIO: f32 = 2.6;
-const SATELLITE_HALO_ALPHA: f32 = 0.22;
-/// How far inside the mark's edge a front arc or satellite ends, so the cut
-/// is tucked under the mark instead of showing beside it.
-const MARK_TUCK: f32 = 2.5;
-/// How far outside the mark's box a front satellite fades up from nothing.
-const SATELLITE_FADE: f32 = 7.0;
-
-/// The tile's halo breath (5 s) and the tile's float (6 s): the lift and the
-/// ± tilt of the tile. Calm enough to read as weightlessness, not bobbing.
+/// The tile's halo breath (5 s) and the tile's float (6 s). The lift is a
+/// calm ±6.5 px drift and the scale pulse is a 2.2% breath of the whole
+/// tile-mark group, so the mark reads as alive without ever appearing to
+/// slide or tilt inside its tile.
 const TILE_PULSE_PERIOD: f32 = 5.0;
 const FLOAT_PERIOD: f32 = 6.0;
 const FLOAT_LIFT: f32 = 6.5;
-const FLOAT_TILT_DEG: f32 = 1.6;
+/// The breathing scale swing of the tile-mark group at the bottom of the
+/// halo's breath (the group is at scale 1 at full breath, `phase = 0`).
+const TILE_PULSE_SCALE: f32 = 0.022;
 
 /// The sheen's card corner radius and its gradient stops: a narrow, soft
 /// band, violet-white at its 3.4% peak, easing in and out of the sweep.
@@ -102,15 +84,6 @@ const SHEEN_STOP_END: f32 = 0.72;
 const SHEEN_SHINE_ALPHA: f32 = 0.034;
 const SHEEN_TINT: u32 = 0xf2ecff;
 const SHEEN_PERIOD: f32 = 9.0;
-
-/// The speck field around the stage: count, the ring it is placed in (clear
-/// of the tile's square even at the top of its float), how deep a speck dims
-/// over its breath and how far it drifts.
-const SPECK_COUNT: usize = 14;
-const SPECK_INNER: f32 = 104.0;
-const SPECK_OUTER: f32 = 152.0;
-const SPECK_TWINKLE_DEPTH: f32 = 0.68;
-const SPECK_DRIFT: f32 = 2.4;
 
 /// Most baked sprites kept per cache before it starts again.
 const SPRITE_CACHE_LIMIT: usize = 8;
@@ -141,8 +114,9 @@ const fn ink(rgb: u32, alpha: f32) -> Color {
     Color::from_rgba8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, alpha)
 }
 
-/// The tile's 1 px violet edge.
-const TILE_EDGE: Color = ink(0xc6a0f6, 0.30);
+/// The tile's 1 px violet edge and its faint inner rim.
+const TILE_EDGE: Color = ink(RING_INK[0].0, 0.30);
+const TILE_RIM: Color = ink(RING_INK[1].0, 0.06);
 
 /// The pixel size to bake a `logical`-pixel sprite at for `scale`.
 fn bake_px(logical: f32, scale: f32) -> u32 {
@@ -225,295 +199,22 @@ fn float_p(phase: f32) -> f32 {
     breathe(phase, FLOAT_PERIOD)
 }
 
-/// The tile's float pose: its vertical offset `dy` (upward is negative) and
-/// its tilt in degrees. The lift breathes over 6 s; the tilt rocks ±1.6° a
-/// quarter period either side of rest, so the tile is level at the bottom
-/// and the top of the float and at `phase = 0`.
+/// The stage group's pose: its vertical offset `dy` (upward is negative) and
+/// its uniform scale. The tile, rim, mark halo and mark are all drawn inside
+/// this one transform, so the mark can never drift, tilt or hang relative to
+/// its tile. The lift breathes over 6 s; the scale breathes with the halo
+/// (1 at `phase = 0`, shrinking slightly at the bottom of the breath).
 fn float_pose(phase: f32) -> (f32, f32) {
     let lift = float_p(phase);
     let dy = -FLOAT_LIFT * lift;
-    let tilt = if phase.is_finite() {
-        FLOAT_TILT_DEG * (TAU * phase / FLOAT_PERIOD).sin()
-    } else {
-        0.0
-    };
-    (dy, tilt)
+    let scale = 1.0 - TILE_PULSE_SCALE * (1.0 - halo_p(phase));
+    (dy, scale)
 }
 
 /// Ease-in-out between 0 and 1, flat at both ends.
 fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
-}
-
-/// The fraction of a turn (0..1) `phase` is through `period`, travelling in
-/// `dir` (+1 clockwise, -1 counter-clockwise). One full period is 0 again.
-fn turn(phase: f32, period: f32, dir: f32) -> f32 {
-    if !phase.is_finite() || !period.is_finite() || period <= 0.0 || !dir.is_finite() {
-        return 0.0;
-    }
-    (dir * phase / period).rem_euclid(1.0)
-}
-
-/// A point on an ellipse in its own frame.
-fn ellipse_point(rx: f32, ry: f32, angle: f32) -> Point {
-    Point::new(rx * angle.cos(), ry * angle.sin())
-}
-
-/// Rotates `point` clockwise on screen by `deg` degrees about the origin,
-/// matching the canvas frame's own `rotate`.
-fn rotate_deg(point: Point, deg: f32) -> Point {
-    let (sin, cos) = deg.to_radians().sin_cos();
-    Point::new(point.x * cos - point.y * sin, point.x * sin + point.y * cos)
-}
-
-/// An orbit ring: the ellipse a satellite rides and the ring is stroked on.
-#[derive(Clone, Copy, Debug)]
-struct Orbit {
-    rx: f32,
-    ry: f32,
-    /// The resting tilt of the ring's major axis, clockwise on screen.
-    tilt_deg: f32,
-    /// Seconds for one full turn of its satellites.
-    period: f32,
-    /// +1 for clockwise travel in the ring's own frame, -1 for reversed.
-    dir: f32,
-}
-
-/// The two rings of the orrery: no common period, and they run opposite
-/// ways, so the pair never visibly repeats.
-const ORBITS: [Orbit; 2] = [
-    Orbit {
-        rx: ORBIT_RADIUS_X,
-        ry: ORBIT_RADIUS_Y,
-        tilt_deg: ORBIT_TILT_DEG,
-        period: ORBIT_PERIOD,
-        dir: 1.0,
-    },
-    Orbit {
-        rx: ORBIT2_RADIUS_X,
-        ry: ORBIT2_RADIUS_Y,
-        tilt_deg: ORBIT2_TILT_DEG,
-        period: ORBIT2_PERIOD,
-        dir: if ORBIT2_REVERSE { -1.0 } else { 1.0 },
-    },
-];
-
-/// The smallest |sin| that counts as a satellite being on the far half; a
-/// satellite exactly on a ring vertex (the golden frame) counts as near.
-const SATELLITE_DEPTH_EPS: f32 = 1e-4;
-
-impl Orbit {
-    /// The ring ellipse's fixed rotation: its tilt. The ring itself never
-    /// spins (a spinning ellipse is the same ellipse); its satellites travel.
-    fn rotation(&self) -> Radians {
-        Radians(self.tilt_deg.to_radians())
-    }
-
-    /// A satellite's angle in the ring's own frame (0..TAU), `delay` seconds
-    /// behind the ring's start, travelling in the ring's direction.
-    fn sat_angle(&self, phase: f32, delay: f32) -> f32 {
-        TAU * turn(phase - delay, self.period, self.dir)
-    }
-
-    /// A satellite's point on the ellipse, before the ring's tilt.
-    fn sat_local(&self, phase: f32, delay: f32) -> Point {
-        ellipse_point(self.rx, self.ry, self.sat_angle(phase, delay))
-    }
-
-    /// A point of the ring ellipse at parameter `t`, tilted, relative to the
-    /// orrery centre.
-    fn ring_point(&self, t: f32) -> Point {
-        rotate_deg(ellipse_point(self.rx, self.ry, t), self.tilt_deg)
-    }
-
-    /// A satellite's position on the stage, about `center`.
-    fn sat_position(&self, center: Point, phase: f32, delay: f32) -> Point {
-        let local = rotate_deg(self.sat_local(phase, delay), self.tilt_deg);
-        Point::new(center.x + local.x, center.y + local.y)
-    }
-
-    /// Whether a satellite is on the far (upper) half of its orbit, behind
-    /// the tile. The far half is the ring's own upper half, `t` in `π..TAU`,
-    /// and the tilt keeps it on top of the screen.
-    fn sat_behind(&self, phase: f32, delay: f32) -> bool {
-        self.sat_angle(phase, delay).sin() < -SATELLITE_DEPTH_EPS
-    }
-}
-
-/// A satellite: which ring it rides, how many seconds behind the ring's
-/// start it sits, its core radius and its colour.
-#[derive(Clone, Copy, Debug)]
-struct Satellite {
-    ring: usize,
-    delay: f32,
-    radius: f32,
-    ink: u32,
-}
-
-/// Ring A carries two satellites half a period apart, ring B one.
-const SATELLITES: [Satellite; 3] = [
-    Satellite {
-        ring: 0,
-        delay: 0.0,
-        radius: 4.4,
-        ink: 0xe6cfff,
-    },
-    Satellite {
-        ring: 0,
-        delay: ORBIT_PERIOD / 2.0,
-        radius: 3.0,
-        ink: 0xcad3f5,
-    },
-    Satellite {
-        ring: 1,
-        delay: 0.0,
-        radius: 3.4,
-        ink: 0xf2e4ff,
-    },
-];
-
-/// The mark's exclusion box, relative to the orrery centre: half the mark's
-/// side less `MARK_TUCK`, so the cut front arc ends tucked under its edge.
-fn mark_half() -> f32 {
-    LOGO_SIZE / 2.0 - MARK_TUCK
-}
-
-/// Whether `point`, relative to the orrery centre, is clear of the mark's
-/// exclusion box.
-fn clears_mark(point: Point, half: f32) -> bool {
-    point.x.abs() >= half || point.y.abs() >= half
-}
-
-/// 0 while `point` is inside the mark's box, 1 once it is `SATELLITE_FADE`
-/// px clear of it: the soft edge a front satellite fades across as it passes
-/// behind the mark.
-fn mark_fade(point: Point, half: f32) -> f32 {
-    let reach = point.x.abs().max(point.y.abs()) - half;
-    if !reach.is_finite() {
-        return 0.0;
-    }
-    smoothstep(reach / SATELLITE_FADE)
-}
-
-/// Most arcs the mark's box can cut a ring's front half into.
-const FRONT_ARCS: usize = 3;
-/// Samples the front half is walked in while looking for the mark's edges.
-const FRONT_SAMPLES: usize = 96;
-
-/// The parts of a ring's near (lower) half that stay outside the mark's
-/// box: `(start, end)` angles in the ring's own frame, inside `0..=π`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct FrontArcs {
-    spans: [(f32, f32); FRONT_ARCS],
-    len: usize,
-}
-
-impl FrontArcs {
-    fn spans(&self) -> &[(f32, f32)] {
-        &self.spans[..self.len]
-    }
-
-    fn push(&mut self, start: f32, end: f32) {
-        if self.len < FRONT_ARCS && end > start {
-            self.spans[self.len] = (start, end);
-            self.len += 1;
-        }
-    }
-}
-
-/// The sub-arcs of a ring's near half (parameter `0..=π`, the lower half in
-/// the ring's own frame) that are clear of the mark's box. Walked in fixed
-/// steps and bisected at each crossing; no allocation.
-fn front_arcs(orbit: &Orbit, half: f32) -> FrontArcs {
-    let visible = |t: f32| clears_mark(orbit.ring_point(t), half);
-    let step = PI / FRONT_SAMPLES as f32;
-    let mut arcs = FrontArcs::default();
-    let mut prev_t = 0.0_f32;
-    let mut prev = visible(0.0);
-    let mut open = prev.then_some(0.0_f32);
-    for i in 1..=FRONT_SAMPLES {
-        let t = step * i as f32;
-        let now = visible(t);
-        if now != prev {
-            let (mut lo, mut hi) = (prev_t, t);
-            for _ in 0..12 {
-                let mid = 0.5 * (lo + hi);
-                if visible(mid) == prev {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            let crossing = 0.5 * (lo + hi);
-            if now {
-                open = Some(crossing);
-            } else if let Some(start) = open.take() {
-                arcs.push(start, crossing);
-            }
-        }
-        prev_t = t;
-        prev = now;
-    }
-    if let Some(start) = open {
-        arcs.push(start, PI);
-    }
-    arcs
-}
-
-/// One speck of the stage's starfield: position, radius, base alpha, breath
-/// period, delay and colour.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Speck {
-    x: f32,
-    y: f32,
-    radius: f32,
-    alpha: f32,
-    period: f32,
-    delay: f32,
-    ink: u32,
-}
-
-/// Deterministic noise in 0..1: the same every run and every frame, so the
-/// field is part of the composition and never reshuffles.
-fn hash(n: u32) -> f32 {
-    let x = (n as f32 * 127.1 + 311.7).sin() * 43758.5453;
-    x - x.floor()
-}
-
-/// The stage's starfield: `SPECK_COUNT` specks spread round the tile in an
-/// annulus that clears both the tile's square and the canvas edge.
-fn speck_field() -> [Speck; SPECK_COUNT] {
-    std::array::from_fn(|i| {
-        let k = i as u32;
-        let angle = TAU * (i as f32 + 0.5 + 0.7 * (hash(k * 3 + 1) - 0.5)) / SPECK_COUNT as f32;
-        let reach = SPECK_INNER + (SPECK_OUTER - SPECK_INNER) * hash(k * 3 + 2);
-        Speck {
-            x: PREVIEW_WIDTH / 2.0 + reach * angle.cos(),
-            y: PREVIEW_HEIGHT / 2.0 + reach * angle.sin(),
-            radius: 0.7 + hash(k * 3 + 3).powi(2),
-            alpha: 0.30 + 0.32 * hash(k * 7 + 1),
-            period: 3.4 + 4.1 * hash(k * 11 + 1),
-            delay: 6.0 * hash(k * 13 + 1),
-            ink: if i % 4 == 0 { 0xc6a0f6 } else { 0xcad3f5 },
-        }
-    })
-}
-
-/// One 0→1→0 breath of a speck over its own period, delayed.
-fn speck_wave(speck: &Speck, phase: f32) -> f32 {
-    breathe(phase + speck.delay, speck.period)
-}
-
-/// A speck's opacity at `phase`: its base alpha, dimmed by
-/// `SPECK_TWINKLE_DEPTH` at the bottom of its breath.
-fn speck_alpha(speck: &Speck, phase: f32) -> f32 {
-    (speck.alpha * (1.0 - SPECK_TWINKLE_DEPTH * speck_wave(speck, phase))).clamp(0.0, 1.0)
-}
-
-/// A speck's slow vertical drift, ±`SPECK_DRIFT / 2` px.
-fn speck_dy(speck: &Speck, phase: f32) -> f32 {
-    SPECK_DRIFT * (speck_wave(speck, phase) - 0.5)
 }
 
 /// `sheen`: the horizontal translation of the gradient band, as a
@@ -645,22 +346,15 @@ fn sheen_sprite(width: f32, height: f32, scale: f32) -> Handle {
     handle
 }
 
-/// One ring's near-half paths: one per arc the mark's box leaves.
-struct FrontPaths {
-    arcs: [Option<Path>; FRONT_ARCS],
-}
-
-/// Every path the preview draws, built once per thread: the tile outline,
-/// both rings' far halves and mark-cut near halves, the speck dots and a unit
-/// circle the satellites are scaled from. A frame only moves, scales and
-/// recolours these, so the draw path builds no paths and allocates nothing.
+/// Every path the preview draws, built once per thread: the tile, its
+/// inner rim and the tile-local mark halo / mark rectangles. A frame only
+/// translates and scales these, so the draw path builds no paths and
+/// allocates nothing.
 struct Stage {
     tile: Path,
-    ring_back: [Path; 2],
-    ring_front: [FrontPaths; 2],
-    specks: [Path; SPECK_COUNT],
-    field: [Speck; SPECK_COUNT],
-    unit_circle: Path,
+    rim: Path,
+    logo_bounds: Rectangle,
+    halo_bounds: Rectangle,
 }
 
 thread_local! {
@@ -669,48 +363,32 @@ thread_local! {
 
 impl Stage {
     fn build() -> Self {
-        let half = mark_half();
-        let ring_back = ORBITS.map(|orbit| {
-            Path::new(|path| {
-                path.ellipse(Elliptical {
-                    center: Point::ORIGIN,
-                    radii: Vector::new(orbit.rx, orbit.ry),
-                    rotation: Radians(0.0),
-                    start_angle: Radians(PI),
-                    end_angle: Radians(TAU),
-                });
-            })
-        });
-        let ring_front = ORBITS.map(|orbit| {
-            let spans = front_arcs(&orbit, half);
-            let mut arcs = [None, None, None];
-            for (slot, &(start, end)) in arcs.iter_mut().zip(spans.spans()) {
-                *slot = Some(Path::new(|path| {
-                    path.ellipse(Elliptical {
-                        center: Point::ORIGIN,
-                        radii: Vector::new(orbit.rx, orbit.ry),
-                        rotation: Radians(0.0),
-                        start_angle: Radians(start),
-                        end_angle: Radians(end),
-                    });
-                }));
-            }
-            FrontPaths { arcs }
-        });
-        let field = speck_field();
-        let specks = field.map(|speck| Path::circle(Point::new(speck.x, speck.y), speck.radius));
         let tile = Path::rounded_rectangle(
             Point::new(-TILE_SIZE / 2.0, -TILE_SIZE / 2.0),
             Size::new(TILE_SIZE, TILE_SIZE),
             border::Radius::from(TILE_CORNER_RADIUS),
         );
+        let rim_size = TILE_SIZE - 2.0 * TILE_RIM_INSET;
+        let rim_offset = -rim_size / 2.0;
+        let rim = Path::rounded_rectangle(
+            Point::new(rim_offset, rim_offset),
+            Size::new(rim_size, rim_size),
+            border::Radius::from(TILE_CORNER_RADIUS - TILE_RIM_INSET),
+        );
+        let logo_bounds = Rectangle::new(
+            Point::new(-LOGO_SIZE / 2.0, -LOGO_SIZE / 2.0),
+            Size::new(LOGO_SIZE, LOGO_SIZE),
+        );
+        let halo_side = logo_halo();
+        let halo_bounds = Rectangle::new(
+            Point::new(-halo_side / 2.0, -halo_side / 2.0),
+            Size::new(halo_side, halo_side),
+        );
         Self {
             tile,
-            ring_back,
-            ring_front,
-            specks,
-            field,
-            unit_circle: Path::circle(Point::ORIGIN, 1.0),
+            rim,
+            logo_bounds,
+            halo_bounds,
         }
     }
 }
@@ -723,7 +401,7 @@ fn with_stage<R>(draw: impl FnOnce(&Stage) -> R) -> R {
     })
 }
 
-/// Preview column art: the orrery's rings, tile, mark and specks.
+/// Preview column art: the quiet breathing tile, halo and mark.
 pub fn preview<'a, Message: 'a>(phase: f32, scale: f32, logo: Handle) -> Element<'a, Message> {
     canvas::Canvas::new(PreviewArt { phase, scale, logo })
         .width(Length::Fixed(PREVIEW_WIDTH))
@@ -760,52 +438,6 @@ struct PreviewArt {
     logo: Handle,
 }
 
-/// One ring's stroke, by ring index.
-fn ring_stroke(index: usize) -> Stroke<'static> {
-    let (rgb, alpha) = RING_INK[index];
-    Stroke::default()
-        .with_width(RING_WIDTH)
-        .with_color(ink(rgb, alpha))
-}
-
-/// A satellite at `at`: a soft halo at `SATELLITE_HALO_RATIO` times the core
-/// radius and the core itself, both vector circles scaled from the cached
-/// unit circle, faded by `visibility` (the mark's edge fade on the near half).
-fn draw_satellite(
-    frame: &mut canvas::Frame,
-    unit: &Path,
-    at: Point,
-    satellite: Satellite,
-    visibility: f32,
-) {
-    if visibility <= 0.0 {
-        return;
-    }
-    let core = ink(satellite.ink, 1.0);
-    frame.with_save(|frame| {
-        frame.translate(Vector::new(at.x, at.y));
-        frame.scale(satellite.radius * SATELLITE_HALO_RATIO);
-        frame.fill(
-            unit,
-            Color {
-                a: SATELLITE_HALO_ALPHA * visibility,
-                ..core
-            },
-        );
-    });
-    frame.with_save(|frame| {
-        frame.translate(Vector::new(at.x, at.y));
-        frame.scale(satellite.radius);
-        frame.fill(
-            unit,
-            Color {
-                a: visibility,
-                ..core
-            },
-        );
-    });
-}
-
 impl<Message> canvas::Program<Message> for PreviewArt {
     type State = ();
 
@@ -821,17 +453,16 @@ impl<Message> canvas::Program<Message> for PreviewArt {
         let center = frame.center();
         let phase = self.phase;
         let halo = halo_p(phase);
-        let (dy, tilt_deg) = float_pose(phase);
-        let orrery = Point::new(center.x, center.y + dy);
-        let half = mark_half();
+        let (dy, group_scale) = float_pose(phase);
+        let stage = Point::new(center.x, center.y + dy);
 
         // 1. The halo behind the tile: it breathes over 5 s, spreading from a
         //    35 px to a 65 px blur while its alpha rises a little. The sprite
         //    is baked at the 65 px peak, so every breath is a cheap downscale
         //    of one cached texture, never an upscale.
-        let side = TILE_SIZE + 2.0 * (TILE_SHADOW_REACH + TILE_SHADOW_SWING * halo);
+        let side = TILE_SIZE * group_scale + 2.0 * (TILE_SHADOW_REACH + TILE_SHADOW_SWING * halo);
         let glow_bounds = Rectangle::new(
-            Point::new(orrery.x - side / 2.0, orrery.y - side / 2.0),
+            Point::new(stage.x - side / 2.0, stage.y - side / 2.0),
             Size::new(side, side),
         );
         frame.draw_image(
@@ -840,105 +471,50 @@ impl<Message> canvas::Program<Message> for PreviewArt {
                 .opacity(HALO_BASE_OPACITY + HALO_SWING_OPACITY * halo),
         );
 
-        with_stage(|stage| {
-            // 2. The specks around the stage: a slow twinkle and a drift of a
-            //    pixel or two, all placed clear of the tile's square.
-            for (speck, path) in stage.field.iter().zip(stage.specks.iter()) {
-                let alpha = speck_alpha(speck, phase);
-                if alpha <= 0.0 {
-                    continue;
-                }
-                frame.with_save(|frame| {
-                    frame.translate(Vector::new(0.0, speck_dy(speck, phase)));
-                    frame.fill(path, ink(speck.ink, alpha));
-                });
-            }
-
-            // 3. The far halves of both rings and every satellite on them,
-            //    drawn before the tile: the tile hides whatever crosses its
-            //    face, so a ring passes behind it and comes out the other side.
-            for (index, orbit) in ORBITS.iter().enumerate() {
-                let stroke = ring_stroke(index);
-                frame.with_save(|frame| {
-                    frame.translate(Vector::new(center.x, center.y));
-                    frame.rotate(orbit.rotation());
-                    frame.stroke(&stage.ring_back[index], stroke);
-                });
-            }
-            for satellite in SATELLITES {
-                let orbit = &ORBITS[satellite.ring];
-                if orbit.sat_behind(phase, satellite.delay) {
-                    let at = orbit.sat_position(center, phase, satellite.delay);
-                    draw_satellite(&mut frame, &stage.unit_circle, at, satellite, 1.0);
-                }
-            }
-
-            // 4. The tile: a rounded square with a diagonal gradient and a 1 px
-            //    violet edge, drawn as vector geometry, so its slow ±1.6° tilt
-            //    costs a transform rather than a rotated bitmap.
+        // 2. The tile group: tile, inner rim, mark halo and mark are all
+        //    drawn in one transform, so the mark is locked to the centre of
+        //    its tile at every phase: it can never rock, slip or hang beside
+        //    the tile as the group floats and breathes.
+        let logo = self.logo.clone();
+        let sprite_scale = self.scale;
+        with_stage(|stage_paths| {
             frame.with_save(|frame| {
-                frame.translate(Vector::new(orrery.x, orrery.y));
-                frame.rotate(Radians(tilt_deg.to_radians()));
+                frame.translate(Vector::new(stage.x, stage.y));
+                frame.scale(group_scale);
+
+                // The tile: a rounded square with a diagonal gradient and a
+                // 1 px violet edge, drawn as vector geometry so its slow
+                // breathing scale costs a transform, not a new bitmap.
                 let fill = canvas::gradient::Linear::new(
                     Point::new(-TILE_SIZE / 2.0, -TILE_SIZE / 2.0),
                     Point::new(TILE_SIZE / 2.0, TILE_SIZE / 2.0),
                 )
                 .add_stop(0.0, TILE_LIGHT)
                 .add_stop(1.0, TILE_DARK);
-                frame.fill(&stage.tile, fill);
+                frame.fill(&stage_paths.tile, fill);
                 frame.stroke(
-                    &stage.tile,
+                    &stage_paths.tile,
                     Stroke::default().with_width(1.0).with_color(TILE_EDGE),
                 );
+                // A faint inner rim: a single hairline just inside the edge
+                // that reads as a soft bevel without any ornament.
+                frame.stroke(
+                    &stage_paths.rim,
+                    Stroke::default().with_width(1.0).with_color(TILE_RIM),
+                );
+
+                // The mark's halo, then the mark itself: axis-aligned and
+                // exactly centred in the tile-local frame.
+                frame.draw_image(
+                    stage_paths.halo_bounds,
+                    canvas::Image::new(halo_sprite(sprite_scale)).opacity(LOGO_HALO_OPACITY * halo),
+                );
+                frame.draw_image(
+                    stage_paths.logo_bounds,
+                    canvas::Image::new(logo).filter_method(FilterMethod::Linear),
+                );
             });
-
-            // 5. The near halves of both rings and the satellites on them,
-            //    drawn over the tile. The part of each ring that would cross
-            //    the mark is cut where it meets the mark's edge, and a near
-            //    satellite fades as it slips under it, so a front ring never
-            //    draws over the logo: it slides behind it.
-            for (index, orbit) in ORBITS.iter().enumerate() {
-                let stroke = ring_stroke(index);
-                frame.with_save(|frame| {
-                    frame.translate(Vector::new(center.x, center.y));
-                    frame.rotate(orbit.rotation());
-                    for arc in stage.ring_front[index].arcs.iter().flatten() {
-                        frame.stroke(arc, stroke);
-                    }
-                });
-            }
-            for satellite in SATELLITES {
-                let orbit = &ORBITS[satellite.ring];
-                if !orbit.sat_behind(phase, satellite.delay) {
-                    let at = orbit.sat_position(center, phase, satellite.delay);
-                    let offset = Point::new(at.x - center.x, at.y - center.y);
-                    let fade = mark_fade(offset, half);
-                    draw_satellite(&mut frame, &stage.unit_circle, at, satellite, fade);
-                }
-            }
         });
-
-        // 6. The mark's halo and the mark itself, floating with the tile and
-        //    axis-aligned: no rotation, so it is never resampled through an
-        //    angle and stays crisp at the centre of the orrery.
-        let halo_side = logo_halo();
-        let halo_bounds = Rectangle::new(
-            Point::new(orrery.x - halo_side / 2.0, orrery.y - halo_side / 2.0),
-            Size::new(halo_side, halo_side),
-        );
-        frame.draw_image(
-            halo_bounds,
-            canvas::Image::new(halo_sprite(self.scale)).opacity(LOGO_HALO_OPACITY * halo),
-        );
-
-        let logo_bounds = Rectangle::new(
-            Point::new(orrery.x - LOGO_SIZE / 2.0, orrery.y - LOGO_SIZE / 2.0),
-            Size::new(LOGO_SIZE, LOGO_SIZE),
-        );
-        frame.draw_image(
-            logo_bounds,
-            canvas::Image::new(self.logo.clone()).filter_method(FilterMethod::Linear),
-        );
 
         vec![frame.into_geometry()]
     }
@@ -1033,10 +609,6 @@ mod tests {
         (a - b).abs() <= tolerance
     }
 
-    fn stage_center() -> Point {
-        Point::new(PREVIEW_WIDTH / 2.0, PREVIEW_HEIGHT / 2.0)
-    }
-
     #[test]
     fn halo_breathes_from_full_to_just_over_half() {
         assert!(close(halo_p(0.0), 1.0, 1e-4));
@@ -1053,314 +625,76 @@ mod tests {
         assert!(close(float_p(0.0), 0.0, 1e-4));
         assert!(close(float_p(FLOAT_PERIOD / 2.0), 1.0, 1e-4));
         assert!(close(float_p(FLOAT_PERIOD), 0.0, 1e-4));
-        let (dy, tilt) = float_pose(0.0);
+        let (dy, scale) = float_pose(0.0);
         assert!(close(dy, 0.0, 1e-4));
-        assert!(close(tilt, 0.0, 1e-4));
-        // At the top of the float the tile is lifted the whole 6.5 px, and it
-        // rocks to ±1.6° a quarter period either side of rest.
+        assert!(close(scale, 1.0, 1e-4));
+        // At the top of the float the group is lifted the whole 6.5 px.
         assert!(close(float_pose(FLOAT_PERIOD / 2.0).0, -FLOAT_LIFT, 1e-4));
-        assert!(close(
-            float_pose(FLOAT_PERIOD / 4.0).1,
-            FLOAT_TILT_DEG,
-            1e-4
-        ));
-        assert!(close(
-            float_pose(3.0 * FLOAT_PERIOD / 4.0).1,
-            -FLOAT_TILT_DEG,
-            1e-4
-        ));
         for step in 0..200 {
             let phase = step as f32 * 0.071;
-            let (dy, tilt) = float_pose(phase);
+            let (dy, scale) = float_pose(phase);
             assert!((-FLOAT_LIFT..=0.0).contains(&dy), "dy={dy}");
             assert!(
-                (-FLOAT_TILT_DEG..=FLOAT_TILT_DEG).contains(&tilt),
-                "tilt={tilt}"
+                (1.0 - TILE_PULSE_SCALE * HALO_DIP..=1.0).contains(&scale),
+                "scale={scale}"
             );
         }
     }
 
     #[test]
-    fn the_two_rings_are_incommensurate_and_opposed() {
-        assert!(close(ORBIT_PERIOD, 13.0, 1e-4));
-        assert!(close(ORBIT2_PERIOD, 8.5, 1e-4));
-        assert!(ORBIT2_REVERSE);
-        assert_eq!(ORBITS[0].dir, 1.0);
-        assert_eq!(ORBITS[1].dir, -1.0);
-        // Ring B is the smaller ring in both radii.
-        assert!(ORBITS[1].rx < ORBITS[0].rx);
-        assert!(ORBITS[1].ry < ORBITS[0].ry);
-        // The two periods share no whole-number ratio, so the pair never
-        // comes back to the same pose.
-        assert_ne!(ORBIT_PERIOD * 2.0, ORBIT2_PERIOD * 3.0);
-    }
-
-    #[test]
-    fn satellites_ride_their_ring_and_wrap_at_their_period() {
-        for orbit in ORBITS {
-            for delay in [0.0_f32, 3.25] {
-                for step in 0..=24 {
-                    let phase = step as f32 * orbit.period / 24.0;
-                    let p = orbit.sat_local(phase, delay);
-                    let on = (p.x / orbit.rx).powi(2) + (p.y / orbit.ry).powi(2);
-                    assert!(close(on, 1.0, 1e-4), "on={on}");
-                }
-                // One full period later it is back where it started.
-                let start = orbit.sat_local(0.0, delay);
-                let wrapped = orbit.sat_local(orbit.period, delay);
-                assert!(close(start.x, wrapped.x, 1e-3) && close(start.y, wrapped.y, 1e-3));
-                // The angle always wraps into 0..TAU.
-                for step in 0..100 {
-                    let angle = orbit.sat_angle(step as f32 * 0.37, delay);
-                    assert!((0.0..TAU).contains(&angle), "angle={angle}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn ring_b_runs_the_other_way() {
-        let a = ORBITS[0];
-        let b = ORBITS[1];
-        // A quarter of the way round: ring A is on its lower vertex, ring B
-        // (reversed) on its upper one.
-        let a_local = a.sat_local(ORBIT_PERIOD / 4.0, 0.0);
-        assert!(close(a_local.x, 0.0, 1e-3) && close(a_local.y, a.ry, 1e-3));
-        let b_local = b.sat_local(ORBIT2_PERIOD / 4.0, 0.0);
-        assert!(close(b_local.x, 0.0, 1e-3) && close(b_local.y, -b.ry, 1e-3));
-    }
-
-    #[test]
-    fn ring_a_carries_two_satellites_half_a_period_apart() {
-        let orbit = ORBITS[0];
-        let [first, second, third] = SATELLITES;
-        assert_eq!(first.ring, 0);
-        assert_eq!(second.ring, 0);
-        assert_eq!(third.ring, 1);
-        assert!(close(second.delay, ORBIT_PERIOD / 2.0, 1e-4));
-        for step in 0..24 {
-            let phase = step as f32 * 0.7;
-            let one = orbit.sat_local(phase, first.delay);
-            let two = orbit.sat_local(phase, second.delay);
-            // Opposite sides of the ring, so they never bunch up.
-            assert!(close(one.x, -two.x, 1e-3) && close(one.y, -two.y, 1e-3));
-        }
-    }
-
-    #[test]
-    fn satellites_change_sides_half_a_period_apart() {
-        for orbit in ORBITS {
-            for delay in [0.0_f32, 6.5] {
-                // A quarter period in, the satellite is on its near vertex if
-                // the ring runs forward, its far one if it runs reversed.
-                let quarter = orbit.sat_behind(delay + orbit.period / 4.0, delay);
-                assert_eq!(quarter, orbit.dir < 0.0);
-                assert_eq!(
-                    orbit.sat_behind(delay + 3.0 * orbit.period / 4.0, delay),
-                    orbit.dir > 0.0
-                );
-                // Half a period later is always the other side of the ring.
-                for step in 0..40 {
-                    let phase = delay + 0.41 + step as f32 * 0.29;
-                    // Skip the instant a satellite crosses a ring vertex, where
-                    // the side test has a hairline dead band either side.
-                    if orbit.sat_angle(phase, delay).sin().abs() < 1e-2 {
-                        continue;
-                    }
-                    assert_ne!(
-                        orbit.sat_behind(phase, delay),
-                        orbit.sat_behind(phase + orbit.period / 2.0, delay)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn front_arcs_stop_at_the_mark() {
-        let half = mark_half();
-        assert!(half < LOGO_SIZE / 2.0);
-        // The expected cuts, from where each tilted ellipse crosses the
-        // mark's exclusion box on its near half.
-        let expected = [
-            [(0.0_f32, 0.960_f32), (2.394, PI)],
-            [(0.0, 0.774), (2.228, PI)],
-        ];
-        for (index, orbit) in ORBITS.iter().enumerate() {
-            let arcs = front_arcs(orbit, half);
-            assert_eq!(arcs.len, 2, "ring {index} cut into {} arcs", arcs.len);
-            let spans = arcs.spans();
-            assert_eq!(spans.len(), 2);
-            for (span, want) in spans.iter().zip(expected[index]) {
-                assert!(
-                    close(span.0, want.0, 0.01),
-                    "start={} want={}",
-                    span.0,
-                    want.0
-                );
-                assert!(
-                    close(span.1, want.1, 0.01),
-                    "end={} want={}",
-                    span.1,
-                    want.1
-                );
-            }
-            for &(start, end) in spans {
-                // The cut lands on the mark's edge...
-                for edge in [start, end] {
-                    if edge <= 0.001 || (edge - PI).abs() <= 0.001 {
-                        // The ring's own vertex: the span starts where the
-                        // ring leaves the tile's side, not at a cut.
-                        continue;
-                    }
-                    let p = orbit.ring_point(edge);
-                    let reach = p.x.abs().max(p.y.abs());
-                    assert!(close(reach, half, 0.05), "edge={edge} reach={reach}");
-                }
-                // ...and every point inside a span clears the mark.
-                for step in 1..30 {
-                    let t = start + (end - start) * step as f32 / 30.0;
-                    assert!(
-                        clears_mark(orbit.ring_point(t), half - 0.05),
-                        "ring {index} arc point at t={t} sits on the mark"
-                    );
-                }
-            }
-            // The gap between the two spans is the part hidden by the mark.
-            let gap = spans[0].1 + (spans[1].0 - spans[0].1) * 0.5;
-            assert!(!clears_mark(orbit.ring_point(gap), half + 0.05));
-        }
-    }
-
-    #[test]
     fn golden_frame_is_composed_at_phase_zero() {
-        // Level tile at rest, halo at full breath.
-        let (dy, tilt) = float_pose(0.0);
-        assert!(close(dy, 0.0, 1e-4) && close(tilt, 0.0, 1e-4));
+        // Level, at rest, full breath: the group is unscaled and unshifted.
+        let (dy, scale) = float_pose(0.0);
+        assert!(close(dy, 0.0, 1e-4) && close(scale, 1.0, 1e-4));
         assert!(close(halo_p(0.0), 1.0, 1e-4));
-        // Every satellite sits on a ring vertex, in front, clear of the mark.
-        let center = stage_center();
-        for satellite in SATELLITES {
-            let orbit = &ORBITS[satellite.ring];
-            let local = orbit.sat_local(0.0, satellite.delay);
-            assert!(close(local.y, 0.0, 1e-3), "local={local:?}");
-            assert!(close(local.x.abs(), orbit.rx, 1e-3));
-            assert!(!orbit.sat_behind(0.0, satellite.delay));
-            let at = orbit.sat_position(center, 0.0, satellite.delay);
-            let offset = Point::new(at.x - center.x, at.y - center.y);
-            assert!(close(mark_fade(offset, mark_half()), 1.0, 1e-4));
-        }
         // The sheen is parked off the card.
         assert!(close(sheen_dx(0.0), -1.1, 1e-4));
         assert!(!sheen_band_visible(1100.0, 520.0, sheen_dx(0.0)));
-        // Every speck is lit to at least a third of its base alpha.
-        for speck in speck_field() {
-            let alpha = speck_alpha(&speck, 0.0);
-            assert!(alpha >= speck.alpha * (1.0 - SPECK_TWINKLE_DEPTH) - 1e-6);
-            assert!(alpha <= speck.alpha + 1e-6);
-        }
-    }
-
-    #[test]
-    fn satellites_stay_inside_the_stage() {
-        let center = stage_center();
-        for satellite in SATELLITES {
-            let orbit = &ORBITS[satellite.ring];
-            let halo = satellite.radius * SATELLITE_HALO_RATIO;
-            let reach = orbit.rx.hypot(orbit.ry) + halo;
-            assert!(reach < PREVIEW_HEIGHT / 2.0, "reach={reach}");
-            assert!(reach < PREVIEW_WIDTH / 2.0, "reach={reach}");
-            for step in 0..120 {
-                let phase = step as f32 * 0.41;
-                let at = orbit.sat_position(center, phase, satellite.delay);
-                assert!(at.x - halo >= 0.0 && at.x + halo <= PREVIEW_WIDTH);
-                assert!(at.y - halo >= 0.0 && at.y + halo <= PREVIEW_HEIGHT);
-            }
-        }
     }
 
     #[test]
     fn the_mark_fits_inside_the_tile_and_both_fit_the_stage() {
         assert!(close(TILE_SIZE, 138.0, 1e-4));
         assert!(close(LOGO_SIZE, 104.0, 1e-4));
-        assert!(LOGO_SIZE < TILE_SIZE);
-        assert!(TILE_SIZE / 2.0 + FLOAT_LIFT < PREVIEW_HEIGHT / 2.0);
-        assert!(TILE_SIZE / 2.0 < PREVIEW_WIDTH / 2.0);
-        // The mark's exclusion box is smaller than the mark, so the cut ring
-        // ends tucked under its edge rather than beside it.
-        assert!(mark_half() < LOGO_SIZE / 2.0);
-        // Both rings reach past the tile's sides and past the mark, so their
-        // far halves are visible either side of the tile.
-        for orbit in ORBITS {
-            let tip = orbit.ring_point(0.0);
-            assert!(tip.x.abs() > TILE_SIZE / 2.0, "tip={tip:?}");
-            assert!(tip.x.abs() > mark_half(), "tip={tip:?}");
-            assert!(tip.y.abs() < mark_half(), "tip={tip:?}");
+        const {
+            assert!(LOGO_SIZE < TILE_SIZE);
+            // The mark has a comfortable margin to the tile edge on every side.
+            assert!((TILE_SIZE - LOGO_SIZE) / 2.0 >= 12.0);
+            assert!(TILE_SIZE / 2.0 + FLOAT_LIFT < PREVIEW_HEIGHT / 2.0);
+            assert!(TILE_SIZE / 2.0 < PREVIEW_WIDTH / 2.0);
+        }
+        // The tile and mark share one positive scale: the mark stays inside
+        // the tile at every phase of the breath.
+        for step in 0..200 {
+            let phase = step as f32 * 0.071;
+            let (_, scale) = float_pose(phase);
+            assert!(scale > 0.0);
+            assert!(LOGO_SIZE * scale < TILE_SIZE * scale);
         }
     }
 
     #[test]
-    fn specks_sit_around_the_stage_and_clear_the_tile() {
-        let field = speck_field();
-        assert_eq!(field.len(), SPECK_COUNT);
-        let (cx, cy) = (PREVIEW_WIDTH / 2.0, PREVIEW_HEIGHT / 2.0);
-        let drift = SPECK_DRIFT / 2.0;
-        for (index, speck) in field.iter().enumerate() {
-            assert!(
-                (0.7..=1.7).contains(&speck.radius),
-                "radius={}",
-                speck.radius
-            );
-            assert!(speck.x - speck.radius > 0.0 && speck.x + speck.radius < PREVIEW_WIDTH);
-            assert!(speck.y - speck.radius - drift > 0.0);
-            assert!(speck.y + speck.radius + drift < PREVIEW_HEIGHT);
-            // Clear of the tile's square, even at the top of its float.
-            let clear_x = (speck.x - cx).abs() >= TILE_SIZE / 2.0 + speck.radius;
-            let clear_y = (speck.y - cy).abs() >= TILE_SIZE / 2.0 + FLOAT_LIFT + speck.radius;
-            assert!(
-                clear_x || clear_y,
-                "speck {index} at ({}, {}) sits on the tile",
-                speck.x,
-                speck.y
-            );
-            assert!(
-                (3.4..=7.5).contains(&speck.period),
-                "period={}",
-                speck.period
-            );
-            assert!((0.0..=6.0).contains(&speck.delay), "delay={}", speck.delay);
-            assert_eq!(speck.ink, if index % 4 == 0 { 0xc6a0f6 } else { 0xcad3f5 });
+    fn tile_and_mark_share_one_rigid_transform() {
+        // The mark's bounds are centred on the tile-local origin, exactly
+        // like the tile path, so both inherit the same translate + scale.
+        let stage = Stage::build();
+        let tile_top_left = -TILE_SIZE / 2.0;
+        let tile_center = tile_top_left + TILE_SIZE / 2.0;
+        let logo_center = stage.logo_bounds.x + stage.logo_bounds.width / 2.0;
+        assert!(close(tile_center, logo_center, 1e-5));
+        let logo_center_y = stage.logo_bounds.y + stage.logo_bounds.height / 2.0;
+        assert!(close(tile_center, logo_center_y, 1e-5));
+        // The mark halo is concentric with the mark.
+        let halo_center = stage.halo_bounds.x + stage.halo_bounds.width / 2.0;
+        assert!(close(halo_center, logo_center, 1e-5));
+        let halo_center_y = stage.halo_bounds.y + stage.halo_bounds.height / 2.0;
+        assert!(close(halo_center_y, logo_center_y, 1e-5));
+        assert_eq!(stage.halo_bounds.width, logo_halo());
+        // The inner rim is inset by one pixel inside the tile.
+        const {
+            assert!(TILE_RIM_INSET > 0.0);
+            assert!(TILE_CORNER_RADIUS > TILE_RIM_INSET);
         }
-    }
-
-    #[test]
-    fn specks_twinkle_within_their_base_alpha() {
-        for speck in speck_field() {
-            let mut dimmest = f32::MAX;
-            let mut brightest = 0.0_f32;
-            for step in 0..240 {
-                let phase = step as f32 * 0.083;
-                let alpha = speck_alpha(&speck, phase);
-                assert!((0.0..=speck.alpha).contains(&alpha), "alpha={alpha}");
-                dimmest = dimmest.min(alpha);
-                brightest = brightest.max(alpha);
-                let dy = speck_dy(&speck, phase);
-                assert!(
-                    (-SPECK_DRIFT / 2.0..=SPECK_DRIFT / 2.0).contains(&dy),
-                    "dy={dy}"
-                );
-            }
-            assert!(close(brightest, speck.alpha, 0.05), "brightest={brightest}");
-            assert!(
-                close(dimmest, speck.alpha * (1.0 - SPECK_TWINKLE_DEPTH), 0.05),
-                "dimmest={dimmest}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_speck_field_is_deterministic() {
-        assert_eq!(speck_field(), speck_field());
     }
 
     #[test]
@@ -1512,68 +846,7 @@ mod tests {
     }
 
     #[test]
-    fn front_arcs_stay_under_the_logo_while_the_tile_floats() {
-        let half = mark_half();
-        // The lowest edge the axis-aligned logo can have relative to the
-        // orrery centre while the tile floats upward inside the rings.
-        let logo_cover = LOGO_SIZE / 2.0 - FLOAT_LIFT;
-        assert!(logo_cover > 0.0);
-        for (index, orbit) in ORBITS.iter().enumerate() {
-            for &(start, end) in front_arcs(orbit, half).spans() {
-                for step in 0..=60 {
-                    let t = start + (end - start) * step as f32 / 60.0;
-                    let p = orbit.ring_point(t);
-                    // Never inside the mark's cut box...
-                    assert!(
-                        p.x.abs() >= half - 0.05 || p.y.abs() >= half - 0.05,
-                        "ring {index} front arc at t={t} lies on the mark"
-                    );
-                    // ...and where the arc crosses the logo's width it is
-                    // covered by the logo at every point of the float.
-                    if p.x.abs() < LOGO_SIZE / 2.0 {
-                        assert!(
-                            p.y.abs() <= logo_cover,
-                            "ring {index} front arc at t={t} peeks out at {p:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn mark_fade_is_zero_inside_the_mark_and_full_clear_of_it() {
-        let half = mark_half();
-        assert_eq!(mark_fade(Point::new(0.0, 0.0), half), 0.0);
-        assert_eq!(mark_fade(Point::new(half - 1e-3, half - 1e-3), half), 0.0);
-        assert_eq!(mark_fade(Point::new(half + SATELLITE_FADE, 0.0), half), 1.0);
-        assert_eq!(
-            mark_fade(Point::new(0.0, -(half + SATELLITE_FADE)), half),
-            1.0
-        );
-        assert!(close(
-            mark_fade(Point::new(half + SATELLITE_FADE / 2.0, 0.0), half),
-            0.5,
-            1e-4
-        ));
-        // Monotone across the fade band on both axes.
-        let mut previous = 0.0_f32;
-        for step in 0..=20 {
-            let d = half + SATELLITE_FADE * step as f32 / 20.0;
-            let horizontal = mark_fade(Point::new(d, 4.0), half);
-            let vertical = mark_fade(Point::new(4.0, -d), half);
-            assert!((0.0..=1.0).contains(&horizontal));
-            assert!((0.0..=1.0).contains(&vertical));
-            assert!(horizontal >= previous - 1e-6 && vertical >= previous - 1e-6);
-            previous = horizontal.min(vertical);
-        }
-        // Nonsense coordinates never light a satellite up.
-        assert_eq!(mark_fade(Point::new(f32::NAN, 0.0), half), 0.0);
-    }
-
-    #[test]
     fn poses_stay_finite_and_bounded_for_any_phase() {
-        let half = mark_half();
         let nasty = [
             0.0_f32,
             0.017,
@@ -1587,96 +860,14 @@ mod tests {
         for &phase in &nasty {
             let halo = halo_p(phase);
             assert!(halo.is_finite() && (1.0 - HALO_DIP..=1.0).contains(&halo));
-            let (dy, tilt) = float_pose(phase);
+            let (dy, scale) = float_pose(phase);
             assert!(dy.is_finite() && (-FLOAT_LIFT..=0.0).contains(&dy));
-            assert!(tilt.is_finite() && (-FLOAT_TILT_DEG..=FLOAT_TILT_DEG).contains(&tilt));
+            assert!(
+                scale.is_finite()
+                    && (1.0 - TILE_PULSE_SCALE * HALO_DIP..=1.0 + 1e-6).contains(&scale)
+            );
             let dx = sheen_dx(phase);
             assert!(dx.is_finite() && (-1.1..=1.1).contains(&dx));
-            for orbit in ORBITS {
-                let angle = orbit.sat_angle(phase, 0.0);
-                assert!(angle.is_finite() && (0.0..TAU).contains(&angle));
-                let at = orbit.sat_position(stage_center(), phase, 0.0);
-                assert!(at.x.is_finite() && at.y.is_finite());
-                let p = orbit.ring_point(angle);
-                assert!(p.x.is_finite() && p.y.is_finite());
-            }
-            for speck in speck_field() {
-                let alpha = speck_alpha(&speck, phase);
-                assert!(
-                    alpha.is_finite() && (0.0..=speck.alpha + 1e-6).contains(&alpha),
-                    "alpha={alpha}"
-                );
-                let dy = speck_dy(&speck, phase);
-                assert!(
-                    dy.is_finite() && (-SPECK_DRIFT / 2.0..=SPECK_DRIFT / 2.0).contains(&dy),
-                    "dy={dy}"
-                );
-            }
-            let fade = mark_fade(Point::new(phase, phase), half);
-            assert!(fade.is_finite() && (0.0..=1.0).contains(&fade));
         }
-    }
-
-    #[test]
-    fn the_three_satellites_never_leave_the_stage_dark_for_long() {
-        // A satellite is hidden when it is behind the tile's square on its
-        // far half, or inside the mark's box on its near half. The two ring
-        // periods share a 221 s combined cycle; walk it in 5 ms steps.
-        let period = ORBIT_PERIOD * 17.0;
-        assert!(close(period, ORBIT2_PERIOD * 26.0, 1e-3));
-        let tile_half = TILE_SIZE / 2.0;
-        let half = mark_half();
-        let visible = |satellite: &Satellite, phase: f32| {
-            let orbit = &ORBITS[satellite.ring];
-            let center = stage_center();
-            let at = orbit.sat_position(center, phase, satellite.delay);
-            let offset = Point::new(at.x - center.x, at.y - center.y);
-            if orbit.sat_behind(phase, satellite.delay) {
-                // The tile floats by `dy` while the satellites stay centred.
-                let dy = float_pose(phase).0;
-                offset.x.abs() >= tile_half || (offset.y - dy).abs() >= tile_half
-            } else {
-                mark_fade(offset, half) > 0.0
-            }
-        };
-        let samples = 44_200;
-        let mut hidden = [0usize; SATELLITES.len()];
-        let mut longest_hidden = [0usize; SATELLITES.len()];
-        let mut all_hidden = 0usize;
-        let mut longest_all = 0usize;
-        for step in 0..samples {
-            let phase = period * step as f32 / samples as f32;
-            let mut any = false;
-            for (index, satellite) in SATELLITES.iter().enumerate() {
-                if visible(satellite, phase) {
-                    hidden[index] = 0;
-                    any = true;
-                } else {
-                    hidden[index] += 1;
-                    longest_hidden[index] = longest_hidden[index].max(hidden[index]);
-                }
-            }
-            if any {
-                all_hidden = 0;
-            } else {
-                all_hidden += 1;
-                longest_all = longest_all.max(all_hidden);
-            }
-        }
-        let step_s = period / samples as f32;
-        for (index, &run) in longest_hidden.iter().enumerate() {
-            assert!(
-                run as f32 * step_s <= 5.1,
-                "satellite {index} hidden for {:.2}s",
-                run as f32 * step_s
-            );
-        }
-        // The three satellites cover each other's occlusions: no beat leaves
-        // the stage without a satellite for longer than a few seconds.
-        assert!(
-            longest_all as f32 * step_s <= 3.3,
-            "all satellites hidden for {:.2}s",
-            longest_all as f32 * step_s
-        );
     }
 }

@@ -47,6 +47,10 @@ pub(super) fn start_unguarded(folder: &tempfile::TempDir, preview: bool) -> App 
         client.dispatch(Action::Preview);
     }
     let mut app = App::new(client, (1120, 760)).0;
+    // The credential store belongs to the device running the tests, not to
+    // this fresh folder: a login linked on it must not turn this window's
+    // sign-in screen into a returning one.
+    app.sign_in.restore_available = false;
     // As the window opens, in front.
     app.shell.window = Some(iced::window::Id::unique());
     app.shell.focused = true;

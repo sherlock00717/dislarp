@@ -1,15 +1,18 @@
-//! Voice-recording bubble: pulsing red dot, live waveform, timer, cancel/send.
+//! Voice-recording row: a red dot, a live waveform, a timer, and
+//! cancel/send/pause.
 //!
 //! Wired into the composer when the Voice Messages plugin is on: the
 //! microphone button starts a capture (`voice_messages::Recording`), the
-//! composer maps this bubble's messages to its events, and Send finishes
-//! the recording and shows its waveform preview; the preview's Send then
-//! sends it as a Discord voice message.
+//! composer maps this row's messages to its events, polls the capture's
+//! input level into `Msg::Level` while recording, and Send finishes the
+//! recording and shows its waveform preview; the preview's Send then
+//! sends it as a Discord voice message. Both rows sit flat on the
+//! composer's own background, with no bubble chrome.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use iced::widget::{canvas, container, row, text};
+use iced::widget::{Space, canvas, container, row, text};
 use iced::{
     Alignment, Color, Element, Length, Point, Rectangle, Renderer, Size, Subscription,
     Theme as IcedTheme, mouse,
@@ -21,7 +24,7 @@ use crate::{
     theme::Theme,
 };
 
-/// How many waveform bars the bubble's live waveform shows.
+/// How many waveform bars the row's live waveform shows.
 pub const BARS: usize = 36;
 /// How a preview's clock reads a length in milliseconds: `m:ss`, rounded
 /// to the nearest second as Vencord's timer does.
@@ -29,27 +32,28 @@ pub fn preview_clock(duration_ms: u64) -> String {
     let secs = (duration_ms + 500) / 1000;
     format!("{}:{:02}", secs / 60, secs % 60)
 }
-/// How often the recording's timer is asked to tick.
+/// How often the recording's timer is asked to tick and the capture's
+/// level is sampled: 20 Hz, enough for the live waveform to move smoothly.
 const TICK: Duration = Duration::from_millis(50);
 
-/// A message the recording bubble's update understands.
+/// A message the recording row's update understands.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    /// A tick, for the timer.
+    /// A tick, for the timer and level sampling.
     Tick(Instant),
     /// A new level of the live waveform, from the mic input, 0.0..=1.0.
     Level(f32),
     /// Pause or resume the recording.
     Pause,
-    /// The bubble's cancel button: stop the recording (or discard the
+    /// The row's cancel button: stop the recording (or discard the
     /// preview) without sending.
     Cancel,
-    /// The bubble's send button: finish the recording for preview, or send
+    /// The row's send button: finish the recording for preview, or send
     /// the message while its preview is shown.
     Send,
 }
 
-/// The recording bubble: its state, and the update that keeps the state.
+/// The recording row: its state, and the update that keeps the state.
 #[derive(Debug, Clone)]
 pub struct Recorder {
     started: Instant,
@@ -130,43 +134,40 @@ impl Recorder {
     }
 
     pub fn view(&self, theme: &Theme) -> Element<'_, Msg> {
-        let elapsed = self.elapsed();
-        let clock = text(Self::format_clock(elapsed)).size(14).color(theme.text);
-        let dot = canvas(Dot {
-            t: elapsed.as_secs_f32(),
-            color: theme.danger,
-        })
-        .width(Length::Fixed(14.0))
-        .height(Length::Fixed(14.0));
-        let levels: Vec<f32> = self.levels.iter().copied().collect();
+        let clock = text(Self::format_clock(self.elapsed()))
+            .size(14)
+            .color(theme.text);
+        let danger = theme.danger;
+        let dot = container(Space::new())
+            .width(Length::Fixed(8.0))
+            .height(Length::Fixed(8.0))
+            .style(move |_| style::rounded(danger, 4.0));
         let wave = canvas(Wave {
-            levels,
+            levels: self.levels.iter().copied().collect(),
             color: theme.text,
         })
         .width(Length::Fill)
         .height(Length::Fixed(28.0));
-        let bubble = row![clock, dot, wave]
+        let controls = row![dot, clock, wave]
             .spacing(10)
-            .align_y(Alignment::Center);
-        let bubble = bubble.push(action(theme, "Cancel", Kind::Ghost, Some(Msg::Cancel)));
-        let bubble = bubble.push(action(theme, "Send", Kind::Ghost, Some(Msg::Send)));
-        let bubble = bubble.push(action(
-            theme,
-            if self.paused { "Resume" } else { "Pause" },
-            Kind::Ghost,
-            Some(Msg::Pause),
-        ));
-        let bubble_style = style::rounded(theme.chat, 22.0);
-        container(bubble)
+            .align_y(Alignment::Center)
             .width(Length::Fill)
-            .style(move |_| bubble_style)
-            .into()
+            .push(action(theme, "Cancel", Kind::Ghost, Some(Msg::Cancel)))
+            .push(action(theme, "Send", Kind::Ghost, Some(Msg::Send)))
+            .push(action(
+                theme,
+                if self.paused { "Resume" } else { "Pause" },
+                Kind::Ghost,
+                Some(Msg::Pause),
+            ));
+        controls.into()
     }
 }
 
 /// A preview of a voice message before it is sent: its waveform, its
-/// length, an optional format warning, and Cancel and Send. Vencord's
-/// VoicePreview shows the recording's player with these controls.
+/// length, an optional format warning, and Cancel and Send, flat on the
+/// composer's background. Vencord's VoicePreview shows the recording's
+/// player with these controls.
 pub fn preview_view<'a>(
     preview: &'a dislarp_core::voice_messages::Preview,
     theme: &'a Theme,
@@ -174,32 +175,50 @@ pub fn preview_view<'a>(
     let clock = text(preview_clock(preview.duration_ms))
         .size(14)
         .color(theme.text);
-    let points = preview.waveform.clone();
     let wave = canvas(PreviewWave {
-        points,
+        points: &preview.waveform,
         color: theme.accent,
     })
     .width(Length::Fill)
     .height(Length::Fixed(28.0));
-    let mut bubble = row![clock, wave].spacing(10).align_y(Alignment::Center);
+    let mut controls = row![clock, wave]
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fill);
     if let Some(warning) = &preview.warning {
-        bubble = bubble.push(text(warning.clone()).size(11).color(theme.danger));
+        controls = controls.push(text(warning.clone()).size(11).color(theme.danger));
     }
-    let bubble = bubble.push(action(theme, "Cancel", Kind::Ghost, Some(Msg::Cancel)));
-    let bubble = bubble.push(action(theme, "Send", Kind::Ghost, Some(Msg::Send)));
-    let bubble_style = style::rounded(theme.chat, 22.0);
-    container(bubble)
-        .width(Length::Fill)
-        .style(move |_| bubble_style)
-        .into()
+    let controls = controls.push(action(theme, "Cancel", Kind::Ghost, Some(Msg::Cancel)));
+    let controls = controls.push(action(theme, "Send", Kind::Ghost, Some(Msg::Send)));
+    controls.into()
 }
 
-struct PreviewWave {
-    points: Vec<u8>,
+/// The height a waveform bar takes in a box `height` tall: the level as a
+/// fraction of the box, with a small floor so silence still shows a line.
+fn bar_height(level: f32, height: f32) -> f32 {
+    let level = if level.is_finite() {
+        level.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (height * level.max(0.06)).min(height)
+}
+
+struct PreviewWave<'a> {
+    points: &'a [u8],
     color: Color,
 }
 
-impl<Message> canvas::Program<Message> for PreviewWave {
+/// The level a preview bar takes from `points` spread across `count` bars.
+fn preview_level(points: &[u8], bar: usize, count: usize) -> f32 {
+    if points.is_empty() || count == 0 {
+        return 0.0;
+    }
+    let index = bar * points.len() / count;
+    points.get(index).copied().unwrap_or(0) as f32 / 255.0
+}
+
+impl<Message> canvas::Program<Message> for PreviewWave<'_> {
     type State = ();
     fn draw(
         &self,
@@ -214,12 +233,13 @@ impl<Message> canvas::Program<Message> for PreviewWave {
             return vec![frame.into_geometry()];
         }
         let count = self.points.len().min(MAX_PREVIEW_BARS);
-        let step = self.points.len().div_ceil(count).max(1);
         let slot = bounds.width / count as f32;
         let bar_w = (slot * 0.55).max(1.5);
         for i in 0..count {
-            let value = self.points[i * step] as f32 / 255.0;
-            let h = (bounds.height * value.max(0.06)).min(bounds.height);
+            // Spread the samples across the bars without stepping past the
+            // end: a stride wider than the payload would overrun it.
+            let value = preview_level(self.points, i, count);
+            let h = bar_height(value, bounds.height);
             let top_left = Point::new(i as f32 * slot, bounds.height - h);
             let path = canvas::Path::rectangle(top_left, Size::new(bar_w, h));
             frame.fill(&path, self.color);
@@ -230,30 +250,6 @@ impl<Message> canvas::Program<Message> for PreviewWave {
 
 /// The most bars a preview draws, however many waveform points it has.
 const MAX_PREVIEW_BARS: usize = 96;
-
-struct Dot {
-    t: f32,
-    color: Color,
-}
-impl<Message> canvas::Program<Message> for Dot {
-    type State = ();
-    fn draw(
-        &self,
-        _: &(),
-        renderer: &Renderer,
-        _: &IcedTheme,
-        bounds: Rectangle,
-        _: mouse::Cursor,
-    ) -> Vec<canvas::Geometry> {
-        let mut frame = canvas::Frame::new(renderer, bounds.size());
-        let pulse = 0.5 + 0.5 * ((self.t * std::f32::consts::TAU * 0.9).sin());
-        let c = frame.center();
-        let radius: f32 = 7.0 * (0.8 + 0.2 * pulse);
-        let path = canvas::Path::circle(c, radius);
-        frame.fill(&path, self.color.scale_alpha(0.55 + 0.45 * pulse));
-        vec![frame.into_geometry()]
-    }
-}
 
 struct Wave {
     levels: Vec<f32>,
@@ -270,10 +266,13 @@ impl<Message> canvas::Program<Message> for Wave {
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
         let mut frame = canvas::Frame::new(renderer, bounds.size());
+        if self.levels.is_empty() {
+            return vec![frame.into_geometry()];
+        }
         let slot = bounds.width / self.levels.len() as f32;
         let bar_w = (slot * 0.55).max(2.0);
         for (i, l) in self.levels.iter().enumerate() {
-            let h = (bounds.height * l.max(0.06)).min(bounds.height);
+            let h = bar_height(*l, bounds.height);
             let top_left = Point::new(i as f32 * slot, bounds.height - h);
             let size = Size::new(bar_w, h);
             let path = canvas::Path::rectangle(top_left, size);
@@ -332,6 +331,15 @@ mod tests {
     }
 
     #[test]
+    fn tick_moves_the_clock_forward() {
+        let mut r = Recorder::new();
+        let start = r.started;
+        r.update(Msg::Tick(start + Duration::from_secs(3)));
+        assert_eq!(r.elapsed(), Duration::from_secs(3));
+        assert_eq!(Recorder::format_clock(r.elapsed()), "0:03");
+    }
+
+    #[test]
     fn levels_roll_newest_to_the_back() {
         let mut r = Recorder::new();
         assert_eq!(r.levels.len(), BARS);
@@ -340,6 +348,24 @@ mod tests {
         }
         let expected: Vec<f32> = (1..=BARS).map(|i| i as f32 / BARS as f32).collect();
         assert_eq!(r.levels.iter().copied().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_level_message_keeps_recording() {
+        let mut r = Recorder::new();
+        assert_eq!(r.update(Msg::Level(0.5)), None);
+        assert_eq!(*r.levels.back().unwrap(), 0.5);
+        assert!(!r.paused());
+    }
+
+    #[test]
+    fn waveform_bars_keep_a_baseline_and_respect_the_box() {
+        assert_eq!(bar_height(0.0, 28.0), 28.0 * 0.06);
+        assert_eq!(bar_height(0.5, 28.0), 14.0);
+        assert_eq!(bar_height(1.0, 28.0), 28.0);
+        assert_eq!(bar_height(2.0, 28.0), 28.0);
+        assert_eq!(bar_height(-1.0, 28.0), 28.0 * 0.06);
+        assert_eq!(bar_height(f32::NAN, 28.0), 28.0 * 0.06);
     }
 
     #[test]
@@ -368,5 +394,18 @@ mod tests {
         // A tick keeps recording.
         let t = Instant::now();
         assert_eq!(r.update(Msg::Tick(t)), None);
+    }
+
+    #[test]
+    fn preview_wave_samples_long_waveforms() {
+        for length in 0..300 {
+            let points: Vec<u8> = (0..length).map(|i| (i % 256) as u8).collect();
+            let count = length.min(MAX_PREVIEW_BARS);
+            let bars: Vec<f32> = (0..count)
+                .map(|i| preview_level(&points, i, count))
+                .collect();
+            assert_eq!(bars.len(), count);
+            assert!(bars.iter().all(|v| (0.0..=1.0).contains(v)));
+        }
     }
 }

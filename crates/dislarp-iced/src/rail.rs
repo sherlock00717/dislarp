@@ -66,6 +66,12 @@ pub fn view<'a>(rail: &'a Rail, cx: crate::ctx::Ctx<'a>) -> Element<'a, Message>
     View { s: rail, cx }.rail_view()
 }
 
+/// The read-all right-click menu or confirmation, at window level beside
+/// the rail: drawn inside the rail's own column it was clipped away.
+pub fn read_all_layer<'a>(rail: &'a Rail, cx: crate::ctx::Ctx<'a>) -> Option<Element<'a, Message>> {
+    View { s: rail, cx }.read_all_overlay()
+}
+
 /// The same server picker laid across the window's top. The item faces and
 /// theme tile art stay on the same path as the vertical rail; only the
 /// scroll axis and edge marks change.
@@ -791,8 +797,7 @@ pub fn rail(
             });
         }
     }
-    let ordered: Vec<&Arc<ChatServer>> = groups.into_iter().flatten().collect();
-    let mut servers = ordered.into_iter().peekable();
+    let mut servers = groups.into_iter().flatten().peekable();
     while let Some(server) = servers.next() {
         let Some(folder) = &server.folder else {
             items.push(RailItem {
@@ -1403,12 +1408,11 @@ fn read_all_enabled(app: &App) -> bool {
 
 /// The rooms a read-all action marks read: `None` is the left click's batch
 /// settings, `Some(target)` one of the right-click menu's target sets.
-fn read_all_targets(
-    app: &App,
+fn read_all_targets_in(
+    state: &AppState,
     settings: &read_all::Settings,
     target: Option<Target>,
 ) -> Vec<String> {
-    let state = app.client.state();
     let rooms: Vec<&ChatRoom> = state.rooms.iter().map(|room| room.as_ref()).collect();
     let guilds: Vec<GuildState> = state
         .servers
@@ -1418,13 +1422,21 @@ fn read_all_targets(
     let dms: Vec<ChannelState> = state
         .rooms
         .iter()
-        .filter(|room| room.direct)
+        .filter(|room| room.direct && !room.request && room.category != discord::SPAM)
         .map(|room| ChannelState::from_room(room))
         .collect();
     match target {
         Some(target) => read_all::select(&guilds, &dms, target, settings),
         None => read_all::left_click(&guilds, &dms, settings),
     }
+}
+
+fn read_all_targets(
+    app: &App,
+    settings: &read_all::Settings,
+    target: Option<Target>,
+) -> Vec<String> {
+    read_all_targets_in(app.client.state(), settings, target)
 }
 
 /// Dispatches MarkRead for every room `targets` names.
@@ -1635,9 +1647,10 @@ impl<'a> View<'a> {
                 height,
                 destination.as_ref().filter(|drop| drop.item.id == item.id),
             );
-            // BetterAnimations' Servers module: a tile that switches to
-            // selected, turns unread or joins the rail is rebuilt under a
-            // new key and enters with the preset (slide by default).
+            // BetterAnimations' Servers module: a tile that genuinely
+            // enters the rail is revealed with the preset. Its key keeps
+            // selection, unread and badge churn out, so those update the
+            // tile in place instead of replaying the arrival slide.
             let shown = anim.reveal(
                 shown,
                 dislarp_core::better_animations::Surface::Servers,
@@ -1778,14 +1791,9 @@ impl<'a> View<'a> {
                 }
             }
         }
-        if let Some(overlay) = self.read_all_overlay() {
-            layers = layers.push(content);
-            layers = layers
-                .push(controls::outside(Message::Rail(Event::ReadAllClose), false))
-                .push(overlay);
-        } else {
-            layers = layers.push(content);
-        }
+        // The read-all menu and confirmation hang over the window beside
+        // the rail (`read_all_layer`): this column is too narrow for them.
+        layers = layers.push(content);
         layers.width(rail_width).height(Length::Fill).into()
     }
 
@@ -2162,9 +2170,19 @@ impl<'a> View<'a> {
         }
     }
 
-    /// Whether the read-all tile shows: ReadAllNotificationsButton is on.
+    /// Whether the read-all tile shows: a side rail is in use and
+    /// ReadAllNotificationsButton is on.
     fn read_all_shown(self) -> bool {
-        !self.top_rail() && self.cx.plugins.is_enabled(read_all::PLUGIN_ID)
+        let layout = self.cx.themes.package_layout(&self.cx.look.theme.id);
+        let rail = layout.and_then(|layout| layout.rail);
+        !matches!(
+            rail,
+            Some(
+                dislarp_core::themes::layout::RailSide::Top
+                    | dislarp_core::themes::layout::RailSide::Tree
+                    | dislarp_core::themes::layout::RailSide::Hidden
+            )
+        ) && self.cx.plugins.is_enabled(read_all::PLUGIN_ID)
     }
 
     /// The read-all row's height, its tile and label plus the gap below.
@@ -2175,45 +2193,59 @@ impl<'a> View<'a> {
         self.tile_size().1 + self.label_height() + gap
     }
 
-    /// The circular "read all" tile at the top of the server list: literal
-    /// lowercase text in a round tile, as upstream draws it.
+    /// Whether the left-click batch has anything to mark read; the tile
+    /// dims and says "Nothing unread" when it has nothing to do.
+    fn read_all_has_targets(self) -> bool {
+        let settings = read_all::settings();
+        !read_all_targets_in(self.cx.state, &settings, None).is_empty()
+    }
+
+    /// The circular "read all" tile at the top of the server list: the
+    /// mark-as-read glyph in a round tile, dimmed when nothing is unread.
     fn read_all_tile(self) -> Element<'a, Message> {
         let theme = self.cx.look.theme;
         let (width, height) = self.tile_size();
         let radius = width.min(height) / 2.0;
         let pointed = self.cx.pointed.rail.as_deref() == Some("read-all");
-        let ground = if pointed {
+        let lit = self.read_all_has_targets();
+        let ground = if pointed && lit {
             theme.raised
         } else {
-            crate::theme::mix(theme.raised, theme.rail, 0.83)
+            crate::theme::mix(theme.raised, theme.rail, if lit { 0.83 } else { 0.94 })
         };
-        let ink = if pointed { theme.text } else { theme.secondary };
-        let face: Element<'a, Message> = container(
-            text("read all")
-                .size((width * 0.24).clamp(9.0, 12.0))
-                .font(BOLD)
-                .color(ink)
-                .align_x(Alignment::Center),
-        )
-        .center(width)
-        .center(height)
-        .style(move |_| rounded(ground, radius))
-        .into();
+        let ink = if lit && pointed {
+            theme.text
+        } else if lit {
+            theme.secondary
+        } else {
+            crate::theme::mix(theme.secondary, theme.rail, 0.45)
+        };
+        let glyph = self.cx.look.glyph(Icon::MarkRead, 21, ink);
+        let face: Element<'a, Message> = container(glyph)
+            .center(width)
+            .center(height)
+            .style(move |_| rounded(ground, radius))
+            .into();
         let face = crate::widgets::motion::interactive_cued(
             face,
             theme.motion(),
             theme.accent,
             radius,
-            theme.has_hover_cue(),
-            theme.has_press_cue(),
+            lit && theme.has_hover_cue(),
+            lit && theme.has_press_cue(),
         );
         let marks = Marks {
-            pointed,
+            pointed: pointed && lit,
             ..Marks::default()
+        };
+        let tip = if lit {
+            "Mark all unread as read"
+        } else {
+            "Nothing unread"
         };
         let tile = self.tile_cell(
             "read-all".into(),
-            ("read all".into(), controls::tip(theme, "Mark all as read")),
+            ("read all".into(), controls::tip(theme, tip)),
             face,
             (width, height, ABOVE),
             marks,
@@ -2223,13 +2255,14 @@ impl<'a> View<'a> {
         RightPress::new(tile, move |_| Message::Rail(Event::ReadAllMenu(spot.get()))).into()
     }
 
-    /// The read-all right-click menu or confirmation, drawn over the rail.
+    /// The read-all right-click menu or confirmation: it hangs over the
+    /// window beside the rail, whose column is too narrow to hold it.
     fn read_all_overlay(self) -> Option<Element<'a, Message>> {
         if !self.read_all_shown() {
             return None;
         }
         let theme = self.cx.look.theme;
-        let rail_width = self.rail_width();
+        let window = self.cx.look.window;
         let menu_button = |label: String, message: Message| -> Element<'a, Message> {
             iced::widget::button(container(text(label).size(13).color(theme.text)).padding([6, 10]))
                 .padding(0)
@@ -2249,9 +2282,20 @@ impl<'a> View<'a> {
                 .spacing(2),
             )
             .padding(6)
-            .width(rail_width - 8.0)
+            .width(220.0)
             .style(controls::tip_style(theme));
-            return Some(controls::placed(panel, 4.0, 80.0));
+            let layout = self.cx.themes.package_layout(&theme.id);
+            let chrome = self.cx.themes.chrome(&theme.id);
+            let rail = resolved_width(layout, chrome);
+            let right = layout.and_then(|layout| layout.rail)
+                == Some(dislarp_core::themes::layout::RailSide::Right);
+            let x = if right {
+                (window.width - rail - 228.0).max(4.0)
+            } else {
+                (rail + 8.0).min(window.width - 228.0).max(4.0)
+            };
+            let x = x.clamp(4.0, (window.width - 224.0).max(4.0));
+            return Some(controls::placed(panel, x, 76.0));
         }
         let at = self.s.read_all_menu?;
         let rows: Vec<Element<'a, Message>> = Target::MENU
@@ -2267,8 +2311,9 @@ impl<'a> View<'a> {
             .padding(4)
             .width(192.0)
             .style(controls::tip_style(theme));
-        let y = (at.y - 8.0).clamp(8.0, (self.cx.look.window.height - 200.0).max(8.0));
-        Some(controls::placed(menu, (rail_width - 4.0).max(4.0), y))
+        let x = (at.x + 14.0).clamp(4.0, (window.width - 200.0).max(4.0));
+        let y = (at.y - 8.0).clamp(8.0, (window.height - 200.0).max(8.0));
+        Some(controls::placed(menu, x, y))
     }
 
     /// The DM home: the app's logo, as Discord puts its own there.
@@ -3643,33 +3688,15 @@ impl<'a> View<'a> {
     }
 }
 
-/// A rail row's animation-relevant marks, hashed so BetterAnimations
-/// rebuilds a tile when its selection, unread state, mentions, call marks
-/// or open folder state changes.
+/// A rail row's animation identity: its kind, which decides how a tile
+/// is drawn and whether it belongs to the list at all. Selection, unread,
+/// badge, call and folder open state are deliberately left out so a click
+/// or a presence tick updates the tile in place instead of replaying its
+/// arrival reveal. The row's id in the list key handles tiles genuinely
+/// entering the list.
 fn rail_anim_state(item: &RailItem) -> u64 {
     use std::hash::Hash;
-    anim::state_of(|hasher| {
-        item.selected.hash(hasher);
-        item.unread.hash(hasher);
-        item.badge.hash(hasher);
-        item.call.hash(hasher);
-        item.unavailable.hash(hasher);
-        item.media
-            .map(|media| match media {
-                Media::Voice => 0u8,
-                Media::Video => 1,
-                Media::Screen => 2,
-            })
-            .hash(hasher);
-        item.busy.0.len().hash(hasher);
-        item.busy
-            .0
-            .first()
-            .map(|room| room.id.as_str())
-            .hash(hasher);
-        matches!(item.kind, Kind::Folder { open: true, .. }).hash(hasher);
-        matches!(item.kind, Kind::Nested { .. }).hash(hasher);
-    })
+    anim::state_of(|hasher| std::mem::discriminant(&item.kind).hash(hasher))
 }
 
 /// BetterAnimations' resolved presets, mapped one to one onto the reveal
@@ -3790,7 +3817,7 @@ pub(crate) mod anim {
 
         /// `child` revealed with an explicit `shown`, for surfaces that
         /// stay mounted while they leave (popovers, drawers).
-        #[allow(dead_code)]
+        #[allow(dead_code, reason = "surfaces that leave keep using it")]
         pub(crate) fn reveal_shown<'a, M: 'a>(
             &self,
             child: impl Into<Element<'a, M>>,
@@ -4120,11 +4147,11 @@ mod tests {
         assert_eq!(app.rail.read_all_confirm, None);
         assert!(marked(&app).is_empty());
 
-        // Confirming the left click marks the unread servers read.
+        // Confirming the left click marks the unread servers and DMs read.
         let _ = update(&mut app, Event::ReadAll);
         let _ = update(&mut app, Event::ReadAllConfirm(true));
         assert_eq!(app.rail.read_all_confirm, None);
-        assert_eq!(marked(&app), vec!["general", "games"]);
+        assert_eq!(marked(&app), vec!["general", "games", "sam", "riley"]);
 
         // A menu choice closes the menu and keeps its target for confirmation.
         app.client.sent.clear();
@@ -4141,12 +4168,12 @@ mod tests {
         assert_eq!(app.rail.read_all_confirm, None);
         assert_eq!(app.rail.read_all_menu, None);
 
-        // A DM menu choice confirms and marks only pinged DMs read.
+        // A DM menu choice confirms and marks every unread DM read.
         set_room(&mut app, "sam", 2, 1);
         let _ = update(&mut app, Event::ReadAllTarget(Target::Dms));
         assert_eq!(app.rail.read_all_confirm, Some(Some(Target::Dms)));
         let _ = update(&mut app, Event::ReadAllConfirm(true));
-        assert_eq!(marked(&app), vec!["sam"]);
+        assert_eq!(marked(&app), vec!["sam", "riley"]);
 
         // Turning the plugin off closes the flows entirely.
         app.client.sent.clear();
@@ -4468,36 +4495,76 @@ mod tests {
     }
 
     #[test]
-    fn rail_row_state_changes_on_selection_unread_and_folder_toggle() {
-        let item = |selected: bool, unread: bool, open: bool| RailItem {
+    fn rail_row_state_ignores_selection_unread_badge_call_and_folder_toggle() {
+        let item = |selected: bool, unread: bool, call: bool, badge: &str| RailItem {
             id: "s".into(),
             name: "Server".into(),
             icon: None,
             group_icon: None,
-            kind: if open {
-                Kind::Folder {
-                    open: true,
-                    tint: FOLDER_COLOR,
-                    preview: Vec::new(),
-                }
-            } else {
-                Kind::Server
-            },
+            kind: Kind::Server,
             selected,
             unread,
-            badge: if unread { "1".into() } else { String::new() },
+            badge: badge.into(),
+            call,
+            media: None,
+            busy: Busy::default(),
+            unavailable: false,
+        };
+        let folder = |open: bool| RailItem {
+            id: "f".into(),
+            name: "Folder".into(),
+            icon: None,
+            group_icon: None,
+            kind: Kind::Folder {
+                open,
+                tint: FOLDER_COLOR,
+                preview: Vec::new(),
+            },
+            selected: false,
+            unread: false,
+            badge: String::new(),
             call: false,
             media: None,
             busy: Busy::default(),
             unavailable: false,
         };
-        let base = item(false, false, false);
-        let selected = item(true, false, false);
-        let unread = item(false, true, false);
-        let opened = item(false, false, true);
-        assert_ne!(rail_anim_state(&base), rail_anim_state(&selected));
-        assert_ne!(rail_anim_state(&base), rail_anim_state(&unread));
-        assert_ne!(rail_anim_state(&base), rail_anim_state(&opened));
+        let base = item(false, false, false, "");
+        let selected = item(true, false, false, "");
+        let unread = item(false, true, false, "1");
+        let call = item(false, false, true, "");
+        let badge = item(false, false, false, "9+");
+        assert_eq!(rail_anim_state(&base), rail_anim_state(&selected));
+        assert_eq!(rail_anim_state(&base), rail_anim_state(&unread));
+        assert_eq!(rail_anim_state(&base), rail_anim_state(&call));
+        assert_eq!(rail_anim_state(&base), rail_anim_state(&badge));
         assert_eq!(rail_anim_state(&base), rail_anim_state(&base.clone()));
+        let closed = folder(false);
+        let opened = folder(true);
+        assert_eq!(rail_anim_state(&closed), rail_anim_state(&opened));
+        assert_ne!(
+            rail_anim_state(&base),
+            rail_anim_state(&closed),
+            "a different kind of tile is a different row identity"
+        );
+
+        let on = anim::Animator::for_settings(dislarp_core::better_animations::Settings::default());
+        let state = rail_anim_state(&base);
+        assert_eq!(
+            on.key(key("s"), state),
+            on.key(key("s"), rail_anim_state(&selected)),
+            "selection churn keeps the same animation key"
+        );
+        assert_eq!(
+            on.key(key("s"), state),
+            on.key(key("s"), rail_anim_state(&unread)),
+            "unread churn keeps the same animation key"
+        );
+        assert_ne!(
+            on.key(key("s"), state),
+            on.key(key("t"), state),
+            "a genuinely entering tile gets a new key"
+        );
+        let off = anim::Animator::disabled();
+        assert_eq!(off.key(key("s"), state), key("s"));
     }
 }

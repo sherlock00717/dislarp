@@ -3127,8 +3127,7 @@ fn privacy_plugin_enable_asks_for_consent_and_clear_empties_the_log() {
     });
     let saved = stored(&folder);
     assert_eq!(
-        saved["message_logger"]["ignoreUsers"],
-        "12,34",
+        saved["message_logger"]["ignoreUsers"], "12,34",
         "the ignored people list is saved"
     );
     interact(&mut app, |ui| {

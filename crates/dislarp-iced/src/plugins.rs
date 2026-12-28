@@ -96,7 +96,7 @@ pub fn apply_saved_plugin_settings(
         dislarp_core::plugins::fake_nitro::set(settings.clone());
     }
     if let Some(settings) = &layout.fake_profile_themes {
-        dislarp_core::plugins::fake_profile_themes::set(settings.clone());
+        dislarp_core::plugins::fake_profile_themes::set(*settings);
     }
     if let Some(settings) = &layout.better_chat_names {
         dislarp_core::chat_names::set(settings.clone());

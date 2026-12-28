@@ -378,7 +378,7 @@ pub(super) fn theme_message(event: Event) -> Message {
 
 /// Keeps both background keys in `layout.json` whenever one changes, so a
 /// cleared image or video is persisted too.
-fn persist_background(cx: &mut Cx<'_>) {
+fn persist_background(cx: &Cx<'_>) {
     cx.keep("background_image", &cx.layout.prefs.background_image);
     cx.keep("background_video", &cx.layout.prefs.background_video);
 }
@@ -684,7 +684,7 @@ impl Settings {
             }
             Event::BetterAnimationsSmoothness(on) => {
                 better_animations_update(cx, |settings| {
-                    settings.general.prioritize_animation_smoothness = on
+                    settings.general.prioritize_animation_smoothness = on;
                 });
             }
             Event::BetterAnimationsPreload(on) => {
@@ -696,14 +696,14 @@ impl Settings {
                     .copied()
                 {
                     better_animations_update(cx, |settings| {
-                        settings.general.suppress_errors = suppress
+                        settings.general.suppress_errors = suppress;
                     });
                 }
             }
             Event::BetterAnimationsCooldown(value) => {
                 let ms = value.clamp(100, 2000) as u16;
                 better_animations_update(cx, |settings| {
-                    settings.general.switch_cooldown_duration = ms
+                    settings.general.switch_cooldown_duration = ms;
                 });
             }
             Event::BetterAnimationsDuration(index) => {
@@ -2184,7 +2184,7 @@ impl<'a> Page<'a> {
                     ));
                 }
             }
-            if let Some(accordion) = module.accordion.clone().map(Accordion::clamped) {
+            if let Some(accordion) = module.accordion.map(Accordion::clamped) {
                 parts.push(form::heading(theme, "ACCORDION"));
                 parts.push(form::note(
                     theme,

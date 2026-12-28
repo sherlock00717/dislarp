@@ -881,6 +881,10 @@ impl OpenChannel {
     }
 
     /// Shows a voice message at once and sends it in the background.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the message, its audio, waveform, reply and silent flag"
+    )]
     pub fn send_voice(
         &mut self,
         discord: &Discord,

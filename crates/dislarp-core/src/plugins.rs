@@ -878,10 +878,21 @@ impl Plugin for SimplePlugin {
 pub mod fake_nitro {
     use serde::{Deserialize, Serialize};
     use std::sync::Mutex;
+    #[cfg(not(test))]
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    // Process-wide in the app; per test thread in tests, like `HELD` below, so
+    // one test turning FakeNitro on cannot flip another test's pickers.
+    #[cfg(not(test))]
     static FAKE_NITRO: AtomicBool = AtomicBool::new(false);
+    #[cfg(not(test))]
     static FAKE_PROFILE_THEMES: AtomicBool = AtomicBool::new(false);
+
+    #[cfg(test)]
+    thread_local! {
+        static FAKE_NITRO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static FAKE_PROFILE_THEMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
 
     /// Tests that change these process-wide flags take this lock so they
     /// don't race each other or other crates' tests.
@@ -1050,30 +1061,42 @@ pub mod fake_nitro {
         settings().use_hyper_links
     }
     pub fn hyper_link_text() -> String {
-        settings().hyper_link_text.clone()
+        settings().hyper_link_text
     }
 
     /// Whether the FakeNitro plugin is on. Only FakeNitro itself sets this:
     /// Fake Profile Themes must never grant FakeNitro's bypasses.
     pub fn enabled() -> bool {
-        FAKE_NITRO.load(Ordering::Relaxed)
+        #[cfg(not(test))]
+        return FAKE_NITRO.load(Ordering::Relaxed);
+        #[cfg(test)]
+        return FAKE_NITRO.with(std::cell::Cell::get);
     }
 
     /// Whether Fake Profile Themes is on, which reads 3y3 colours from bios
     /// and lets the editor write them; it grants no Nitro feature.
     pub fn profile_themes_enabled() -> bool {
-        FAKE_PROFILE_THEMES.load(Ordering::Relaxed)
+        #[cfg(not(test))]
+        return FAKE_PROFILE_THEMES.load(Ordering::Relaxed);
+        #[cfg(test)]
+        return FAKE_PROFILE_THEMES.with(std::cell::Cell::get);
     }
 
     /// Set FakeNitro's enabled state.
     pub fn set_fake_nitro(on: bool) {
+        #[cfg(not(test))]
         FAKE_NITRO.store(on, Ordering::Relaxed);
+        #[cfg(test)]
+        FAKE_NITRO.with(|flag| flag.set(on));
     }
 
     /// Set Fake Profile Themes' enabled state, keeping the discord crate's
     /// bio decoder in step.
     pub fn set_fake_profile_themes(on: bool) {
+        #[cfg(not(test))]
         FAKE_PROFILE_THEMES.store(on, Ordering::Relaxed);
+        #[cfg(test)]
+        FAKE_PROFILE_THEMES.with(|flag| flag.set(on));
         sync_profile_themes();
     }
 
@@ -1158,38 +1181,40 @@ pub mod fake_nitro {
                     code = !code;
                 }
             }
-            if !code && !fence && chars[i] == '<' && (i == 0 || chars[i - 1] != '\\') {
-                if let Some((name, id, animated, end)) = emoji_token_at(&chars, i) {
-                    if !sendable_ids.iter().any(|known| known == &id) {
-                        let url = emoji_url(&id, &name, animated, size);
-                        let before = if i > 0 {
-                            word_boundary_prev(&chars, i - 1)
-                        } else {
-                            ""
-                        };
-                        let after = if end < chars.len() {
-                            word_boundary(&text[i..], 0)
-                        } else {
-                            ""
-                        };
-                        // Only add a boundary if what precedes is not already space.
-                        let before = if i > 0 && chars[i - 1].is_whitespace() {
-                            ""
-                        } else {
-                            before
-                        };
-                        let after = if end < chars.len() && chars[end].is_whitespace() {
-                            ""
-                        } else {
-                            after
-                        };
-                        out.push_str(before);
-                        out.push_str(&link(&url, Some(&link_text(&name))));
-                        out.push_str(after);
-                        i = end;
-                        continue;
-                    }
-                }
+            if !code
+                && !fence
+                && chars[i] == '<'
+                && (i == 0 || chars[i - 1] != '\\')
+                && let Some((name, id, animated, end)) = emoji_token_at(&chars, i)
+                && !sendable_ids.iter().any(|known| known == &id)
+            {
+                let url = emoji_url(&id, &name, animated, size);
+                let before = if i > 0 {
+                    word_boundary_prev(&chars, i - 1)
+                } else {
+                    ""
+                };
+                let after = if end < chars.len() {
+                    word_boundary(&text[i..], 0)
+                } else {
+                    ""
+                };
+                // Only add a boundary if what precedes is not already space.
+                let before = if i > 0 && chars[i - 1].is_whitespace() {
+                    ""
+                } else {
+                    before
+                };
+                let after = if end < chars.len() && chars[end].is_whitespace() {
+                    ""
+                } else {
+                    after
+                };
+                out.push_str(before);
+                out.push_str(&link(&url, Some(&link_text(&name))));
+                out.push_str(after);
+                i = end;
+                continue;
             }
             out.push(chars[i]);
             i += 1;
@@ -1280,6 +1305,10 @@ pub mod fake_nitro {
 
     /// Decides how a picked sticker goes, filling in the sticker's own
     /// guild and availability. `format` is Discord's `format_type`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the sticker's own fields and the picking context"
+    )]
     pub fn plan_sticker(
         id: &str,
         name: &str,
@@ -1457,9 +1486,9 @@ pub mod fake_nitro {
             return (content.to_owned(), Vec::new());
         }
         let compound = settings().transform_compound_sentence;
-        let items: Vec<&str> = content.split_whitespace().collect();
+        let many_words = content.split_whitespace().nth(1).is_some();
         let hyperlink_only = is_hyperlink_only(content);
-        if !compound && items.len() > 1 && !hyperlink_only {
+        if !compound && many_words && !hyperlink_only {
             return (content.to_owned(), Vec::new());
         }
         let mut emoji = Vec::new();
@@ -1469,13 +1498,14 @@ pub mod fake_nitro {
         while let Some(start) = rest.find("http://").or_else(|| rest.find("https://")) {
             let global = rest_start + start;
             // A link wrapped in <> is kept as a plain link and never rewritten.
-            if start > 0 && rest.as_bytes()[start - 1] == b'<' {
-                if let Some(close) = rest[start..].find('>') {
-                    out.push_str(&rest[..start + close + 1]);
-                    rest = &rest[start + close + 1..];
-                    rest_start = global + close + 1;
-                    continue;
-                }
+            if start > 0
+                && rest.as_bytes()[start - 1] == b'<'
+                && let Some(close) = rest[start..].find('>')
+            {
+                out.push_str(&rest[..start + close + 1]);
+                rest = &rest[start + close + 1..];
+                rest_start = global + close + 1;
+                continue;
             }
             if inside_code(content, global) {
                 // Code spans are untouched; copy the link's text as-is.
@@ -1511,7 +1541,9 @@ pub mod fake_nitro {
             let url = &rest[start..end];
             let closing_paren = rest[end..].starts_with(')');
             if let Some(link) = emoji_link(url) {
-                out.push_str(&format!(":{}:", link.name));
+                out.push(':');
+                out.push_str(&link.name);
+                out.push(':');
                 emoji.push(link);
                 let step = end + usize::from(closing_paren);
                 rest = &rest[step..];
@@ -1541,9 +1573,9 @@ pub mod fake_nitro {
             return (content.to_owned(), Vec::new());
         }
         let compound = settings().transform_compound_sentence;
-        let items: Vec<&str> = content.split_whitespace().collect();
+        let many_words = content.split_whitespace().nth(1).is_some();
         let hyperlink_only = is_hyperlink_only(content);
-        if !compound && items.len() > 1 && !hyperlink_only {
+        if !compound && many_words && !hyperlink_only {
             return (content.to_owned(), Vec::new());
         }
         let mut stickers = Vec::new();
@@ -1560,13 +1592,14 @@ pub mod fake_nitro {
                 break;
             };
             let global = rest_start + start;
-            if start > 0 && rest.as_bytes()[start - 1] == b'<' {
-                if let Some(close) = rest[start..].find('>') {
-                    out.push_str(&rest[..start + close + 1]);
-                    rest = &rest[start + close + 1..];
-                    rest_start = global + close + 1;
-                    continue;
-                }
+            if start > 0
+                && rest.as_bytes()[start - 1] == b'<'
+                && let Some(close) = rest[start..].find('>')
+            {
+                out.push_str(&rest[..start + close + 1]);
+                rest = &rest[start + close + 1..];
+                rest_start = global + close + 1;
+                continue;
             }
             if inside_code(content, global) {
                 out.push_str(&rest[..start]);
@@ -1654,9 +1687,9 @@ pub mod fake_nitro {
             return false;
         }
         let compound = settings().transform_compound_sentence;
-        let items: Vec<&str> = content.split_whitespace().collect();
+        let many_words = content.split_whitespace().nth(1).is_some();
         let hyperlink_only = is_hyperlink_only(content);
-        if items.len() > 1 && !compound && !hyperlink_only {
+        if many_words && !compound && !hyperlink_only {
             return false;
         }
         if transform_emojis() && emoji_link(url).is_some() {
@@ -3678,7 +3711,7 @@ mod tests {
         let staged = fake_nitro::stage_sticker_gif(&apng, &id, 32, 1_000_000).unwrap();
         assert_eq!(staged.name, format!("{id}.gif"));
         assert!(staged.image);
-        let path = staged.path.clone();
+        let path = staged.path;
         let parent = path.parent().unwrap().to_path_buf();
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&parent);

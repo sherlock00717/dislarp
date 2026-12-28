@@ -125,7 +125,12 @@ impl Application {
                 return vec![];
             }
             let request = self.state.friend_requests.remove(index);
-            if !self.state.friends.iter().any(|friend| friend.id == request.id) {
+            if !self
+                .state
+                .friends
+                .iter()
+                .any(|friend| friend.id == request.id)
+            {
                 self.state.friends.push(chat::Friend {
                     id: request.id.clone(),
                     name: request.name.clone(),
@@ -139,7 +144,12 @@ impl Application {
                     style: None,
                 });
             }
-            if !self.state.discord_friends.iter().any(|id| id == &request.id) {
+            if !self
+                .state
+                .discord_friends
+                .iter()
+                .any(|id| id == &request.id)
+            {
                 let mut ids = self.state.discord_friends.to_vec();
                 ids.push(request.id);
                 self.state.discord_friends = Arc::from(ids);
@@ -660,7 +670,7 @@ impl Application {
     /// once the account is linked; a preview or an unlinked account cannot
     /// delete anything, and says so by doing nothing. The answer arrives as
     /// `Event::RecentMentionDeleted`, which drops the row when Discord agreed.
-    pub(super) fn delete_recent_mention(&mut self, message_id: String) -> Vec<Effect> {
+    pub(super) fn delete_recent_mention(&self, message_id: String) -> Vec<Effect> {
         if self.state.preview || self.state.discord_user.is_none() {
             return vec![];
         }

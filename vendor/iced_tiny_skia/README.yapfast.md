@@ -319,5 +319,19 @@ change spans several places):
     this is a workaround. The count is the process's, so frames of more
     than one window share it.
 
+46. `window/compositor.rs` `present`: a frame that differs from the one
+    the compositor shows in nothing (`shown` is empty) still commits, with
+    one damaged corner pixel as a keepalive. KWin (Plasma's compositor)
+    does not repaint a surface whose commit carries no damage, so it never
+    released the new buffer and softbuffer's next `buffer_mut` waited for
+    that release forever. Skipping the commit instead is worse: winit asks
+    for a Wayland frame callback before `present` (`on_pre_present`), and
+    the compositor only fires it on a commit, so the callback stayed
+    outstanding and winit never sent another RedrawRequested — the window
+    froze while its event loop stayed alive. Seen at sign-in, the first
+    idle frame after the animation settled, and in the chat panel right
+    after login: the frame differed from its own buffer's older frame but
+    not from the one on screen.
+
 Unmarked lines are iced's. Updating iced means taking the new
 iced_tiny_skia and carrying each marked change over.

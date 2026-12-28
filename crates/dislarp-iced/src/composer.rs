@@ -314,6 +314,16 @@ pub fn update(app: &mut App, event: Event) -> Task<Message> {
                         replace_text(app, Writing::Draft, composed.clone(), composed.len());
                         crate::suggest::caret_moved(app, Writing::Draft, &composed, composed.len());
                     }
+                } else {
+                    // Auto source can't tell the text is already in the
+                    // target language; say so instead of looking dead.
+                    let target =
+                        dislarp_core::translator::resolve_target(&settings.target_language);
+                    let name =
+                        dislarp_core::translator::language_name(&target).unwrap_or(target.as_str());
+                    app.client.dispatch(Action::Notice(format!(
+                        "Already in {name} — nothing to translate."
+                    )));
                 }
                 app.sync()
             }
@@ -401,7 +411,7 @@ fn upload_voice_file() -> Task<Message> {
 /// Translate the composer's draft with the room's effective settings and
 /// put the translation back in the draft (with the original appended when
 /// the plugin's `send_original` is on).
-pub fn translate_draft(app: &mut App) -> Task<Message> {
+pub fn translate_draft(app: &App) -> Task<Message> {
     let room = app.client.state().selected.clone().unwrap_or_default();
     let settings =
         crate::translator::effective_settings(&dislarp_core::translator::settings(), &room);
@@ -412,7 +422,6 @@ pub fn translate_draft(app: &mut App) -> Task<Message> {
     if text.trim().is_empty() {
         return Task::none();
     }
-    let settings = settings.clone();
     Task::perform(
         async move { crate::translator::translate_text(&settings, &text).await },
         move |result| Message::Write(Event::DraftTranslated(result)),
@@ -421,7 +430,7 @@ pub fn translate_draft(app: &mut App) -> Task<Message> {
 
 /// Translate the selected text of a writing field with the room's effective
 /// settings, replacing just that selection in place.
-pub fn translate_selection(app: &mut App, which: Writing) -> Task<Message> {
+pub fn translate_selection(app: &App, which: Writing) -> Task<Message> {
     if !dislarp_core::translator::enabled() {
         return Task::none();
     }
@@ -440,7 +449,7 @@ pub fn translate_selection(app: &mut App, which: Writing) -> Task<Message> {
         move |result| {
             Message::Write(Event::SelectionTranslated {
                 which,
-                selection: selection.clone(),
+                selection,
                 result,
             })
         },
@@ -450,7 +459,7 @@ pub fn translate_selection(app: &mut App, which: Writing) -> Task<Message> {
 /// Translate selected timeline text with the room's effective settings and
 /// copy the answer to the clipboard, as the original's selection tooltip
 /// copies its first click.
-pub fn translate_selection_text(app: &mut App, text: &str) -> Task<Message> {
+pub fn translate_selection_text(app: &App, text: &str) -> Task<Message> {
     if !dislarp_core::translator::enabled() || text.trim().is_empty() {
         return Task::none();
     }
@@ -480,7 +489,7 @@ fn replace_selected(text: &str, selected: &str, translated: &str) -> Option<(Str
 }
 
 /// Open the selected text in Google Translate, with the room's target.
-pub fn open_google_selection(app: &mut App, which: Writing) -> Task<Message> {
+pub fn open_google_selection(app: &App, which: Writing) -> Task<Message> {
     let Some(text) = writing(app.ctx(), which).selection() else {
         return Task::none();
     };
@@ -500,7 +509,7 @@ pub fn open_google_selection(app: &mut App, which: Writing) -> Task<Message> {
 }
 
 /// A chosen audio file: its preview metadata is read off the window thread.
-fn choose_voice_file(app: &mut App, path: Option<String>) -> Task<Message> {
+fn choose_voice_file(app: &App, path: Option<String>) -> Task<Message> {
     let Some(path) = path else {
         return Task::none();
     };
@@ -516,7 +525,7 @@ fn choose_voice_file(app: &mut App, path: Option<String>) -> Task<Message> {
             .await
             .unwrap_or_else(|_| Err("Dislarp could not read that file.".into()))
         },
-        move |result| Message::Write(Event::VoicePreviewLoaded(path.clone(), result)),
+        move |result| Message::Write(Event::VoicePreviewLoaded(path, result)),
     )
 }
 
@@ -557,8 +566,8 @@ fn send_voice_preview(app: &mut App) -> Task<Message> {
     app.sync()
 }
 
-/// Handles the recording bubble's tick and buttons: polls the live level,
-/// finishes at the saved maximum, and sends or discards on the buttons.
+/// Handles the recording row's tick and buttons: finishes at the saved
+/// maximum, and sends or discards on the buttons.
 fn recorder_event(app: &mut App, msg: crate::voice_recorder::Msg) -> Task<Message> {
     use crate::voice_recorder::Msg;
     match msg {
@@ -1672,24 +1681,26 @@ fn composer_box<'a>(ctx: crate::ctx::Ctx<'a>, look: &Look) -> Element<'a, Messag
         if let Some(prompt) = prompt {
             line = line.push(prompt);
         }
-        let translate = composer_button(
-            ctx,
-            Icon::TextSelect,
-            "Translate",
-            22,
-            theme.secondary,
-            (look.enabled
-                && crate::translator::translate_button_enabled(
-                    &crate::translator::effective_settings(
-                        &dislarp_core::translator::settings(),
-                        &ctx.state.selected.clone().unwrap_or_default(),
-                    ),
-                ))
-            .then_some(Message::Write(Event::TranslateDraft)),
-        );
-        line.push(field)
-            .push(translate)
-            .push(emoji)
+        let translate_enabled = look.enabled
+            && crate::translator::translate_button_enabled(&crate::translator::effective_settings(
+                &dislarp_core::translator::settings(),
+                &ctx.state.selected.clone().unwrap_or_default(),
+            ));
+        let translate = translate_enabled.then(|| {
+            composer_button(
+                ctx,
+                Icon::TextSelect,
+                "Translate",
+                22,
+                theme.secondary,
+                Some(Message::Write(Event::TranslateDraft)),
+            )
+        });
+        line = line.push(field);
+        if let Some(translate) = translate {
+            line = line.push(lift(translate));
+        }
+        line.push(emoji)
             .spacing(6)
             .align_y(Alignment::End)
             .padding(Padding::ZERO.left(INSET).right(8))

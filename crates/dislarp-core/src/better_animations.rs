@@ -387,9 +387,10 @@ pub enum BezierMode {
 /// `Bezier` is an `ease` with an explicit mode/style. `Back` and `Elastic`
 /// are their upstream `out` variants (the defaults used by the preinstalled
 /// pack), so existing callers can keep constructing them without a bezier.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub enum Easing {
     Linear,
+    #[default]
     Ease,
     Back {
         overshoot: f32,
@@ -445,12 +446,6 @@ impl Easing {
     /// An explicit bezier (`ease` type in upstream schemas).
     pub fn bezier(mode: BezierMode, style: EasingStyle) -> Self {
         Easing::Bezier { mode, style }
-    }
-}
-
-impl Default for Easing {
-    fn default() -> Self {
-        Easing::Ease
     }
 }
 
@@ -1233,22 +1228,22 @@ pub struct WaveSegment {
 /// Upstream's wave exit timeline as fractions of the configured duration.
 pub const WAVE_EXIT_STEPS: [WaveSegment; 4] = [
     WaveSegment {
-        fraction: 0.3720930233,
+        fraction: 0.372_093_02,
         easing: WaveEase::InQuart,
         step: WaveStep::PathIn,
     },
     WaveSegment {
-        fraction: 0.0930232558,
+        fraction: 0.093_023_255,
         easing: WaveEase::OutSine,
         step: WaveStep::PathSpread,
     },
     WaveSegment {
-        fraction: 0.0697674419,
+        fraction: 0.069_767_445,
         easing: WaveEase::InSine,
         step: WaveStep::PathContract,
     },
     WaveSegment {
-        fraction: 0.4651162791,
+        fraction: 0.465_116_3,
         easing: WaveEase::OutExpo,
         step: WaveStep::PathOut,
     },
@@ -2001,7 +1996,7 @@ pub fn base_config_with_default(
             // override: sidebars -> right, vertical
             if surface.in_alias("sidebars") {
                 config.position = Position::Right;
-                config.variant = "vertical".to_owned();
+                "vertical".clone_into(&mut config.variant);
             }
         }
         "outOfBounds" => {
@@ -2057,7 +2052,7 @@ pub fn base_config_with_default(
         "backdropSolid" | "backdropBlur" | "backdropGrayscale" => {
             // defaults: duration 200, ease inOut quart, variant dark
             config.easing = ease(EasingStyle::Quart);
-            config.variant = "dark".to_owned();
+            "dark".clone_into(&mut config.variant);
         }
         _ => {
             config.duration =
@@ -2101,7 +2096,7 @@ fn merge_override(base: AnimationConfig, over: &AnimationConfig) -> AnimationCon
         config.easing = over.easing.clone();
     }
     if !over.variant.is_empty() {
-        config.variant = over.variant.clone();
+        config.variant.clone_from(&over.variant);
     }
     if over.position != Position::Auto {
         config.position = over.position;
@@ -3421,7 +3416,7 @@ mod tests {
         let exit = resolve(&settings, Surface::Messages, Phase::Exit).unwrap();
         assert!(enter.accordion && exit.accordion);
         assert_eq!(enter.accordion_pacing.as_ref().unwrap().duration, 200);
-        assert_eq!(enter.spec.accordion, true);
+        assert!(enter.spec.accordion);
         // Fade opts into the accordion meta preset: disabled on Messages
         // enter, re-enabled on Messages exit.
         settings.modules.get_mut(&Surface::Messages).unwrap().enter =
@@ -3613,12 +3608,12 @@ mod tests {
         // Circle Scale: forwards enters with the circle, exits with scale.
         let cs = base_config(Surface::Switch, Phase::Enter, "circleScale");
         let spec = AnimationStyle::CircleScale.spec(Surface::Switch, Phase::Enter, &cs);
-        assert_eq!(spec.clip.is_some(), true);
+        assert!(spec.clip.is_some());
         assert_eq!(spec.z_index, Some(2));
         let spec = AnimationStyle::CircleScale.spec(Surface::Switch, Phase::Exit, &cs);
         assert_eq!(spec.scale, Some((1.0, 1.1)));
         assert_eq!(spec.opacity, Some((1.0, 0.0)));
-        let mut backwards = cs.clone();
+        let mut backwards = cs;
         backwards.direction = Direction::Backwards;
         let spec = AnimationStyle::CircleScale.spec(Surface::Switch, Phase::Exit, &backwards);
         assert!(matches!(spec.clip, Some(ClipShape::Circle { .. })));
@@ -3674,7 +3669,7 @@ mod tests {
                 to_alpha: 0.7
             })
         );
-        let mut light = solid.clone();
+        let mut light = solid;
         light.variant = "light".into();
         assert!(matches!(
             AnimationStyle::BackdropSolid
@@ -3754,7 +3749,7 @@ mod tests {
         assert_eq!(settings.general.switch_cooldown_duration, 1500);
         assert!(!settings.module(Surface::Backdrop).enabled);
         assert!(!settings.module(Surface::Switch).enabled);
-        let mut enabled = settings.clone();
+        let mut enabled = settings;
         enabled.modules.get_mut(&Surface::Switch).unwrap().enabled = true;
         assert_eq!(
             resolve(&enabled, Surface::Switch, Phase::Enter)

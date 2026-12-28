@@ -642,6 +642,10 @@ impl Api {
     /// Sends a voice message: an already uploaded recording in `upload`,
     /// with its length and waveform preview. Discord shows it as the
     /// message's only attachment, with no content.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "every field of the voice message's body, each required by Discord"
+    )]
     pub async fn send_voice(
         &self,
         channel: &str,

@@ -825,6 +825,74 @@ impl Application {
     }
 }
 
+/// Preview messages render as Markdown when they contain its punctuation.
+pub(super) fn has_markdown(body: &str) -> bool {
+    body.contains(['*', '_', '`', '~', '['])
+}
+
+/// Adds files to a message's, up to as many and as large as it takes:
+/// why any couldn't go, if any couldn't.
+pub(super) fn stage_files(
+    staged: &mut Vec<chat::Staged>,
+    paths: Vec<PathBuf>,
+    limit: u64,
+) -> Option<String> {
+    let mut problem = None;
+    for path in paths {
+        if staged.len() >= chat::MAX_FILES {
+            problem = Some(format!(
+                "A message carries up to {} files.",
+                chat::MAX_FILES
+            ));
+            break;
+        }
+        match chat::Staged::read(path, limit) {
+            Ok(file) => staged.push(file),
+            Err(error) => problem = problem.or(Some(error)),
+        }
+    }
+    problem
+}
+
+/// A person an edited Discord message mentioned, as a candidate the edit's
+/// text can name again: `@Name` goes back as `<@id>`.
+fn kept_mention(mentioned: &mention::Mentioned) -> Option<Candidate> {
+    let mention::Target::User(id) = &mentioned.target else {
+        return None;
+    };
+    let name = mentioned.text.strip_prefix('@')?;
+    if name.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(Candidate {
+        name: name.to_owned(),
+        username: None,
+        mention: format!("<@{id}>"),
+        avatar: None,
+        color: None,
+        group: false,
+        channel: false,
+        voice: false,
+    })
+}
+
+/// `kept` without the names two different people share (ignoring case),
+/// such as two unknown people both shown as `@Discord user`: which of them
+/// the text means can't be told, so such a name stays plain text rather than
+/// mentioning the wrong one.
+fn unambiguous(kept: Vec<Candidate>) -> Vec<Candidate> {
+    let shared = |candidate: &Candidate| {
+        kept.iter().any(|other| {
+            other.mention != candidate.mention && other.name.eq_ignore_ascii_case(&candidate.name)
+        })
+    };
+    let keep: Vec<bool> = kept.iter().map(|candidate| !shared(candidate)).collect();
+    kept.into_iter()
+        .zip(keep)
+        .filter_map(|(candidate, keep)| keep.then_some(candidate))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::stickers::{EmbedGate, PendingEmbedSend, confirm_embed_send};
@@ -958,72 +1026,4 @@ mod tests {
         fake_nitro::set_fake_nitro(false);
         fake_nitro::set(fake_nitro::Settings::default());
     }
-}
-
-/// Preview messages render as Markdown when they contain its punctuation.
-pub(super) fn has_markdown(body: &str) -> bool {
-    body.contains(['*', '_', '`', '~', '['])
-}
-
-/// Adds files to a message's, up to as many and as large as it takes:
-/// why any couldn't go, if any couldn't.
-pub(super) fn stage_files(
-    staged: &mut Vec<chat::Staged>,
-    paths: Vec<PathBuf>,
-    limit: u64,
-) -> Option<String> {
-    let mut problem = None;
-    for path in paths {
-        if staged.len() >= chat::MAX_FILES {
-            problem = Some(format!(
-                "A message carries up to {} files.",
-                chat::MAX_FILES
-            ));
-            break;
-        }
-        match chat::Staged::read(path, limit) {
-            Ok(file) => staged.push(file),
-            Err(error) => problem = problem.or(Some(error)),
-        }
-    }
-    problem
-}
-
-/// A person an edited Discord message mentioned, as a candidate the edit's
-/// text can name again: `@Name` goes back as `<@id>`.
-fn kept_mention(mentioned: &mention::Mentioned) -> Option<Candidate> {
-    let mention::Target::User(id) = &mentioned.target else {
-        return None;
-    };
-    let name = mentioned.text.strip_prefix('@')?;
-    if name.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    Some(Candidate {
-        name: name.to_owned(),
-        username: None,
-        mention: format!("<@{id}>"),
-        avatar: None,
-        color: None,
-        group: false,
-        channel: false,
-        voice: false,
-    })
-}
-
-/// `kept` without the names two different people share (ignoring case),
-/// such as two unknown people both shown as `@Discord user`: which of them
-/// the text means can't be told, so such a name stays plain text rather than
-/// mentioning the wrong one.
-fn unambiguous(kept: Vec<Candidate>) -> Vec<Candidate> {
-    let shared = |candidate: &Candidate| {
-        kept.iter().any(|other| {
-            other.mention != candidate.mention && other.name.eq_ignore_ascii_case(&candidate.name)
-        })
-    };
-    let keep: Vec<bool> = kept.iter().map(|candidate| !shared(candidate)).collect();
-    kept.into_iter()
-        .zip(keep)
-        .filter_map(|(candidate, keep)| keep.then_some(candidate))
-        .collect()
 }

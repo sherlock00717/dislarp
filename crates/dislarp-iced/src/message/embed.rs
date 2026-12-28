@@ -52,6 +52,7 @@ pub(super) fn embed<'a>(
     place: usize,
     embed: &'a chat::Embed,
     laid: &'a EmbedText,
+    content_width: f32,
 ) -> Element<'a, Message> {
     let theme = ctx.look.theme;
     let theme_embeds = ctx
@@ -147,9 +148,13 @@ pub(super) fn embed<'a>(
     // The attachment `place`'s thumbnail, when its picture can show. A preview
     // that failed leaves the card without a blank thumbnail box, as the
     // picture gallery already does.
-    let thumbnail = embed_thumbnail(message, place);
+    let thumbnail = if message.attachments.is_empty() {
+        None
+    } else {
+        embed_thumbnail(message, place)
+    };
     // Its padding, and a thumbnail beside the text, take from the room.
-    let room = (crate::message::content_width_of(ctx, index).min(EMBED_WIDTH)
+    let room = (content_width.min(EMBED_WIDTH)
         - EMBED_PADDING
         - if thumbnail.is_some() {
             THUMBNAIL + 16.0
@@ -157,16 +162,22 @@ pub(super) fn embed<'a>(
             0.0
         })
     .max(1.0);
-    let gallery = Gallery::of(&message.attachments, Placement::Embed(place), room);
-    if !gallery.is_empty() {
-        // Discord leaves 16px above a picture, 8 of them the spacing and,
-        // under a title, 2 its own.
-        card = card.push(
-            container(crate::message::attachments::embed_gallery(
-                ctx, index, message, &gallery, embed,
-            ))
-            .padding(Padding::ZERO.top(if embed.title.is_empty() { 8 } else { 5 })),
-        );
+    if !message.attachments.is_empty() {
+        let gallery = Gallery::of(&message.attachments, Placement::Embed(place), room);
+        if !gallery.is_empty() {
+            // Discord leaves 16px above a picture, 8 of them the spacing and,
+            // under a title, 2 its own.
+            card = card.push(
+                container(crate::message::attachments::embed_gallery(
+                    ctx, index, message, &gallery, embed,
+                ))
+                .padding(Padding::ZERO.top(if embed.title.is_empty() {
+                    8
+                } else {
+                    5
+                })),
+            );
+        }
     }
     if !embed.footer.is_empty() {
         card = card.push(
@@ -306,8 +317,10 @@ mod tests {
 
     #[test]
     fn failed_thumbnail_preview_falls_back_to_the_text_card() {
-        let mut message = ChatMessage::default();
-        message.attachments = vec![thumbnail(true, true)];
+        let mut message = ChatMessage {
+            attachments: vec![thumbnail(true, true)],
+            ..ChatMessage::default()
+        };
         assert_eq!(embed_thumbnail(&message, 0), None);
         // Another place is untouched.
         assert_eq!(embed_thumbnail(&message, 1), None);

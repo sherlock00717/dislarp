@@ -179,17 +179,22 @@ slash command, where one may write, is written in the composer
   padding too. Its time is the core's
   (`Video::played_ms`), not a frame's, and why it stopped shows in place of
   its time, with Play to try again.
-- A voice message (`playback.rs`) plays and pauses from its button; its
-  waveform fills as it plays, and a press or a drag on it moves there
-  (pausing while held); its time counts down. While the pointer is on it,
-  or always with animations off, its speed and mute show; on the mute,
+- A voice message (`playback.rs`) is a flat inline row on the timeline
+  background, with no bubble or pill: a round play/pause button plays and
+  pauses it; its waveform bars fill from `theme.text` over `theme.muted` as it
+  plays, and a click or drag on them seeks there (pausing while held); its
+  time counts down, or shows an error in the theme's danger colour. While the
+  pointer is on it, or always with animations off, its speed and mute show; on
+  the mute,
   the volume opens over it, an upright slider 120 px tall that the wheel
   turns 5 % a step, staying while the pointer is on either (a `Popover`
   `centred` on the button, in iced's overlay layer, so a press on it isn't
   the text's under it). Pressing
   the slider takes the keys from the fields, once a press; while it's open, keys no
   field took turn it (`playback::voice_key`: Up and Down 5 %, Page Up and
-  Page Down 20 %) or close it (Escape). The core plays it.
+  Page Down 20 %) or close it (Escape). The core plays it. The composer's
+  recording row (`voice_recorder.rs`) is the same flat inline row with no
+  bubble or pill, showing a live waveform from the microphone's levels.
 - An app's components (`components.rs`): text beside a thumbnail or a button,
   galleries and files, gaps and dividers, rows of buttons and menus, in a
   frame with the colour's bar when they're in a container. A link button

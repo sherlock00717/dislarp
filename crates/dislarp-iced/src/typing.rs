@@ -60,10 +60,9 @@ const LINE: f32 = 16.0;
 const NOTE_LEFT: f32 = 8.0;
 const NOTE_RIGHT: f32 = 16.0 - crate::composer::GUTTER;
 /// A dot's pulse, Discord's: each takes 1.2 s, a step behind the one
-/// before, and is drawn this often while it plays.
+/// before, and is drawn on the window's refreshes while it plays.
 const PULSE: f32 = 1.2;
 const LAG: f32 = 0.15;
-const FRAME: Duration = Duration::from_millis(50);
 /// The typing badge on an avatar, at its stock 16 px dot: Discord's 10 px
 /// status dot drawn two and a half times as wide, in the dot's 3 px ring,
 /// with the dots a quarter of the status dot across each, 1.25 px apart.
@@ -413,9 +412,11 @@ impl Widget<Message, Theme, Renderer> for Dots {
         // edge) ask for no frames; a scroll that shows them draws again.
         if self.plays
             && layout.bounds().intersects(viewport)
-            && let iced::Event::Window(window::Event::RedrawRequested(now)) = event
+            && let iced::Event::Window(window::Event::RedrawRequested(_now)) = event
         {
-            shell.request_redraw_at(*now + FRAME);
+            // One pulse frame per display refresh: the next refresh draws
+            // the next phase, instead of stepping on a 50 ms timer.
+            shell.request_redraw();
         }
     }
 

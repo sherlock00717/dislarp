@@ -149,7 +149,7 @@ pub enum Event {
 /// Tell every core module that reads plugin state what the registry now
 /// says, so a toggle (and its consent answer) applies immediately rather
 /// than only after a restart.
-fn sync_plugin_hooks(cx: &mut Cx<'_>) {
+fn sync_plugin_hooks(cx: &Cx<'_>) {
     crate::plugins::send_stickers_as_links_from_plugins(cx.plugins);
     crate::plugins::fake_nitro_from_plugins(cx.plugins);
     crate::plugins::translator_from_plugins(cx.plugins);
@@ -209,13 +209,13 @@ fn set_better_animations_field(
             settings.general.switch_cooldown_duration = value
                 .trim()
                 .parse::<u16>()
-                .unwrap_or(dislarp_core::better_animations::DEFAULT_SWITCH_COOLDOWN_MS)
+                .unwrap_or(dislarp_core::better_animations::DEFAULT_SWITCH_COOLDOWN_MS);
         }
         "default_duration" => {
             settings.general.default_duration = value
                 .trim()
                 .parse::<u16>()
-                .unwrap_or(dislarp_core::better_animations::DEFAULT_DURATION)
+                .unwrap_or(dislarp_core::better_animations::DEFAULT_DURATION);
         }
         _ => return false,
     }
@@ -375,37 +375,37 @@ fn set_staff_tag_field(
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::Owner)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         ("custom_titles", "group_owner") => {
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::GroupOwner)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         ("custom_titles", "forum_creator") => {
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::ForumCreator)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         ("custom_titles", "thread_creator") => {
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::ThreadCreator)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         ("custom_titles", "admin") => {
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::Admin)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         ("custom_titles", "management") => {
             *settings
                 .custom_titles
                 .get_mut(dislarp_core::staff_tag::TagType::Management)
-                .unwrap() = value.to_string()
+                .unwrap() = value.to_string();
         }
         _ => return false,
     }
@@ -443,7 +443,7 @@ fn set_extra_images_field(
 ) -> bool {
     match field {
         "enable_format_extension" => {
-            settings.enable_format_extension = bool_value(value).unwrap_or(false)
+            settings.enable_format_extension = bool_value(value).unwrap_or(false);
         }
         _ => return false,
     }
@@ -471,7 +471,9 @@ impl Settings {
                 if id == "clear-urls" && !on {
                     // Turning Clear URLs off must reach the app immediately;
                     // the privacy guard below is only for enabling.
-                    let _ = cx.plugins.disable("clear-urls");
+                    if let Err(error) = cx.plugins.disable("clear-urls") {
+                        tracing::warn!(%error, "turning clear-urls off failed");
+                    }
                     cx.dispatch(dislarp_core::application::Action::StripTracking(false));
                     sync_plugin_hooks(cx);
                     cx.touch();
@@ -515,8 +517,8 @@ impl Settings {
                         }
                         if id == "voice-messages" {
                             let settings = dislarp_core::voice_messages::settings();
-                            cx.layout.voice_messages = Some(settings.clone());
-                            cx.keep("voice_messages", &settings);
+                            cx.layout.voice_messages = Some(settings);
+                            cx.keep("voice_messages", settings);
                         }
                         if id == "better-animations" {
                             let settings = dislarp_core::better_animations::settings();
@@ -553,8 +555,8 @@ impl Settings {
                             }
                             if id == "voice-messages" {
                                 let settings = dislarp_core::voice_messages::settings();
-                                cx.layout.voice_messages = Some(settings.clone());
-                                cx.keep("voice_messages", &settings);
+                                cx.layout.voice_messages = Some(settings);
+                                cx.keep("voice_messages", settings);
                             }
                             self.plugin_import_error = None;
                         }
@@ -699,10 +701,10 @@ impl Settings {
                     }
                     "use_per_chat" => settings.use_per_chat = value.trim() == "true",
                     "add_translate_button" => {
-                        settings.add_translate_button = value.trim() == "true"
+                        settings.add_translate_button = value.trim() == "true";
                     }
                     "add_quick_translate_button" => {
-                        settings.add_quick_translate_button = value.trim() == "true"
+                        settings.add_quick_translate_button = value.trim() == "true";
                     }
                     "timeout" => match value.trim().parse::<u64>() {
                         Ok(seconds)
@@ -923,9 +925,9 @@ impl Settings {
                         let mut settings = dislarp_core::plugins::fake_profile_themes::settings();
                         let ok = set_fake_profile_themes_field(&mut settings, &field, &value);
                         if ok {
-                            dislarp_core::plugins::fake_profile_themes::set(settings.clone());
-                            cx.layout.fake_profile_themes = Some(settings.clone());
-                            cx.keep("fake_profile_themes", &settings);
+                            dislarp_core::plugins::fake_profile_themes::set(settings);
+                            cx.layout.fake_profile_themes = Some(settings);
+                            cx.keep("fake_profile_themes", settings);
                         }
                         ok
                     }
@@ -1114,10 +1116,7 @@ impl Settings {
                     &self.fake_theme_accent,
                 ) {
                     Ok(encoded) => {
-                        self.set_plugin_note(
-                            "fake-profile-themes",
-                            "Copied 3y3 to clipboard!",
-                        );
+                        self.set_plugin_note("fake-profile-themes", "Copied 3y3 to clipboard!");
                         cx.touch();
                         return iced::clipboard::write(encoded);
                     }
@@ -1171,13 +1170,13 @@ impl Settings {
             }
             Event::VoiceMessagesSetting(setting, on) => {
                 if let Some(settings) = voice_messages_setting(&setting, on) {
-                    if let Err(error) = dislarp_core::voice_messages::set(settings.clone()) {
+                    if let Err(error) = dislarp_core::voice_messages::set(settings) {
                         self.set_plugin_note("voice-messages", error);
                         cx.touch();
                         return Task::none();
                     }
-                    cx.layout.voice_messages = Some(settings.clone());
-                    cx.keep("voice_messages", &settings);
+                    cx.layout.voice_messages = Some(settings);
+                    cx.keep("voice_messages", settings);
                     self.clear_plugin_note("voice-messages");
                     cx.touch();
                 }
@@ -1511,7 +1510,7 @@ impl Settings {
                         self.clear_plugin_note("message-logger");
                         self.set_plugin_note(
                             "message-logger",
-                            &format!("Cleared the log for channel {channel}."),
+                            format!("Cleared the log for channel {channel}."),
                         );
                         cx.dispatch(dislarp_core::application::Action::RefreshLogger);
                     }
@@ -1520,7 +1519,7 @@ impl Settings {
                         self.clear_plugin_note("message-logger");
                         self.set_plugin_note(
                             "message-logger",
-                            &format!("Cleared the history for message {item}."),
+                            format!("Cleared the history for message {item}."),
                         );
                         cx.dispatch(dislarp_core::application::Action::RefreshLogger);
                     }
@@ -1550,7 +1549,7 @@ impl Settings {
                         self.clear_plugin_note("translator");
                         self.set_plugin_note(
                             "translator",
-                            &format!("Removed the saved languages for channel {channel}."),
+                            format!("Removed the saved languages for channel {channel}."),
                         );
                     }
                     PluginConfirm::RemoveTranslatorServer(server) => {
@@ -1562,7 +1561,7 @@ impl Settings {
                         self.clear_plugin_note("translator");
                         self.set_plugin_note(
                             "translator",
-                            &format!("Removed the saved languages for server {server}."),
+                            format!("Removed the saved languages for server {server}."),
                         );
                     }
                     PluginConfirm::RemovePack(id) => {

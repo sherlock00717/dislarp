@@ -277,7 +277,10 @@ fn preview_preserves_the_existing_general_sam_and_coop_behavior() {
         .map(|message| message.author.as_str())
         .collect();
     assert!(authors.contains("Sam"), "general has Sam's sample message");
-    assert!(authors.contains("Riley"), "general has Riley's sample message");
+    assert!(
+        authors.contains("Riley"),
+        "general has Riley's sample message"
+    );
     assert!(
         server(&app, "friends")
             .channels
@@ -316,10 +319,7 @@ fn preview_preserves_the_existing_general_sam_and_coop_behavior() {
     app.dispatch(Action::Navigate(Navigation::Server("coop".into())));
     assert_eq!(app.state.navigation, Navigation::Server("coop".into()));
     app.dispatch(Action::SelectRoom("looking-for-group".into()));
-    assert_eq!(
-        app.state.selected.as_deref(),
-        Some("looking-for-group")
-    );
+    assert_eq!(app.state.selected.as_deref(), Some("looking-for-group"));
     assert!(
         !app.state.messages.is_empty(),
         "Co-op crew's looking-for-group has its samples"

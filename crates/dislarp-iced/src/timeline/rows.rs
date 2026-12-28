@@ -420,14 +420,7 @@ pub fn row_height(
     let text_width = (width - irc.unwrap_or(gutter) - END_PAD).max(100.0);
     let headed = look.first && message.notice.is_none() && irc.is_none();
     let per_line = (text_width / CHAR).floor().max(1.0) as usize;
-    let text = look.body.plain();
-    let lines: usize = if text.is_empty() {
-        0
-    } else {
-        text.split('\n')
-            .map(|line| line.chars().count().div_ceil(per_line).max(1))
-            .sum()
-    };
+    let lines = wrapped_lines(&look.body, per_line);
     let mut content = lines as f32 * LINE_HEIGHT;
     if look.body.jumbo {
         content *= 2.2;
@@ -449,29 +442,36 @@ pub fn row_height(
     }) {
         content += 22.0;
     }
-    let gallery = Gallery::of(&message.attachments, Placement::Message, text_width);
-    if !gallery.is_empty() {
-        content += gallery.size.height + 4.0;
+    let has_attachments = !message.attachments.is_empty();
+    if has_attachments {
+        let gallery = Gallery::of(&message.attachments, Placement::Message, text_width);
+        if !gallery.is_empty() {
+            content += gallery.size.height + 4.0;
+        }
+        if message
+            .attachments
+            .iter()
+            .any(|attachment| attachment.placement == Placement::Sticker)
+        {
+            content += crate::message::STICKER + 4.0;
+        }
+        // A sound file's card has its controls under it; a voice message's
+        // recording, its first, is the voice card.
+        let mut files = 0usize;
+        let mut sounds = 0usize;
+        for (at, (_, attachment)) in crate::message::files(message, Placement::Message).enumerate()
+        {
+            files += 1;
+            if attachment.audio && !(at == 0 && message.voice.is_some()) {
+                sounds += 1;
+            }
+        }
+        content += files as f32 * (FILE_CARD + 4.0);
+        if files > 0 && message.voice.is_some() {
+            content += crate::playback::VOICE_CARD - FILE_CARD - 4.0;
+        }
+        content += sounds as f32 * crate::playback::AUDIO_CONTROLS;
     }
-    if message
-        .attachments
-        .iter()
-        .any(|attachment| attachment.placement == Placement::Sticker)
-    {
-        content += crate::message::STICKER + 4.0;
-    }
-    let files = crate::message::files(message, Placement::Message).count();
-    content += files as f32 * (FILE_CARD + 4.0);
-    if files > 0 && message.voice.is_some() {
-        content += crate::playback::VOICE_CARD - FILE_CARD - 4.0;
-    }
-    // A sound file's card has its controls under it; a voice message's
-    // recording, its first, is the voice card.
-    let sounds = crate::message::files(message, Placement::Message)
-        .enumerate()
-        .filter(|&(at, (_, attachment))| attachment.audio && !(at == 0 && message.voice.is_some()))
-        .count();
-    content += sounds as f32 * crate::playback::AUDIO_CONTROLS;
     if let Some(poll) = &message.poll {
         content += crate::polls::estimate(poll);
     }
@@ -481,13 +481,17 @@ pub fn row_height(
         .map(crate::components::estimate)
         .sum::<f32>();
     for place in 0..message.embeds.len() {
-        let gallery = Gallery::of(&message.attachments, Placement::Embed(place), EMBED_ROOM);
-        content += EMBED
-            + if gallery.is_empty() {
+        let gallery_height = if has_attachments {
+            let gallery = Gallery::of(&message.attachments, Placement::Embed(place), EMBED_ROOM);
+            if gallery.is_empty() {
                 0.0
             } else {
                 gallery.size.height + 8.0
-            };
+            }
+        } else {
+            0.0
+        };
+        content += EMBED + gallery_height;
     }
     if !message.reactions.is_empty() {
         // The chips, and the 4 above them.
@@ -502,6 +506,38 @@ pub fn row_height(
     // Whole pixels, as rows are measured, so rows sit on whole pixels.
     (top_space(look, spacing) + edge + content + CONTENT_PAD * 2.0 + bottom_space(look, spacing))
         .round()
+}
+
+/// The lines a body's text wraps to at `per_line` characters a line,
+/// counted from its runs without building the plain string first.
+fn wrapped_lines(body: &Body, per_line: usize) -> usize {
+    let mut lines = 0usize;
+    let mut line_chars = 0usize;
+    let mut any = false;
+    let finish = |line_chars: usize| line_chars.div_ceil(per_line).max(1);
+    for (at, part) in body.parts.iter().enumerate() {
+        // Body::plain joins parts with a line break.
+        if at > 0 {
+            any = true;
+            lines += finish(line_chars);
+            line_chars = 0;
+        }
+        for run in &part.runs {
+            for ch in run.text.chars() {
+                any = true;
+                if ch == '\n' {
+                    lines += finish(line_chars);
+                    line_chars = 0;
+                } else {
+                    line_chars += 1;
+                }
+            }
+        }
+    }
+    if any {
+        lines += finish(line_chars);
+    }
+    lines
 }
 
 /// The space above a row's message, its dividers' included.
@@ -542,6 +578,38 @@ mod tests {
             author: sender.into(),
             timestamp,
             ..ChatMessage::default()
+        }
+    }
+
+    #[test]
+    fn wrapped_lines_matches_laying_the_plain_text_out() {
+        for text in [
+            "",
+            "hi",
+            "hi\nthere",
+            "\n",
+            "a\n\nb",
+            "**bold** and `code`",
+            "# head\nbody",
+            "one 🙂 two",
+        ] {
+            let body = markdown::parse(text, &[], 0, "row", |_| false);
+            for per_line in [1usize, 4, 10, 80] {
+                let plain = body.plain();
+                let expected: usize = if plain.is_empty() {
+                    0
+                } else {
+                    plain
+                        .split('\n')
+                        .map(|line| line.chars().count().div_ceil(per_line).max(1))
+                        .sum()
+                };
+                assert_eq!(
+                    wrapped_lines(&body, per_line),
+                    expected,
+                    "{text:?} at {per_line} chars a line"
+                );
+            }
         }
     }
 

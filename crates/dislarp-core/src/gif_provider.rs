@@ -445,7 +445,7 @@ pub fn page_url(
     if let Some(query) = query {
         check_query(query)?;
     }
-    let limit = limit.min(PAGE_SIZE).max(1).to_string();
+    let limit = limit.clamp(1, PAGE_SIZE).to_string();
     Ok(match settings.provider {
         Provider::Tenor => {
             let path = if query.is_some() {
@@ -2023,7 +2023,9 @@ fn response_cap_accepts_real_giphy_pages_and_rejects_abuse() {
 #[test]
 fn paging_never_exceeds_the_cap_for_a_full_result_set() {
     // SEARCH_LIMIT 100 is two pages of PAGE_SIZE 50; each page must fit.
-    assert!(PAGE_SIZE <= 50);
-    assert!(RESULT_LIMIT <= 100);
-    assert!(MAX_RESPONSE_BYTES > 550 * 1024);
+    const {
+        assert!(PAGE_SIZE <= 50);
+        assert!(RESULT_LIMIT <= 100);
+        assert!(MAX_RESPONSE_BYTES > 550 * 1024);
+    }
 }

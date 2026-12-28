@@ -828,7 +828,10 @@ settings finds them in one place.
   suppression with its declicking and dereverb, no gain control, no leveling
   and no voice gate, so voice activity sends all the time. The microphone's
   volume still applies, clipping at full scale, and push to talk and push to
-  mute still decide when it's sent. On Windows, turning it on also turns on
+  mute still decide when it's sent. The speaking light still follows speech:
+  pairs 10 dB or more over the microphone's learned room floor light it and
+  hold it for 400 ms, and the floor is learned again when a room gets louder.
+  On Windows, turning it on also turns on
   "Let Windows process your microphone", since WASAPI's raw mode skips the
   system's effects, Equalizer APO among them; it can be turned off again.
 - Stereo microphone (`stereo`) records two channels and sends them apart.

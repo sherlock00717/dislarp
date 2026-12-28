@@ -150,6 +150,9 @@ AppImageUpdate finds no `.zsync` file. The ARM64 builds have had no run on
 ARM64 hardware beyond the nightly's `--smoke-test`; try them on a real
 ARM64 PC before the first stable release that carries them.
 
+A prerelease, such as `3.1.0-pre`, is built from its commit the same way,
+including the Arch, Debian and RPM packages beside the AppImage.
+
 Put every build's packages in one clean directory, without the builds' own
 `SHA256SUMS.txt` files. Each build zips the same source snapshot, so `cmp` the
 `Dislarp-VERSION-source.zip` files and keep one.

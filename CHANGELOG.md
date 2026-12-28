@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.1.007 prebuild hotfix (2026-12-28)
+
+### Changed
+
+- Sign-in artwork: the live-preview stage drops the twinkling speck dots and the orbiting satellite circles for a calmer composition, and the sign-in backdrop loses its starfield, motes and sparkles.
+- Voice messages: the recording/preview bubble is gone; the composer shows a flat recording row with a live waveform, and sent or received voice messages are a flat inline row with a play/pause button, waveform bars and the remaining time.
+- Scrolling: wheel notches now glide with critically damped, velocity-continuous motion; a notch arriving mid-glide adds to the glide without restarting it or slowing its momentum, and targets stay inside the list's ends.
+
+### Fixed
+
+- Voice: the speaking light now follows your speech when the Raw microphone module is on; its audio still sends all the time, but the light waits for pairs 10 dB above the learned room floor and holds 400 ms, and Discord's speaking indicator follows the same detection.
+- Voice messages: restored the waveform bars on sent and received voice messages and the live recording waveform in the composer; both stay flat inline rows with no bubble or pill.
+- Translator: the composer's Translate button now sits on the same baseline as the composer's other controls.
+- Translator: the message quick-translate button now sits in the hover bar and responds to clicks; a translation that matches the original (auto source already in the target language) now shows a notice instead of silently doing nothing.
+- Wayland (KWin): a frame with no visual change now commits one damaged corner pixel instead of a zero-damage commit or no commit at all; KWin never released the buffer for a zero-damage commit, and skipping the commit left winit's frame callback outstanding, so the window and its event loop froze right after login in the chat panel and when the sign-in animation settled.
+- Scrolling: the timeline scroll hot path skips unchanged bookkeeping and spurious zero-width remeasurement, and throttled picture requests still run after the throttle window instead of being dropped when scrolling stops.
+- Plugins: the read-all tile now responds to clicks and has a clearer icon; a left click also marks unread DMs read (the `batch_dms` switch now defaults on), the tile dims and reads "Nothing unread" when nothing is unread, and the right-click menu and confirmation open beside the rail instead of being clipped to it.
+
 ## 3.1.0-pre — plugin rebuild and Wave A (2026-12-27)
 
 ### Added

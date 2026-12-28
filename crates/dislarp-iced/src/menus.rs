@@ -664,7 +664,7 @@ pub fn open_menu(app: &mut App, index: usize, at: Point) -> Task<Message> {
         for (id, label) in dislarp_core::message_logger::menu(&message) {
             match id {
                 "toggle-deleted-highlight" => {
-                    rows.push(row(MenuAct::ToggleDeletedHighlight, label, Icon::Eye))
+                    rows.push(row(MenuAct::ToggleDeletedHighlight, label, Icon::Eye));
                 }
                 "clear-message-history" => rows.push(MenuRow {
                     danger: true,
@@ -2266,8 +2266,7 @@ impl<'a> View<'a> {
             8.0,
             1.0,
             theme.menu_line,
-        )
-        .into();
+        );
         opaque(self.revealed(panel))
     }
 

@@ -1,8 +1,12 @@
 //! Mouse wheel motion based on Slint's `Flickable` and direct touchpad scrolling.
 //!
-//! A wheel notch moves the list on Flutter's power curve. A notch while
-//! one moves adds what was left of it. A wheel spun fast moves farther
-//! for each notch. A touchpad event applies its pixel delta immediately.
+//! A wheel notch starts a critically damped, velocity-continuous glide
+//! toward its distance: no infinite starting speed and no restart pulse
+//! when another notch arrives. A notch while one moves adds to the
+//! glide's target, keeping its current position and velocity, so
+//! overlapping notches blend into one continuous momentum. A wheel spun
+//! fast moves farther for each notch. A touchpad event applies its pixel
+//! delta immediately and stops any wheel glide.
 //!
 //! Distances here are how far the list moves its view, down or right
 //! positive, from where it starts.
@@ -13,8 +17,16 @@ use iced::{Point, Vector};
 
 /// How far a wheel's notch scrolls (Slint's winit backend's).
 pub const WHEEL_NOTCH: f32 = 60.0;
-/// How long a notch's move takes.
+/// How long a notch's move nominally takes to settle. The glide's
+/// stiffness is set from this.
 pub const WHEEL_DURATION: Duration = Duration::from_millis(180);
+/// Time constants at which a critically damped glide has settled to a few
+/// tenths of a percent of its travel.
+const SETTLE_TIMES: f32 = 8.2;
+/// How close to its target, in pixels, a slow glide snaps to it.
+const SETTLE_EPS: f32 = 0.6;
+/// How slow, in pixels a second, a glide must be to snap to its target.
+const SETTLE_SPEED: f32 = 60.0;
 /// Notches a second past which each notch scrolls farther, in proportion.
 const ACCELERATION_START: f32 = 12.0;
 /// The most a notch scales.
@@ -65,39 +77,82 @@ pub struct Rooms {
     pub y: Room,
 }
 
-/// One axis's wheel motion on Flutter's power curve.
+/// One axis's wheel motion: a critically damped glide to a position
+/// that can be retargeted without breaking velocity continuity.
 #[derive(Clone, Copy, Debug)]
 struct Glide {
     start: Instant,
-    distance: f32,
+    /// Position and velocity when this segment began.
+    from: f32,
+    velocity: f32,
+    /// Position the glide settles at.
+    target: f32,
+    /// Last position applied as a step, so moves add to the list.
     traveled: f32,
     done: bool,
 }
 
 impl Glide {
-    /// Covers `distance` in [`WHEEL_DURATION`], fast at first.
-    fn wheel(start: Instant, distance: f32) -> Self {
+    /// Starts from rest toward `distance`, settling at about
+    /// [`WHEEL_DURATION`]. `offset` is the list's offset once this frame's
+    /// immediate movement is applied, so the target never passes an end.
+    fn wheel(start: Instant, distance: f32, room: Room, offset: f32) -> Self {
+        let target = distance.clamp(-offset, (room.end() - offset).max(0.0));
         Self {
             start,
-            distance,
+            from: 0.0,
+            velocity: 0.0,
+            target,
             traveled: 0.0,
             done: false,
         }
     }
 
-    fn sample(&self, elapsed: Duration) -> f32 {
-        if elapsed >= WHEEL_DURATION {
-            return self.distance;
-        }
-        let t = elapsed.as_secs_f32() / WHEEL_DURATION.as_secs_f32();
-        // Android's deceleration rate, ln(0.78) / ln(0.9).
-        let rate = 0.78f32.log10() / 0.9f32.log10();
-        self.distance * (1.0 - (1.0 - t).powf(rate))
+    /// Critically damped stiffness, chosen so a notch settles in about
+    /// [`WHEEL_DURATION`].
+    fn stiffness() -> f32 {
+        SETTLE_TIMES / WHEEL_DURATION.as_secs_f32()
     }
 
-    /// What's left of it at `now`.
-    fn remaining(&self, now: Instant) -> f32 {
-        self.distance - self.sample(now.saturating_duration_since(self.start))
+    /// Position `elapsed` into this segment.
+    fn sample(&self, elapsed: Duration) -> f32 {
+        let t = elapsed.as_secs_f32();
+        let omega = Self::stiffness();
+        let a = self.from - self.target;
+        let b = self.velocity + omega * a;
+        self.target + (a + b * t) * (-omega * t).exp()
+    }
+
+    /// Velocity `elapsed` into this segment.
+    fn speed(&self, elapsed: Duration) -> f32 {
+        let t = elapsed.as_secs_f32();
+        let omega = Self::stiffness();
+        let a = self.from - self.target;
+        let b = self.velocity + omega * a;
+        (b - omega * (a + b * t)) * (-omega * t).exp()
+    }
+
+    /// Adds `distance` to where this glide is heading, carrying its
+    /// current position and velocity into the new segment. The new target
+    /// is held to the list's room from `offset`, the offset after this
+    /// frame's immediate movement, so a reversal near an end answers at
+    /// once instead of spending distance on an unreachable target.
+    fn retarget(&mut self, now: Instant, distance: f32, room: Room, offset: f32) {
+        let elapsed = now.saturating_duration_since(self.start);
+        let position = self.sample(elapsed);
+        let mut velocity = self.speed(elapsed);
+        let lo = position - offset;
+        let hi = position + (room.end() - offset).max(0.0);
+        let target = (self.target + distance).clamp(lo, hi);
+        if (target - position).abs() < f32::EPSILON {
+            velocity = 0.0;
+        }
+        self.start = now;
+        self.from = position;
+        self.velocity = velocity;
+        self.target = target;
+        self.traveled = position;
+        self.done = false;
     }
 
     /// The move from where it was to `now`, held to the end it goes
@@ -108,19 +163,29 @@ impl Glide {
             return 0.0;
         }
         let elapsed = now.saturating_duration_since(self.start);
-        let position = self.sample(elapsed);
+        let mut position = self.sample(elapsed);
+        let speed = self.speed(elapsed);
+        let remaining = self.target - position;
+        if remaining.abs() <= SETTLE_EPS && speed.abs() <= SETTLE_SPEED {
+            position = self.target;
+            self.done = true;
+        }
         let mut by = position - self.traveled;
         self.traveled = position;
+        if by == 0.0 {
+            return 0.0;
+        }
         let to = room.offset + by;
-        let (limit, past) = if self.distance >= 0.0 {
-            (room.end(), to >= room.end())
+        let past = if by > 0.0 {
+            to >= room.end()
         } else {
-            (0.0, to <= 0.0)
+            to <= 0.0
         };
         if past {
+            let limit = if by > 0.0 { room.end() } else { 0.0 };
             by = limit - room.offset;
+            self.done = true;
         }
-        self.done = past || elapsed >= WHEEL_DURATION;
         by
     }
 }
@@ -197,21 +262,27 @@ impl Flick {
         })
     }
 
-    /// Animates a mouse wheel notch, carrying over the distance still queued.
+    /// Adds a mouse wheel notch to the glides, retargeting any motion
+    /// still running without breaking its velocity.
     pub fn wheel(&mut self, now: Instant, delta: Vector, at: Point, rooms: Rooms) -> Outcome {
         if !allowed(delta, rooms) {
             return Outcome::IGNORED;
         }
-        let mut delta = self.accelerate(now, delta) * SCROLL_SPEED.get();
+        let delta = self.accelerate(now, delta) * SCROLL_SPEED.get();
         let moved = self.frame(now, rooms);
-        if let Some(glide) = &self.glides[0] {
-            delta.x += glide.remaining(now);
+        for (index, by) in [delta.x, delta.y].into_iter().enumerate() {
+            if by == 0.0 {
+                continue;
+            }
+            let room = if index == 0 { rooms.x } else { rooms.y };
+            let moved_axis = if index == 0 { moved.x } else { moved.y };
+            let offset = room.offset + moved_axis;
+            if let Some(glide) = &mut self.glides[index] {
+                glide.retarget(now, by, room, offset);
+            } else {
+                self.glides[index] = Some(Glide::wheel(now, by, room, offset));
+            }
         }
-        if let Some(glide) = &self.glides[1] {
-            delta.y += glide.remaining(now);
-        }
-        let glide = |distance: f32| (distance != 0.0).then(|| Glide::wheel(now, distance));
-        self.glides = [glide(delta.x), glide(delta.y)];
         self.last_scroll = Some((now, at, ScrollKind::Wheel));
         Outcome { taken: true, moved }
     }
@@ -438,6 +509,52 @@ mod tests {
         let moved = Point::new(AT.x + 3.0, AT.y);
         assert!(!flick.intercepts(start + ms(500), delta, moved, rooms(0.0), kind));
         assert!(!flick.intercepts(start + ms(900), delta, AT, rooms(0.0), kind));
+    }
+
+    #[test]
+    fn a_notch_starts_without_an_infinite_speed_burst() {
+        let start = Instant::now();
+        let mut flick = Flick::default();
+        notch(&mut flick, start, 0.0);
+        let first = flick.frame(start + ms(1), rooms(0.0)).y;
+        assert!(first > 0.0, "it starts moving");
+        assert!(
+            first < WHEEL_NOTCH * 0.01,
+            "a finite start, not a burst: {first}"
+        );
+    }
+
+    #[test]
+    fn retargeting_keeps_position_and_velocity_continuous() {
+        let start = Instant::now();
+        let room = rooms(0.0).y;
+        let mut glide = Glide::wheel(start, WHEEL_NOTCH, room, 0.0);
+        let at = start + ms(80);
+        let position = glide.sample(ms(80));
+        let velocity = glide.speed(ms(80));
+        assert!(velocity > 0.0);
+        glide.retarget(at, WHEEL_NOTCH, room, position);
+        assert!((glide.sample(Duration::ZERO) - position).abs() < 0.001);
+        assert!((glide.speed(Duration::ZERO) - velocity).abs() < 0.01);
+        assert!((glide.target - 2.0 * WHEEL_NOTCH).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_reversal_near_an_end_keeps_its_distance_inside_the_room() {
+        let start = Instant::now();
+        let room = Room {
+            offset: 9990.0,
+            max: 10_000.0,
+        };
+        let mut glide = Glide::wheel(start, WHEEL_NOTCH, room, 9990.0);
+        // Near the end the forward target is held to the end, not past it.
+        assert!((glide.target - 10.0).abs() < 0.001);
+        let at = start + ms(80);
+        let position = glide.sample(ms(80));
+        // A reverse notch wins back its full distance from the held target.
+        glide.retarget(at, -WHEEL_NOTCH, room, 9990.0 + position);
+        assert!((glide.target - (10.0 - WHEEL_NOTCH)).abs() < 0.001);
+        assert!(glide.target < position - 55.0);
     }
 
     #[test]

@@ -1532,7 +1532,7 @@ fn fake_nitro_bypasses_picker_locks_per_feature() {
     fake_nitro::set(fake_nitro::Settings {
         enable_emoji_bypass: false,
         enable_sticker_bypass: true,
-        ..off.clone()
+        ..off
     });
     assert_eq!(
         usable(&mut app, "discord:10:22"),
@@ -1702,7 +1702,7 @@ fn a_failed_direct_sticker_link_returns_to_the_composer() {
     app.apply(Event::SendResult {
         room: "dm".into(),
         body: "https://cdn.example/sticker.png".into(),
-        result: Err("Discord refused the link".into()),
+        result: Err("Discord refused the link"),
     });
     assert_eq!(
         app.state.draft(),
@@ -1758,7 +1758,7 @@ fn a_failed_direct_sticker_link_returns_to_the_composer() {
     app.apply(Event::SendResult {
         room: "general".into(),
         body: "https://cdn.example/general.png".into(),
-        result: Err("refused".into()),
+        result: Err("refused"),
     });
     assert_eq!(
         app.state.drafts.get("general").map(String::as_str),

@@ -387,18 +387,20 @@ Dislarp is back, rather than showing an error.
   speakers: without them it stops and says so. FFmpeg's MP3, AAC, FLAC,
   Ogg (Vorbis and Opus) and WAV (PCM, A-law and mu-law) readers play them.
 - A voice message, a message flagged `IS_VOICE_MESSAGE` (`1 << 13`) whose
-  only attachment is its Ogg Opus recording, shows as a pill instead of a file
-  card, mixing Discord's phone and desktop players: a round button that plays
-  or pauses it, its waveform as 32 round bars, and how long it plays. The
-  bars come from the attachment's `waveform`, base64 of up to 256 loudness
-  bytes, each bar the loudest of its stretch; the length from its
-  `duration_secs`, in whole seconds rounded up, as Discord's client has it.
-  Playing, the bars fill up to where it has played and the time counts down
-  what's left of the recording, at any speed. The time keeps the width of
-  its widest, so the pill doesn't change width as it counts. While the
-  pointer is on the pill, or its volume is open, a speed button and a volume
-  button show after the time; with animations off they always show. The
-  speed button goes from 1x to 1.5x to
+  only attachment is its Ogg Opus recording, shows as a flat inline row on the
+  timeline's own background, with no bubble or pill, instead of a file card,
+  mixing Discord's phone and desktop players: a round button that plays or
+  pauses it, the recording's waveform bars, and how long it plays. The
+  attachment's `waveform` is base64 of up to 256 loudness bytes, which draw the
+  row's bars; the length comes from its `duration_secs`, in whole seconds
+  rounded up, as Discord's client has it. Playing, the bars' played portion
+  fills from `theme.text` over `theme.muted` up to where it has played, a click
+  or drag on the bars seeks there, and the time counts down what's left of the
+  recording, at any speed; an error shows in place of the time in the theme's
+  danger colour. The time keeps the width of its widest, so the row
+  doesn't change width as it counts. While the pointer is on the row, or its
+  volume is open, a speed button and a volume button show after the time; with
+  animations off they always show. The speed button goes from 1x to 1.5x to
   2x and back. The volume button mutes and unmutes, keeping the volume to
   unmute to, as Discord's does; the pointer on it opens an upright slider
   over it, as Discord's desktop player has, from 0 to 100%, squared as a
@@ -414,13 +416,15 @@ Dislarp is back, rather than showing an error.
   has no filters), and plays on the call's speakers through `audio_io.rs`,
   on Linux and Windows. One plays at a time: playing another stops it, as
   does closing its channel, or its thread beside the channel. Paused, it
-  plays on from there; at its end it goes back to its start. Pressing the
-  waveform moves it there, and it follows the pointer while held, as in
-  Discord: playing, it pauses while held and plays on once let go; paused,
+  plays on from there; at its end it goes back to its start. Clicking or
+  dragging the waveform moves it there, and it follows the pointer while held,
+  as in Discord: playing, it pauses while held and plays on once let go; paused,
   it stays paused; another voice message waits there paused in place of the
   one playing. Moved, its thread seeks the
   recording 80 ms early, Opus's pre-roll, and leaves out what's before the
-  time.
+  time. The composer's recording row (`voice_recorder.rs`) is a flat inline row
+  with no bubble or pill, and its live waveform bars follow the microphone's
+  levels while recording.
 - Markdown shows as Discord's client shows it. Bold, italics, strikethrough,
   inline code, lists and links are runs of styled text
   (`crates/dislarp-iced/src/markdown.rs`, which reads them with

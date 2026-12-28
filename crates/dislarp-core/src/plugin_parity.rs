@@ -349,7 +349,7 @@ fn translator_keyless_google_url_and_fixture_parsing() {
     );
 
     // Per-server overrides fall back to channels without an override.
-    let mut guild_settings = settings.clone();
+    let mut guild_settings = settings;
     guild_settings.guild_languages.insert(
         "10".to_string(),
         crate::translator::ChannelLanguage {
@@ -458,7 +458,7 @@ fn gif_provider_urls_keys_and_queries() {
         request_timeout(&Settings {
             timeout_secs: 999,
             api_key: settings.api_key.clone(),
-            ..settings.clone()
+            ..settings
         })
         .as_secs(),
         60
@@ -607,17 +607,17 @@ fn fake_nitro_defaults_hyperlink_modes_and_code_spans() {
     fake_nitro::set_fake_profile_themes(false);
 
     let settings = fake_nitro::Settings::default();
-    assert_eq!(settings.enable_emoji_bypass, true);
+    assert!(settings.enable_emoji_bypass);
     assert_eq!(settings.emoji_size, 48);
-    assert_eq!(settings.transform_emojis, true);
-    assert_eq!(settings.enable_sticker_bypass, true);
+    assert!(settings.transform_emojis);
+    assert!(settings.enable_sticker_bypass);
     assert_eq!(settings.sticker_size, 160);
-    assert_eq!(settings.transform_stickers, true);
-    assert_eq!(settings.transform_compound_sentence, false);
-    assert_eq!(settings.enable_stream_quality_bypass, true);
-    assert_eq!(settings.use_hyper_links, true);
+    assert!(settings.transform_stickers);
+    assert!(!settings.transform_compound_sentence);
+    assert!(settings.enable_stream_quality_bypass);
+    assert!(settings.use_hyper_links);
     assert_eq!(settings.hyper_link_text, "{{NAME}}");
-    assert_eq!(settings.disable_embed_permission_check, false);
+    assert!(!settings.disable_embed_permission_check);
     assert_eq!(fake_nitro::MEDIA_SIZES.len(), 11);
     assert_eq!(fake_nitro::DEFAULT_EMOJI_SIZE, 48);
     assert_eq!(fake_nitro::DEFAULT_STICKER_SIZE, 160);
@@ -825,9 +825,9 @@ fn fake_profile_themes_encode_decode_roundtrip() {
         assert_eq!(fake_profile_themes::decode(&encoded), Some(colors));
     }
     assert_eq!(fake_profile_themes::decode("no colours here"), None);
-    assert_eq!(fake_profile_themes::Settings::default().nitro_first, true);
+    assert!(fake_profile_themes::Settings::default().nitro_first);
     fake_profile_themes::set(fake_profile_themes::Settings { nitro_first: false });
-    assert_eq!(fake_profile_themes::settings().nitro_first, false);
+    assert!(!fake_profile_themes::settings().nitro_first);
     fake_profile_themes::set(fake_profile_themes::Settings::default());
 }
 
@@ -848,10 +848,10 @@ fn send_stickers_as_links_plan_and_urls() {
     }
 
     let settings = Settings::default();
-    assert_eq!(settings.send_directly, false);
-    assert_eq!(settings.ignore_embed_permissions, false);
-    assert_eq!(settings.should_send_animated_stickers, false);
-    assert_eq!(settings.should_highlight_animated, true);
+    assert!(!settings.send_directly);
+    assert!(!settings.ignore_embed_permissions);
+    assert!(!settings.should_send_animated_stickers);
+    assert!(settings.should_highlight_animated);
     assert_eq!(settings.sticker_size, 160);
     assert_eq!(SIZE_MARKERS, [80, 100, 128, 160]);
     assert_eq!(DEFAULT_STICKER_SIZE, 160);
@@ -945,7 +945,7 @@ fn send_stickers_as_links_plan_and_urls() {
     assert!(!should_convert(true, true));
     assert!(permission_granted(false, USE_EXTERNAL_EMOJIS, true));
     assert!(!permission_granted(false, USE_EXTERNAL_EMOJIS, false));
-    assert_eq!(permission_granted(true, 0, false), true);
+    assert!(permission_granted(true, 0, false));
     // Composer attachment strip and link insertion.
     let mut ids = vec!["777".to_string(), "778".to_string()];
     assert_eq!(strip_sticker_id(&mut ids), Some("777".to_string()));
@@ -1201,8 +1201,10 @@ fn better_chat_names_upstream_vector_and_options() {
     assert_eq!(format_with("general-chat", &no_dashes), "General-Chat");
     // Custom overrides apply, and the first word keeps sentence case for a
     // lowercase override.
-    let mut overrides = ChatNamesSettings::default();
-    overrides.capital_overrides = "iPhone, mac".to_string();
+    let mut overrides = ChatNamesSettings {
+        capital_overrides: "iPhone, mac".to_string(),
+        ..ChatNamesSettings::default()
+    };
     assert_eq!(
         format_with("iphone-venue-macbook", &overrides),
         "iPhone Venue Macbook"
@@ -1218,8 +1220,10 @@ fn better_chat_names_upstream_vector_and_options() {
         display_channel("general-chat", true).as_ref(),
         "General Chat"
     );
-    let mut restricted_off = ChatNamesSettings::default();
-    restricted_off.patch_unrestricted = false;
+    let restricted_off = ChatNamesSettings {
+        patch_unrestricted: false,
+        ..ChatNamesSettings::default()
+    };
     set(restricted_off);
     assert_eq!(
         display_channel("general-chat", true).as_ref(),
@@ -1293,21 +1297,28 @@ fn read_all_notifications_targets_blacklist_and_schedule() {
         select(&guilds, &dms, Target::AllServers, &settings),
         vec!["c1", "c2", "c3", "c4"]
     );
-    assert_eq!(select(&guilds, &dms, Target::Dms, &settings), vec!["dm1"]);
+    assert_eq!(
+        select(&guilds, &dms, Target::Dms, &settings),
+        vec!["dm1", "dm2"]
+    );
     assert!(!is_blacklisted("g1", &settings));
     assert!(is_blacklisted("black", &settings));
     assert!(!guild("g2", false, &[("c9", true, false, false)]).is_muted());
 
-    // Left click: unread + pinged DMs, deduplicated; muted batch switches to all.
-    assert_eq!(left_click(&guilds, &dms, &settings), vec!["c1", "c3"]);
+    // Left click: unread servers + unread DMs, deduplicated; muted batch
+    // switches servers to all non-blacklisted.
+    assert_eq!(
+        left_click(&guilds, &dms, &settings),
+        vec!["c1", "c3", "dm1", "dm2"]
+    );
     let mut muted_batch = settings.clone();
     muted_batch.batch_muted = true;
     muted_batch.batch_dms = true;
     assert_eq!(
         left_click(&guilds, &dms, &muted_batch),
-        vec!["c1", "c2", "c3", "c4", "dm1"]
+        vec!["c1", "c2", "c3", "c4", "dm1", "dm2"]
     );
-    assert!(needs_confirm(&settings) == false);
+    assert!(!needs_confirm(&settings));
     let mut confirm = settings.clone();
     confirm.confirm_clear = true;
     assert!(needs_confirm(&confirm));

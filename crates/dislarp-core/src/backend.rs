@@ -40,6 +40,10 @@ impl Backend {
     }
 
     /// Return the command on failure so the application can clear pending state.
+    #[allow(
+        clippy::result_large_err,
+        reason = "the failed command is handed back so the caller can drop it"
+    )]
     pub fn send(&self, command: Command) -> Result<(), Command> {
         self.commands.send(command).map_err(|error| error.0)
     }

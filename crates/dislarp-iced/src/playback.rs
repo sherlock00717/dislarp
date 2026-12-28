@@ -1,13 +1,14 @@
 //! What plays in the timeline. Voice messages, a mix of Discord's phone
-//! and desktop players: a pill with a round button that plays or pauses
-//! it, its waveform filled up to where it has played (pressed, it moves
-//! there, and follows the pointer while held), its time counting down, and
-//! while the pointer is on it (always with animations off) the speed and
-//! mute. And videos: the poster with a play mark, then the video in its
-//! cell, its controls along the bottom while the pointer is on it or it's
-//! paused, and full screen with keys of its own. A sound file plays as a
-//! video without pictures, in its card under the video's controls. The
-//! core plays them all and says where they are; nothing here keeps time.
+//! and desktop players as a flat row on the timeline: a round button that
+//! plays or pauses it, its waveform filled up to where it has played
+//! (pressed, it moves there, and follows the pointer while held), its
+//! time counting down, and while the pointer is on it (always with
+//! animations off) the speed and mute. And videos: the poster with a play
+//! mark, then the video in its cell, its controls along the bottom while
+//! the pointer is on it or it's paused, and full screen with keys of its
+//! own. A sound file plays as a video without pictures, in its card under
+//! the video's controls. The core plays them all and says where they are;
+//! nothing here keeps time.
 
 use dislarp_core::{
     application::Action,
@@ -28,7 +29,8 @@ use crate::{
     widgets::Scrub,
 };
 
-/// The pill's height, the button across, its waveform's bars.
+/// A voice message's row's height and the button across; its waveform's
+/// bars: how many across, their pitch, and the tallest.
 const PILL: f32 = 52.0;
 const BUTTON: f32 = 36.0;
 const BARS: usize = 32;
@@ -157,6 +159,7 @@ pub fn voice_time(ms: u64) -> String {
 }
 
 /// The loudest of each of [`BARS`] stretches of a waveform, from 0 to 1.
+/// An empty waveform yields silence throughout rather than panicking.
 fn bars(waveform: &[u8]) -> impl Iterator<Item = f32> + '_ {
     (0..BARS).map(move |bar| {
         let start = bar * waveform.len() / BARS;
@@ -468,21 +471,41 @@ pub fn voice_card<'a>(
                 ..button::Style::default()
             }
         });
-    let mut wave = row![].spacing(BAR_PITCH - BAR).align_y(Alignment::Center);
-    for (index, level) in bars(&voice.waveform).enumerate() {
-        let ink = if (index as f32 + 0.5) / BARS as f32 <= played {
-            theme.text
-        } else {
-            theme.muted
-        };
-        wave = wave.push(
+    // Discord's waveform: bars across the row, the played stretch in the
+    // primary ink and the rest muted; a flat line when the clip carries
+    // no waveform samples. It fills the row's height so the pointer has
+    // all of it to press and drag, and stretches as the row resizes.
+    let (played_ink, rest_ink) = (theme.text, theme.muted);
+    let wave = if voice.waveform.is_empty() {
+        container(
             container(Space::new())
-                .width(BAR)
-                .height((level * BAR_TALL).max(BAR))
-                .style(move |_| rounded(ink, BAR / 2.0)),
-        );
-    }
-    let wave = container(wave).height(PILL).align_y(Alignment::Center);
+                .width(Length::Fill)
+                .height(2.0)
+                .style(move |_| rounded(rest_ink, 1.0)),
+        )
+        .width(Length::Fill)
+        .height(PILL)
+        .align_y(Alignment::Center)
+    } else {
+        let mut bar_row = row![].spacing(BAR_PITCH - BAR).align_y(Alignment::Center);
+        for (index, level) in bars(&voice.waveform).enumerate() {
+            let ink = if (index as f32 + 0.5) / BARS as f32 <= played {
+                played_ink
+            } else {
+                rest_ink
+            };
+            bar_row = bar_row.push(
+                container(Space::new())
+                    .width(Length::FillPortion(1))
+                    .height((level * BAR_TALL).max(BAR))
+                    .style(move |_| rounded(ink, BAR / 2.0)),
+            );
+        }
+        container(bar_row.width(Length::Fill))
+            .width(Length::Fill)
+            .height(PILL)
+            .align_y(Alignment::Center)
+    };
     let wave: Element<'a, Message> = if enabled {
         let (seek, released) = (item.clone(), item.clone());
         Scrub::new(wave, move |at| {
@@ -577,17 +600,12 @@ pub fn voice_card<'a>(
             .on_exit(Message::Voice(Event::VolumeHover(item.clone(), false)));
         card = card.push(row![speed, mute].spacing(4).align_y(Alignment::Center));
     }
-    let ground = theme.sidebar;
-    let pill = container(card)
-        .padding(Padding {
-            left: 8.0,
-            right: 16.0,
-            ..Padding::ZERO
-        })
+    let card = container(card)
+        .width(Length::Fill)
         .height(PILL)
-        .style(move |_| rounded(ground, PILL / 2.0));
+        .align_y(Alignment::Center);
     container(
-        mouse_area(pill)
+        mouse_area(card)
             .on_enter(Message::Voice(Event::Point(item.clone(), true)))
             .on_exit(Message::Voice(Event::Point(item.clone(), false))),
     )
@@ -1003,4 +1021,54 @@ fn volume_slider<'a>(video: &'a dislarp_core::chat::Video) -> Element<'a, Messag
         .on_exit(Message::Clip(Clip::VolumeHover(false)))
         .on_scroll(|delta| Message::Clip(Clip::Turn(turned(delta))))
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_are_silent_without_a_waveform() {
+        let levels: Vec<f32> = bars(&[]).collect();
+        assert_eq!(levels.len(), BARS);
+        assert!(levels.iter().all(|&level| level == 0.0));
+    }
+
+    #[test]
+    fn bars_take_each_stretch_s_loudest_sample() {
+        let mut waveform = vec![0u8; BARS];
+        waveform[5] = 204;
+        let levels: Vec<f32> = bars(&waveform).collect();
+        assert_eq!(levels.len(), BARS);
+        assert_eq!(levels[5], 204.0 / 255.0);
+        assert!(
+            levels
+                .iter()
+                .enumerate()
+                .all(|(index, &level)| index == 5 || level == 0.0)
+        );
+    }
+
+    #[test]
+    fn bars_divide_longer_waveforms_evenly() {
+        let mut waveform = vec![0u8; BARS * 4];
+        waveform[8..12].fill(255);
+        let levels: Vec<f32> = bars(&waveform).collect();
+        assert_eq!(levels.len(), BARS);
+        assert_eq!(levels[2], 1.0);
+        assert!(
+            levels
+                .iter()
+                .enumerate()
+                .all(|(index, &level)| index == 2 || level == 0.0)
+        );
+    }
+
+    #[test]
+    fn bars_handle_short_waveforms_without_panicking() {
+        let levels: Vec<f32> = bars(&[0, 128, 255]).collect();
+        assert_eq!(levels.len(), BARS);
+        assert!(levels.contains(&1.0));
+        assert!(levels.iter().all(|&level| (0.0..=1.0).contains(&level)));
+    }
 }

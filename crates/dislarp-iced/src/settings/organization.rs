@@ -820,7 +820,7 @@ impl<'a> Page<'a> {
                     theme,
                     "Delete",
                     Kind::Danger,
-                    Some(message(Event::DeleteDmCategory(id.clone()))),
+                    Some(message(Event::DeleteDmCategory(id))),
                 )
                 .small(),
             ));

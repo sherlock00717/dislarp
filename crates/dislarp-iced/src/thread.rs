@@ -977,6 +977,12 @@ fn aside_list<'a>(ctx: crate::ctx::Ctx<'a>, aside: &'a Aside) -> Element<'a, Mes
         .style(scrollbar(theme));
     // Its size, for the rows in view while they all fit.
     let list = iced::widget::sensor(list).on_resize(|size| Message::Thread(Event::Sized(size)));
+    // Its scroll reports build the view again only when they matter, as
+    // the channel timeline's and the member list's do.
+    let list = crate::widgets::Settle::new(list, |message| match message {
+        Message::Thread(Event::Scrolled(viewport)) => Some(viewport),
+        _ => None,
+    });
     Watch::new(
         list,
         ctx.lanes

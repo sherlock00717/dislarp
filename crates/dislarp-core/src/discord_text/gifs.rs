@@ -27,7 +27,6 @@ pub(super) fn command(
         match &command {
             DiscordCommand::GifCategories => {
                 let events = events.clone();
-                let settings = settings.clone();
                 tokio::spawn(async move {
                     let result = crate::gif_provider::categories(&settings)
                         .await
@@ -51,7 +50,6 @@ pub(super) fn command(
             DiscordCommand::GifSuggestions(query) => {
                 let query = query.clone();
                 let events = events.clone();
-                let settings = settings.clone();
                 tokio::spawn(async move {
                     let terms = match crate::gif_provider::suggestions(&settings, &query).await {
                         Ok(terms) => terms,
@@ -67,7 +65,6 @@ pub(super) fn command(
             DiscordCommand::GifPicked { id, query } => {
                 let id = id.clone();
                 let query = query.clone();
-                let settings = settings.clone();
                 tokio::spawn(async move {
                     if let Err(error) =
                         crate::gif_provider::register_share(&settings, &id, &query).await

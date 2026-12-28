@@ -618,8 +618,10 @@ impl<M> Widget<M, Theme, Renderer> for Piece<'_, M> {
                             continue;
                         }
                         let at = square_in(bounds, region).position();
-                        if let Some(due) = moving.redraw(at, viewport, *now) {
-                            shell.request_redraw_at(due);
+                        if moving.redraw(at, viewport, *now).is_some() {
+                            // A playing emoji paints on each display refresh;
+                            // its own player decides which frame is due.
+                            shell.request_redraw();
                         }
                     }
                 }

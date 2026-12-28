@@ -22,14 +22,10 @@ use crate::{
     timeline::{Lanes, Timeline},
     widgets::{
         Pose, RevealSpec,
-        reveal::{
-            BezierMode as KitBezierMode, Easing as KitEasing, EasingStyle as KitEasingStyle,
-            transformation,
-        },
+        reveal::{BezierMode as KitBezierMode, Easing as KitEasing, EasingStyle as KitEasingStyle},
     },
 };
 
-const FRAME: Duration = Duration::from_millis(16);
 const BLOCKS_X: usize = 12;
 const BLOCKS_Y: usize = 8;
 const BLOCKS: usize = BLOCKS_X * BLOCKS_Y;
@@ -186,11 +182,11 @@ fn preset_pose(resolved: &Resolved, entering: bool, width: f32, height: f32) -> 
         AnimationStyle::BackdropBlur => {
             if let Some(BackdropEffect::Blur { from_px, to_px }) = spec.backdrop {
                 pose.blur = if entering { from_px } else { to_px };
-                pose.opacity = if entering { 0.0 } else { 0.0 };
+                pose.opacity = 0.0;
             }
         }
         AnimationStyle::BackdropGrayscale => {
-            pose.opacity = if entering { 0.0 } else { 0.0 };
+            pose.opacity = 0.0;
         }
         _ => {}
     }
@@ -643,6 +639,7 @@ pub fn chat<'a>(app: &'a App, current: Element<'a, Message>) -> Element<'a, Mess
             easing: active.easing.clone(),
             kind: active.kind,
             ground: app.theme.package_colour("chat").unwrap_or(app.theme.chat),
+            at: Cell::new(None),
         })
     ]
     .width(Length::Fill)
@@ -650,63 +647,46 @@ pub fn chat<'a>(app: &'a App, current: Element<'a, Message>) -> Element<'a, Mess
     .into()
 }
 
-/// Draws the outgoing conversation `child` leaving under `spec`'s exit
-/// pose, duration and easing. It ignores input, requests redraws only while
-/// quitting, and publishes [`Message::ThemeTransitionDone`] with the
-/// snapshot's token once done so the caller clears it.
-pub(crate) fn leave<'a>(
-    snapshot: &ClosingChat,
-    spec: RevealSpec,
-    child: Element<'a, Message>,
-) -> Element<'a, Message> {
-    Element::new(LeaveSurface {
-        child,
-        started: snapshot.token,
-        token: snapshot.token,
-        duration: spec.exit_duration,
-        easing: spec.exit_easing,
-        pose: spec.exit,
-        ground: spec.ground,
+/// A no-draw placeholder for a room switch whose outgoing conversation was
+/// not retained for drawing: it requests redraws only while the outgoing
+/// exit would run and then releases the snapshot with the same
+/// [`Message::ThemeTransitionDone`] a drawn leave would publish.
+pub(crate) fn retire(token: Instant, duration: Duration) -> Element<'static, Message> {
+    Element::new(Retire {
+        started: token,
+        token,
+        duration,
+        at: Cell::new(None),
         done: false,
     })
 }
 
-struct LeaveSurface<'a> {
-    child: Element<'a, Message>,
+struct Retire {
     started: Instant,
     token: Instant,
     duration: Duration,
-    easing: KitEasing,
-    pose: Pose,
-    ground: Color,
+    at: Cell<Option<Instant>>,
     done: bool,
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for LeaveSurface<'_> {
+impl Widget<Message, iced::Theme, iced::Renderer> for Retire {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }
 
     fn children(&self) -> Vec<Tree> {
-        vec![Tree::new(&self.child)]
+        Vec::new()
     }
 
-    fn diff(&self, tree: &mut Tree) {
-        tree.diff_children(std::slice::from_ref(&self.child));
-    }
+    fn diff(&self, _tree: &mut Tree) {}
 
     fn layout(
         &mut self,
-        tree: &mut Tree,
-        renderer: &iced::Renderer,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let child = self.child.as_widget_mut().layout(
-            &mut tree.children[0],
-            renderer,
-            &limits.width(Length::Fill).height(Length::Fill),
-        );
-        layout::Node::with_children(limits.max(), vec![child])
+        layout::Node::new(limits.max())
     }
 
     fn update(
@@ -721,8 +701,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for LeaveSurface<'_> {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            self.at.set(Some(*now));
             if progress(self.started, self.duration, *now) < 1.0 {
-                shell.request_redraw_at(*now + FRAME);
+                shell.request_redraw();
             } else if !self.done {
                 self.done = true;
                 shell.publish(Message::ThemeTransitionDone(self.token));
@@ -752,57 +733,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for LeaveSurface<'_> {
 
     fn draw(
         &self,
-        tree: &Tree,
-        renderer: &mut iced::Renderer,
-        theme: &iced::Theme,
-        style: &renderer::Style,
-        layout: Layout<'_>,
-        cursor: mouse::Cursor,
-        viewport: &Rectangle,
+        _tree: &Tree,
+        _renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        _layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
-
-        let t = progress(self.started, self.duration, Instant::now());
-        if t >= 1.0 {
-            return;
-        }
-        let openness = 1.0 - self.easing.sample(t);
-        let pose = self.pose.at(openness);
-        let bounds = layout.bounds();
-        let Some(child_layout) = layout.children().next() else {
-            return;
-        };
-        renderer.with_layer(bounds, |renderer| {
-            if pose.is_shown() {
-                self.child.as_widget().draw(
-                    &tree.children[0],
-                    renderer,
-                    theme,
-                    style,
-                    child_layout,
-                    cursor,
-                    viewport,
-                );
-                return;
-            }
-            let transform = transformation(child_layout.bounds(), pose);
-            renderer.with_transformation(transform, |renderer| {
-                self.child.as_widget().draw(
-                    &tree.children[0],
-                    renderer,
-                    theme,
-                    style,
-                    child_layout,
-                    cursor,
-                    viewport,
-                );
-            });
-            let veil = pose.veil();
-            if veil > 0.0 && self.ground.a > 0.0 {
-                let moved = child_layout.bounds() * transform;
-                crate::widgets::motion::cover(renderer, moved, *viewport, self.ground, veil);
-            }
-        });
     }
 }
 
@@ -868,6 +806,7 @@ struct Overlay<'a> {
     easing: Option<Easing>,
     kind: TransitionKind,
     ground: Color,
+    at: Cell<Option<Instant>>,
 }
 
 impl Widget<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
@@ -909,8 +848,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
         _viewport: &Rectangle,
     ) {
         if let iced::Event::Window(iced::window::Event::RedrawRequested(now)) = event {
+            self.at.set(Some(*now));
             if progress(self.started, self.duration, *now) < 1.0 {
-                shell.request_redraw_at(*now + FRAME);
+                shell.request_redraw();
             } else {
                 shell.publish(Message::ThemeTransitionDone(self.started));
             }
@@ -929,8 +869,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for Overlay<'_> {
     ) {
         use iced::advanced::Renderer as _;
 
+        let now = self.at.get().unwrap_or_else(Instant::now);
         let amount = eased(
-            progress(self.started, self.duration, Instant::now()),
+            progress(self.started, self.duration, now),
             self.easing.as_ref(),
         );
         if amount >= 1.0 {
@@ -1292,7 +1233,7 @@ mod tests {
             .identity()
             .expect("the chat view recorded its identity");
         assert_eq!(identity.room, old_room);
-        let old_header = identity.header.clone();
+        let old_header = identity.header;
 
         // Switch rooms: the old conversation is retained for its exit and
         // the switch cooldown is noted.

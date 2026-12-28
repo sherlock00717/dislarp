@@ -774,7 +774,7 @@ fn a_voice_message(app: &mut crate::app::App) {
 fn a_voice_messages_speed_and_mute_always_show_with_animations_off() {
     let (mut app, _folder) = preview();
     a_voice_message(&mut app);
-    assert!(shows(&app, "0:05"), "the card");
+    assert!(shows(&app, "0:05"), "the voice row");
     assert!(!shows(&app, "1x"), "its speed only under the pointer");
     app.layout.prefs.animate = crate::layout::Animate::Never;
     assert!(shows(&app, "1x"), "and always with animations off");
@@ -843,7 +843,7 @@ fn a_voice_messages_volume_takes_presses_over_the_text_above() {
         .map(|x| x as f32)
         .find(|&x| mutes(&app, x))
         .expect("the mute is after the speed");
-    // The message's text, over the pill, where the slider rises: a press
+    // The message's text, over the voice row, where the slider rises: a press
     // there is the timeline's, which selects text and follows links.
     let over = iced::Point::new(mute_left + 14.0, speed.y - 40.0);
     let timeline = |messages: &[Message]| {

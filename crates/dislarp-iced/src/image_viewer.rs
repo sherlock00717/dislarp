@@ -350,7 +350,7 @@ pub fn save_link(url: String, state: &AppState) -> Task<Message> {
                 .await
                 .ok()
         },
-        move |path| Message::Image(Event::Downloaded(failed_url.clone(), path)),
+        move |path| Message::Image(Event::Downloaded(failed_url, path)),
     )
 }
 

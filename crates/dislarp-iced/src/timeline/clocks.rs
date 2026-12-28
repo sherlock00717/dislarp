@@ -141,10 +141,10 @@ pub(crate) fn row_is_fresh(item: &str, now_ms: u64) -> bool {
 pub(crate) fn claim_row(item: &str, now_ms: u64, duration_ms: u64) -> Option<u32> {
     with_rows(|state| {
         state.prune(now_ms);
-        if let Some(&(order, until)) = state.active.get(item) {
-            if now_ms < until {
-                return Some(order);
-            }
+        if let Some(&(order, until)) = state.active.get(item)
+            && now_ms < until
+        {
+            return Some(order);
         }
         let (order, ready_until) = state.ready.remove(item)?;
         if now_ms >= ready_until {
@@ -181,6 +181,19 @@ pub struct Clocks {
     /// A sidebar row shows its call's length; a loaded poll counts down.
     pub calls: bool,
     pub polls: bool,
+    /// Scroll bookkeeping, kept here with the timeline's other copied-by-
+    /// default memory: the rows last reported as in view (and whether at
+    /// the end), and the rows last checked for pictures, with when.
+    pub scroll: ScrollMemory,
+}
+
+/// What scrolling last told the core and last asked pictures about, so a
+/// scroll frame neither reports unchanged rows nor scans for pictures.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScrollMemory {
+    pub reported: Option<(usize, usize, bool)>,
+    pub asked: Option<(usize, usize)>,
+    pub asked_at: Option<std::time::Instant>,
 }
 
 /// How long until the next whole minute, a little past it.
@@ -320,7 +333,7 @@ mod tests {
             Some(1),
             "a rebuild during the entrance keeps its wrapper and order"
         );
-        let mut appended = batch.clone();
+        let mut appended = batch;
         appended.push(message("clocks-motion-new"));
         note_rows(&appended, now + 20);
         assert_eq!(

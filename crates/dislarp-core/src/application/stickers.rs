@@ -709,7 +709,7 @@ impl Application {
                 // many files the message already carries before converting an
                 // APNG sticker: the real room and staged files decide the
                 // `CancelNeedsAttach` and `CancelUploadLimit` branches.
-                let has_attach = listed.map_or(true, |listed| listed.can_attach);
+                let has_attach = listed.is_none_or(|listed| listed.can_attach);
                 let upload_limit = listed.map_or(u64::MAX, |listed| listed.upload_limit);
                 let upload_count = self.state.staged.get(&room).map_or(0, Vec::len);
                 let plan = crate::plugins::fake_nitro::plan_sticker(

@@ -509,7 +509,7 @@ impl<'a> View<'a> {
             .spacing(8),
         );
         let closing = self.s.closing.is_some();
-        let view: Element<'a, Message> = dialog_frame(theme, body.into(), close).into();
+        let view: Element<'a, Message> = dialog_frame(theme, body.into(), close);
         match crate::app::layers::dialog_spec(
             self.cx.layout.reduced_motion(),
             self.cx.look.theme.chat,

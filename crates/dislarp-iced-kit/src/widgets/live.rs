@@ -1,6 +1,7 @@
 //! What moves while the view stays as it was built: a meter's level and a
-//! clock, read as they're drawn and drawn again on a timer of their own
-//! while they show. Neither sends a message, so iced builds and lays out
+//! clock, read as they're drawn and drawn again while they show — on the
+//! display's refreshes for a live animation, or on a timer of their own for
+//! a slow read. Neither sends a message, so iced builds and lays out
 //! nothing anew for them; tiny-skia repaints only what changed.
 
 use std::time::Duration;
@@ -72,15 +73,27 @@ impl<M> Widget<M, Theme, Renderer> for Gauge<'_> {
         &mut self,
         _tree: &mut Tree,
         event: &iced::Event,
-        _layout: Layout<'_>,
+        layout: Layout<'_>,
         _cursor: mouse::Cursor,
         _renderer: &Renderer,
         _clipboard: &mut dyn iced::advanced::Clipboard,
         shell: &mut Shell<'_, M>,
-        _viewport: &Rectangle,
+        viewport: &Rectangle,
     ) {
         if let iced::Event::Window(window::Event::RedrawRequested(now)) = event {
-            shell.request_redraw_at(*now + self.every);
+            // A gauge out of sight asks for no frames; a scroll that shows
+            // it draws it again.
+            if !layout.bounds().intersects(viewport) || self.every.is_zero() {
+                return;
+            }
+            if self.every <= Duration::from_millis(33) {
+                // A live animation (theme fade, cosmetic motion, meter):
+                // pace it on the compositor's refreshes instead of a fixed
+                // timer that drifts across frame callbacks.
+                shell.request_redraw();
+            } else {
+                shell.request_redraw_at(*now + self.every);
+            }
         }
     }
 

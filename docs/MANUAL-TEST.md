@@ -104,11 +104,12 @@ off).
    files. Open a channel where you cannot attach files (or remove
    Attach Files from a test channel): the microphone button is hidden.
    Turn **Voice Messages** off in Settings > Plugins: hidden again.
-2. With the plugin on, click the microphone button. Speak, watch the level,
+2. With the plugin on, click the microphone button. Speak, watch the timer,
    then click **Send**.
-   Expected: a voice message with a waveform and duration appears in the
-   timeline and plays in Dislarp. Check the same message in official
-   Discord: it appears as a voice message and plays there too.
+   Expected: a voice message shows as a flat row with a play button, progress
+   track and duration in the timeline and plays in Dislarp. Check the same
+   message in official Discord: it appears as a voice message and plays there
+   too.
 3. Record again and click **Cancel**.
    Expected: no message is sent; no recording file is left on disk (check
    the data folder).

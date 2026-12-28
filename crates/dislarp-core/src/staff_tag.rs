@@ -181,22 +181,12 @@ impl CustomTitles {
 /// The plugin's settings, grouped as upstream's `defaults`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
+#[derive(Default)]
 pub struct Settings {
     pub general: General,
     pub tag_types: TagTypes,
     pub tag_places: TagPlaces,
     pub custom_titles: CustomTitles,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            general: General::default(),
-            tag_types: TagTypes::default(),
-            tag_places: TagPlaces::default(),
-            custom_titles: CustomTitles::default(),
-        }
-    }
 }
 
 /// Which tag a user gets. The order is upstream's priority, first match wins.
@@ -507,10 +497,7 @@ pub fn is_bright(rgb: u32) -> bool {
 /// Darkens a color by `amount` (0..=1), as `ColorUtils.change(color, -0.3)`.
 pub fn darken(rgb: u32, amount: f32) -> u32 {
     let amount = amount.clamp(0.0, 1.0);
-    let scale = |channel: u32| {
-        let value = (channel as f32 * (1.0 - amount)).round().clamp(0.0, 255.0) as u32;
-        value
-    };
+    let scale = |channel: u32| (channel as f32 * (1.0 - amount)).round().clamp(0.0, 255.0) as u32;
     (scale((rgb >> 16) & 0xff) << 16) | (scale((rgb >> 8) & 0xff) << 8) | scale(rgb & 0xff)
 }
 
@@ -710,10 +697,10 @@ mod tests {
         let mut c = ctx("u");
         c.permissions = ADMINISTRATOR | MANAGE_GUILD;
         assert_eq!(user_type(&c, &settings), TagType::Admin);
-        let mut no_admins = settings.clone();
+        let mut no_admins = settings;
         no_admins.tag_types.admins = false;
         assert_eq!(user_type(&c, &no_admins), TagType::Management);
-        let mut none = no_admins.clone();
+        let mut none = no_admins;
         none.tag_types.management_g = false;
         assert_eq!(user_type(&c, &none), TagType::None);
     }
@@ -760,7 +747,7 @@ mod tests {
         trimmed.tag_types.management_v = false;
         let tag = resolve(&all, &trimmed).expect("management tag");
         assert!(!tag.label_extra.unwrap().contains("Voice and Video"));
-        let mut no_m = settings.clone();
+        let mut no_m = settings;
         no_m.tag_types.management_m = false;
         let tag = resolve(&all, &no_m).expect("management tag");
         assert!(!tag.label_extra.unwrap().contains("Messages"));
@@ -780,7 +767,7 @@ mod tests {
         let mut me = ctx("me");
         me.permissions = ADMINISTRATOR;
         assert_eq!(user_type(&me, &settings), TagType::Admin);
-        let mut ignore_me = settings.clone();
+        let mut ignore_me = settings;
         ignore_me.general.ignore_myself = true;
         assert_eq!(user_type(&me, &ignore_me), TagType::None);
     }
@@ -817,7 +804,7 @@ mod tests {
         assert_eq!(tag.label, "Server Owner");
 
         // Without the crown, the placeholder is used unless customised.
-        let mut text = settings.clone();
+        let mut text = settings;
         text.general.use_crown = false;
         let tag = resolve(&c, &text).unwrap();
         assert_eq!(tag.label, "Owner");
@@ -999,7 +986,7 @@ mod tests {
         assert_eq!(darken(0x123456, 0.0), 0x123456);
         // Black font only applies to bright colours; blurple stays white.
         c.role_color = None;
-        let mut black = settings.clone();
+        let mut black = settings;
         black.general.use_black_font = true;
         let tag = resolve(&c, &black).unwrap();
         assert_eq!(tag.style().fill, BLURPLE);

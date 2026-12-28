@@ -612,7 +612,7 @@ impl Application {
             .as_ref()
             .and_then(|members| members.as_ref().ok())
         {
-            for candidate in members.iter().cloned().filter(matches) {
+            for candidate in members.iter().filter(|&x| matches(x)).cloned() {
                 merge_preview_member(&mut member, candidate);
             }
         }

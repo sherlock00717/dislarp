@@ -23,7 +23,8 @@ pub const CLEAR_INTERVAL_MS: u64 = 1000;
 /// How many times a mention deletion is retried, as the plugin's retries.
 pub const DELETE_RETRIES: u8 = 2;
 
-/// The plugin's settings, with the upstream defaults.
+/// The plugin's settings, with the upstream defaults except where noted
+/// (`batch_dms` defaults on in Dislarp; see the field and the tests).
 ///
 /// Upstream keeps `addClearButton`/`confirmClear` under `general` and
 /// `guilds`/`muted`/`dms` under `batch` (with `blacklist` beside them);
@@ -41,7 +42,8 @@ pub struct Settings {
     /// Left click targets all servers rather than only unread ones
     /// (`batch.muted`; upstream switches the left-click set to every guild).
     pub batch_muted: bool,
-    /// Left click also marks pinged DMs read (`batch.dms`).
+    /// Left click also marks unread DMs read (`batch.dms`, turned on here so
+    /// a plain left click really covers everything unread).
     pub batch_dms: bool,
     /// Server ids excluded from every server bulk call.
     pub blacklist: Vec<String>,
@@ -163,7 +165,7 @@ impl Default for Settings {
             confirm_clear: false,
             batch_guilds: true,
             batch_muted: false,
-            batch_dms: false,
+            batch_dms: true,
             blacklist: Vec::new(),
         }
     }
@@ -323,8 +325,9 @@ pub fn is_blacklisted(server: &str, settings: &Settings) -> bool {
 ///
 /// Server targets skip blacklisted servers and only gather channels that
 /// carry the target's state; `AllServers` gathers every channel of every
-/// non-blacklisted server (as marking a guild read does). DMs only ever
-/// means pinged DMs, as upstream's `getPingedDMs`.
+/// non-blacklisted server (as marking a guild read does). `Dms` gathers
+/// every unread DM (Dislarp deviation: upstream's `getPingedDMs` only took
+/// pinged ones, which left plain unread DMs untouched by a "DMs" clear).
 pub fn select(
     guilds: &[GuildState],
     dms: &[ChannelState],
@@ -334,7 +337,7 @@ pub fn select(
     if target == Target::Dms {
         return dms
             .iter()
-            .filter(|dm| dm.mentions)
+            .filter(|dm| dm.unread || dm.mentions)
             .map(|dm| dm.id.clone())
             .collect();
     }
@@ -378,7 +381,7 @@ pub fn select(
 
 /// What a left click on the read-all tile marks read: upstream runs its
 /// batches, the unread servers (or all servers when `batch_muted` is set),
-/// then pinged DMs when `batch_dms` is set. Duplicates are removed in order.
+/// then unread DMs when `batch_dms` is set. Duplicates are removed in order.
 pub fn left_click(guilds: &[GuildState], dms: &[ChannelState], settings: &Settings) -> Vec<String> {
     let mut targets = Vec::new();
     if settings.batch_guilds {
@@ -521,7 +524,9 @@ mod tests {
         assert!(!s.confirm_clear);
         assert!(s.batch_guilds);
         assert!(!s.batch_muted);
-        assert!(!s.batch_dms);
+        // Dislarp deviation: upstream leaves batch.dms off, which made a plain
+        // left click silently ignore unread DMs.
+        assert!(s.batch_dms);
         assert!(s.blacklist.is_empty());
     }
 
@@ -559,7 +564,10 @@ mod tests {
             select(&guilds, &dms, Target::AllServers, &settings),
             vec!["c1", "c2", "c3", "c4"]
         );
-        assert_eq!(select(&guilds, &dms, Target::Dms, &settings), vec!["dm1"]);
+        assert_eq!(
+            select(&guilds, &dms, Target::Dms, &settings),
+            vec!["dm1", "dm2"]
+        );
     }
 
     #[test]
@@ -571,13 +579,16 @@ mod tests {
         )];
         let dms = [ChannelState::from_parts("dm1", true, true, false)];
         let defaults = Settings::default();
-        assert_eq!(left_click(&guilds, &dms, &defaults), vec!["c1"]);
+        assert_eq!(left_click(&guilds, &dms, &defaults), vec!["c1", "dm1"]);
 
         let with_muted = Settings {
             batch_muted: true,
             ..Settings::default()
         };
-        assert_eq!(left_click(&guilds, &dms, &with_muted), vec!["c1", "c2"]);
+        assert_eq!(
+            left_click(&guilds, &dms, &with_muted),
+            vec!["c1", "c2", "dm1"]
+        );
 
         let with_dms = Settings {
             batch_guilds: false,

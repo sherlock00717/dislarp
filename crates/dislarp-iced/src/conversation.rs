@@ -163,18 +163,21 @@ fn status_line(app: &App) -> Option<(Element<'_, Message>, bool)> {
         dislarp_core::clock::now_ms() / 1000,
         app.layout.prefs.twelve_hour_clock,
     );
-    let unread = app
-        .sidebar
-        .rows
-        .iter()
-        .filter_map(|row| match row {
-            crate::sidebar::SideRow::Room(room) if room.unread && !room.selected => {
-                Some(room.name.as_str())
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let unread = if line.text.contains("{unread_channels}") {
+        app.sidebar
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                crate::sidebar::SideRow::Room(room) if room.unread && !room.selected => {
+                    Some(room.name.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    } else {
+        String::new()
+    };
     let words = dislarp_core::themes::chrome::fill(
         &line.text,
         &[
@@ -267,10 +270,25 @@ fn conversation_content(app: &App) -> (bool, Element<'_, Message>) {
     // (see `app::view`), as in the Slint build.
     let chat = crate::theme_transition::chat(app, chat.into());
     let header = app.ctx().header;
-    let box_name = if header.direct {
-        header.name.clone()
+    // The frame's title is only built when the theme actually boxes the
+    // chat pane; the stock theme would otherwise format and drop it.
+    let chat_boxed = app
+        .themes
+        .chrome(&app.theme.id)
+        .and_then(|chrome| chrome.box_frame.as_ref())
+        .is_some_and(|frame| {
+            frame
+                .panes
+                .contains(&dislarp_core::themes::chrome::Pane::Chat)
+        });
+    let box_name = if chat_boxed {
+        if header.direct {
+            header.name.clone()
+        } else {
+            format!("#{}", header.name)
+        }
     } else {
-        format!("#{}", header.name)
+        String::new()
     };
     let chat = crate::theme_chrome::boxed(
         chat,
@@ -433,14 +451,15 @@ fn chat_surface<'a>(
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into();
+        // The incoming reveal from the chat ground is the transition: the
+        // outgoing conversation is not drawn a second time. Its slot stays
+        // (so the keyed reveal keeps its state) with a timer that only
+        // asks for the snapshot to be released when the exit would end.
         let outgoing = app
             .theme_transition
             .outgoing_chat()
             .filter(|_| spec.exit_duration > std::time::Duration::ZERO)
-            .map(|snapshot| {
-                let ghost = ghost_chat(app, snapshot);
-                crate::theme_transition::leave(snapshot, spec, ghost)
-            })
+            .map(|snapshot| crate::theme_transition::retire(snapshot.token, spec.exit_duration))
             .unwrap_or_else(empty);
         return iced::widget::stack![empty(), layer, outgoing]
             .width(Length::Fill)
@@ -655,5 +674,43 @@ mod tests {
         let mut ui =
             iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, view);
         assert!(ui.find("general").is_ok());
+    }
+
+    #[test]
+    fn a_room_switch_draws_only_the_incoming_conversation() {
+        let _guard = crate::tests::APP_START_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.local");
+        std::fs::create_dir_all(&local).expect(".local");
+        let folder = tempfile::tempdir_in(local).expect("test folder");
+        let mut app = crate::tests::start_unguarded(&folder, true);
+        dislarp_core::better_animations::set(dislarp_core::better_animations::Settings::default());
+        dislarp_core::better_animations::set_enabled(true);
+        let _on = AnimationsOn;
+
+        // The old chat is shown once so its identity is recorded.
+        let _ = app.view();
+        assert_eq!(app.selected.as_deref(), Some("general"));
+        app.client.app.state.selected = Some("games".into());
+        app.client.app.state.list_changes += 1;
+        let _ = app.sync();
+        assert!(
+            app.theme_transition.outgoing_chat().is_some(),
+            "the outgoing snapshot is still bookkept for cleanup"
+        );
+
+        let view = conversation(&app);
+        let mut ui =
+            iced_test::Simulator::with_size(iced::Settings::default(), app.shell.frame, view);
+        assert!(ui.find("games").is_ok(), "the incoming header is drawn");
+        assert!(
+            ui.find("general").is_err(),
+            "the outgoing header is not drawn as a ghost"
+        );
+        assert!(
+            ui.find("Anyone around tonight?").is_ok(),
+            "the incoming timeline is drawn once from the reveal"
+        );
     }
 }

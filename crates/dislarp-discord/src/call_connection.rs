@@ -98,6 +98,9 @@ const SHORT_LOGGED: u32 = 250;
 pub(crate) struct Sending {
     pub buffer: Arc<Mutex<VecDeque<f32>>>,
     pub playing: Arc<AtomicBool>,
+    /// Whether the microphone hears speech, which Discord's speaking
+    /// indicator follows even while a raw microphone sends all the time.
+    pub speaking: Arc<AtomicBool>,
     /// Samples dropped from the buffer as too old, counted by its writer.
     pub dropped: Arc<AtomicU64>,
 }
@@ -836,7 +839,7 @@ impl Media {
         connection: &mut Connection,
         sending: &Mutex<Option<Sending>>,
     ) -> Result<()> {
-        let taken = {
+        let (taken, loud) = {
             let sending = lock(sending);
             match sending.as_ref() {
                 Some(sending) if sending.playing.load(Ordering::Relaxed) => {
@@ -846,9 +849,12 @@ impl Media {
                     // samples of each channel, as a frame does.
                     let waiting = buffer.len() / usize::from(crate::voice::CHANNELS);
                     self.diagnostics.microphone(waiting, dropped);
-                    Some(take_frame(&mut buffer, &mut self.pcm))
+                    (
+                        Some(take_frame(&mut buffer, &mut self.pcm)),
+                        sending.speaking.load(Ordering::Relaxed),
+                    )
                 }
-                _ => None,
+                _ => (None, false),
             }
         };
         if taken == Some(false) {
@@ -863,7 +869,8 @@ impl Media {
             return Ok(());
         }
         let playing = taken == Some(true);
-        let marker = playing && !self.speaking;
+        let speaking = playing && loud;
+        let marker = speaking && !self.speaking;
         if marker {
             send_json(
                 &mut connection.ws,
@@ -896,9 +903,11 @@ impl Media {
                 )
                 .await?;
             }
+        }
+        if speaking {
             self.silent = SILENT_FRAMES;
         } else if self.silent > 0 {
-            if let Some(payload) = connection.dave.encrypt_opus(&SILENCE) {
+            if !playing && let Some(payload) = connection.dave.encrypt_opus(&SILENCE) {
                 Self::transmit(
                     &mut self.sequence,
                     self.timestamp,

@@ -38,9 +38,6 @@ pub mod flick;
 pub use bar::Scroller;
 use flick::{Flick, Room, Rooms, ScrollKind};
 
-/// The beat between the frames of a list's motion: 60 a second.
-const FRAME_BEAT: std::time::Duration = std::time::Duration::from_millis(1000 / 60);
-
 thread_local! {
     /// Set by a `Claim` as a wheel event goes through what a scrollable
     /// holds untaken, for the `Smooth` round the scrollable to take.
@@ -448,10 +445,12 @@ impl<M> Hooks<M> for Smooth<M> {
                         by
                     });
                     if state.flick.moving() {
-                        // On the next frame, at most once per 60 Hz beat, so
-                        // a backend that redraws at once can't spin and starve
-                        // input while a notch settles.
-                        shell.request_redraw_at(*now + FRAME_BEAT);
+                        // Ask for the next redraw now. On Wayland winit only
+                        // dispatches it on the compositor's frame callback, so
+                        // every frame of a wheel glide lands on a refresh
+                        // instead of missing one whenever the fixed beat slips
+                        // past it.
+                        shell.request_redraw();
                     }
                 }
                 if self.bar.is_some() || self.on_vertical_viewport.is_some() {

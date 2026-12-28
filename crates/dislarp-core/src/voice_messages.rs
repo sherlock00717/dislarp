@@ -312,10 +312,10 @@ pub fn prepare_upload(path: &std::path::Path) -> Result<Prepared, String> {
             }
         }
     } else if is_ogg && contains(&data, b"OpusHead") {
-        (data.clone(), None)
+        (data, None)
     } else {
         let mime = mime_of(&name);
-        (data.clone(), Some(unsupported_warning(mime)))
+        (data, Some(unsupported_warning(mime)))
     };
     let (channel, duration_ms, duration_secs) =
         decode_sound(&ogg).ok_or_else(|| "Failed to parse selected audio file.".to_string())?;

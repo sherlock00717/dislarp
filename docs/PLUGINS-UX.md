@@ -185,6 +185,9 @@ Severity: **H** = blocks a first-time user or loses data; **M** = confusing; **L
 - **Shipped this wave** (was "Planned"/reference only). Rail tile, right-click 5-item menu,
   Mentions Clear button, blacklist input, scope switches, batch flags and confirm overlay exist;
   core `select`/`left_click`/blacklist/`clear_start`/schedule/mention-id tests pass.
+- **Fixed in 3.1.007 prebuild hotfix** — the audit findings below no longer hold: the rail
+  confirm handles the left-click batch, labels match the settings, and the tile dims to
+  "Nothing unread" when there is nothing to read. The notes remain as the audit snapshot.
 - **M** Rail confirm is broken when `confirmClear=true` (EVAL-D: `Event::ReadAllConfirm` sees
   `pending=None` and does nothing), and `Application` has no `delete_recent_mention` handler, so
   DELETE end-to-end is unverified. Both are iced/application-side; outside this audit's scope.

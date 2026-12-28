@@ -215,11 +215,10 @@ impl App {
                 .background_video
                 .as_ref()
                 .is_some_and(|bg| bg.is_usable() && bg.source == *source)
+            && let Some(settings) = self.win.settings.get_mut()
         {
-            if let Some(settings) = self.win.settings.get_mut() {
-                settings.background_video_error =
-                    Some(format!("Could not decode {source} as a video."));
-            }
+            settings.background_video_error =
+                Some(format!("Could not decode {source} as a video."));
         }
         if let Event::Theme(crate::settings::appearance::Event::BackgroundImagePrepared {
             picture: None,
@@ -232,10 +231,9 @@ impl App {
                 .background_image
                 .as_ref()
                 .is_some_and(|bg| bg.is_usable() && bg.source == *source)
+            && let Some(settings) = self.win.settings.get_mut()
         {
-            if let Some(settings) = self.win.settings.get_mut() {
-                settings.background_error = Some(format!("Could not decode {source} as an image."));
-            }
+            settings.background_error = Some(format!("Could not decode {source} as an image."));
         }
         let mut cx = cx!(self);
         let Some(settings) = self.win.settings.get_mut() else {

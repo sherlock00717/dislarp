@@ -787,50 +787,15 @@ impl<'a> View<'a> {
     }
 }
 
-/// A sidebar row's animation-relevant marks, hashed so BetterAnimations
-/// rebuilds the row when its selection, unread state, mentions, people in
-/// voice or folded heading changes.
+/// A sidebar row's animation identity: the kind of row only. Selection,
+/// unread, mentions, voice people, folded headings and opened Browse are
+/// deliberately left out so state churn updates rows in place instead of
+/// replaying reveal or stagger. Rows genuinely entering a new channel list
+/// (a server switch) already carry new ids in `row.key()` and stagger in
+/// once.
 fn sidebar_anim_state(row: &SideRow) -> u64 {
     use std::hash::Hash;
-    crate::rail::anim::state_of(|hasher| match row {
-        SideRow::Room(room) => {
-            room.selected.hash(hasher);
-            room.unread.hash(hasher);
-            room.badge.hash(hasher);
-            room.mentions.hash(hasher);
-            room.posts.hash(hasher);
-            room.voice.hash(hasher);
-            room.call.hash(hasher);
-            room.pinned.hash(hasher);
-            room.typing.hash(hasher);
-            room.thread.hash(hasher);
-            room.people.len().hash(hasher);
-            room.people
-                .first()
-                .map(|person| person.id.as_str())
-                .hash(hasher);
-        }
-        SideRow::Heading {
-            fold,
-            collapsed,
-            name,
-        } => {
-            fold.hash(hasher);
-            collapsed.hash(hasher);
-            name.hash(hasher);
-        }
-        SideRow::Screens {
-            friends,
-            requests,
-            badge,
-        } => {
-            friends.hash(hasher);
-            requests.hash(hasher);
-            badge.hash(hasher);
-        }
-        SideRow::Browse { open } => open.hash(hasher),
-        _ => 0u8.hash(hasher),
-    })
+    crate::rail::anim::state_of(|hasher| std::mem::discriminant(row).hash(hasher))
 }
 
 /// The sidebar's top-left corner: the theme's radius, or square while the
@@ -847,9 +812,10 @@ pub fn corner(theme: &crate::theme::Theme) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{looks::Status, pictures::Icon};
 
     #[test]
-    fn a_folded_heading_changes_key_and_plugin_off_keeps_the_stock_key() {
+    fn selection_unread_and_folded_state_keep_the_stock_key_and_identity() {
         let heading = |collapsed| SideRow::Heading {
             name: "Text".into(),
             fold: "cat".into(),
@@ -857,17 +823,96 @@ mod tests {
         };
         let open = heading(false);
         let closed = heading(true);
-        assert_ne!(sidebar_anim_state(&open), sidebar_anim_state(&closed));
+        assert_eq!(
+            sidebar_anim_state(&open),
+            sidebar_anim_state(&closed),
+            "folding a category updates the heading in place"
+        );
+
+        let room = |selected, unread, badge: &str| {
+            SideRow::Room(Box::new(Room {
+                id: "c1".into(),
+                name: "general".into(),
+                icon: Icon::Hash,
+                selected,
+                unread,
+                badge: badge.into(),
+                mentions: if unread { 1 } else { 0 },
+                posts: String::new(),
+                muted: false,
+                locked: false,
+                voice: false,
+                voice_limit: None,
+                direct: false,
+                avatar: None,
+                group_icon: None,
+                presence: None,
+                status: Status::default(),
+                decoration: None,
+                nameplate: None,
+                style: None,
+                tag: None,
+                official: false,
+                wave: None,
+                voice_spot: None,
+                call: false,
+                pinned: false,
+                typing: false,
+                thread: false,
+                thread_continues: false,
+                has_threads: false,
+                people: Vec::new(),
+                started: None,
+                chat: false,
+                close: None,
+            }))
+        };
+        let base = room(false, false, "");
+        let selected = room(true, false, "");
+        let unread = room(false, true, "1");
+        assert_eq!(sidebar_anim_state(&base), sidebar_anim_state(&selected));
+        assert_eq!(sidebar_anim_state(&base), sidebar_anim_state(&unread));
+        assert_eq!(
+            sidebar_anim_state(&SideRow::Browse { open: false }),
+            sidebar_anim_state(&SideRow::Browse { open: true }),
+            "opening Browse does not replay arrival"
+        );
+        assert_eq!(
+            sidebar_anim_state(&SideRow::Screens {
+                friends: false,
+                requests: false,
+                badge: String::new(),
+            }),
+            sidebar_anim_state(&SideRow::Screens {
+                friends: true,
+                requests: true,
+                badge: "2".into(),
+            }),
+            "selection and badge churn on the DM screens stay in place"
+        );
+
         let on = crate::rail::anim::Animator::for_settings(
             dislarp_core::better_animations::Settings::default(),
         );
+        let base_key = key(&base.key());
+        assert_eq!(
+            on.key(base_key, sidebar_anim_state(&base)),
+            on.key(key(&selected.key()), sidebar_anim_state(&selected)),
+            "selection churn keeps the same animation key"
+        );
+        assert_eq!(
+            on.key(base_key, sidebar_anim_state(&base)),
+            on.key(key(&unread.key()), sidebar_anim_state(&unread)),
+            "unread churn keeps the same animation key"
+        );
         assert_ne!(
-            on.key(crate::app::key(&open.key()), sidebar_anim_state(&open)),
-            on.key(crate::app::key(&closed.key()), sidebar_anim_state(&closed))
+            on.key(base_key, sidebar_anim_state(&base)),
+            on.key(key("c2"), sidebar_anim_state(&base)),
+            "a new channel list row gets a new key"
         );
         let off = crate::rail::anim::Animator::disabled();
         assert_eq!(
-            off.key(crate::app::key(&open.key()), sidebar_anim_state(&open)),
+            off.key(key(&open.key()), sidebar_anim_state(&open)),
             crate::app::key(&open.key())
         );
     }

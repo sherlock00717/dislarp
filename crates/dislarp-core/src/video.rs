@@ -489,7 +489,7 @@ fn decode_with(
             .max_frames
             .saturating_sub(delays.len().saturating_add(1));
         let count = usize::try_from(remaining).unwrap_or(room).min(room);
-        delays.extend(std::iter::repeat(step).take(count));
+        delays.extend(std::iter::repeat_n(step, count));
         final_delay = step;
     }
     if delays.len() >= bounds.max_frames {

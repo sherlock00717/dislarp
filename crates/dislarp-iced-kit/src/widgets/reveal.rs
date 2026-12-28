@@ -92,9 +92,10 @@ pub enum EasingStyle {
 
 /// A pure easing curve, matching BetterAnimations' shapes so the app can
 /// map its resolved easing one to one without this crate depending on it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Easing {
     Linear,
+    #[default]
     Ease,
     Back {
         overshoot: f32,
@@ -110,12 +111,6 @@ pub enum Easing {
         mode: BezierMode,
         style: EasingStyle,
     },
-}
-
-impl Default for Easing {
-    fn default() -> Self {
-        Self::Ease
-    }
 }
 
 impl Easing {

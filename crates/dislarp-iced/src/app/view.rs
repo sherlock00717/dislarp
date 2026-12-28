@@ -59,15 +59,17 @@ impl App {
         // The window's own background is the theme's chat (`window_style`).
         // The rail and the sidebar on the rail's ground, the account's card
         // across the foot of both.
+        let package_layout = self.themes.package_layout(&self.theme.id);
+        let chrome = self.themes.chrome(&self.theme.id);
+        let gap = self.themes.glass_gap(&self.theme.id);
         let rail = self.theme.rail;
+        let dock = crate::call::dock::view(self.ctx());
+        let has_dock = dock.is_some();
         let mut foot = column![];
-        if let Some(dock) = crate::call::dock::view(self.ctx()) {
+        if let Some(dock) = dock {
             foot = foot.push(dock);
         }
-        let rail_side = self
-            .themes
-            .package_layout(&self.theme.id)
-            .and_then(|layout| layout.rail);
+        let rail_side = package_layout.and_then(|layout| layout.rail);
         let rail_hidden = matches!(
             rail_side,
             Some(
@@ -76,13 +78,11 @@ impl App {
                     | dislarp_core::themes::layout::RailSide::Tree
             )
         );
-        let navigation_right =
-            crate::conversation::navigation_right(self.themes.package_layout(&self.theme.id));
+        let navigation_right = crate::conversation::navigation_right(package_layout);
         // A theme whose glass has a gap floats its panes apart over the
         // window's art, as the Slint build does: the navigation and the
         // conversation `gap` from each other and the window's edge, and a
         // glass account card floating `gap` inside the navigation's foot.
-        let gap = self.themes.glass_gap(&self.theme.id);
         let paned = gap > 0.0;
         let glass_account = paned
             && self
@@ -92,7 +92,6 @@ impl App {
                     dislarp_core::themes::package::art::ArtSurface::Account,
                 )
                 .is_some();
-        let has_dock = crate::call::dock::view(self.ctx()).is_some();
         // Room at the foot of the rail and the sidebar for the floating card.
         let foot_room = if glass_account && !has_dock {
             crate::account::HEIGHT + gap * 2.0
@@ -117,10 +116,7 @@ impl App {
                 1.0,
                 self.theme.outline,
             );
-            let rail = container(rail).width(crate::rail::resolved_width(
-                self.themes.package_layout(&self.theme.id),
-                self.themes.chrome(&self.theme.id),
-            ));
+            let rail = container(rail).width(crate::rail::resolved_width(package_layout, chrome));
             if self.theme.clear > 0.0 && !paned {
                 let ground = self.theme.rail;
                 rail.height(Length::Fill)
@@ -165,7 +161,7 @@ impl App {
         );
         // Under a theme, Discord's outline round the sidebar's top and left,
         // as the Slint client draws it (in the theme's outline and weight).
-        let sidebar_content = match self.themes.package_layout(&self.theme.id) {
+        let sidebar_content = match package_layout {
             // The sidebar's own top corner is 12 px round, as Slint's.
             Some(layout) => crate::theme_art::top_left_edges(
                 sidebar_content,
@@ -264,12 +260,9 @@ impl App {
         let navigation_width = crate::conversation::themed_navigation(
             &self.layout,
             &self.theme,
-            self.themes.package_layout(&self.theme.id),
-            self.themes.chrome(&self.theme.id),
-        ) - crate::conversation::right_rail(
-            self.themes.package_layout(&self.theme.id),
-            self.themes.chrome(&self.theme.id),
-        );
+            package_layout,
+            chrome,
+        ) - crate::conversation::right_rail(package_layout, chrome);
         // A floating navigation pane's ground rounds the pane's corners, and
         // without the rail in it (on the right, hidden, on top or in the
         // tree), it's the sidebar's: the account card under the list then
@@ -388,36 +381,33 @@ impl App {
                 .into(),
             _ => main,
         };
-        let base: Element<'_, Message> = if rail_side
-            == Some(dislarp_core::themes::layout::RailSide::Top)
-        {
-            let top = crate::theme_art::surface(
-                crate::rail::top_view(&self.rail, self.ctx()),
-                self.ctx(),
-                dislarp_core::themes::package::art::ArtSurface::Rail,
-            );
-            let top = crate::theme_art::outlined(
-                top,
-                self.ctx(),
-                dislarp_core::themes::layout::BorderPlace::Panes,
-                "rail",
-                0.0,
-                1.0,
-                self.theme.outline,
-            );
-            let top = container(top)
-                .width(Length::Fill)
-                .height(crate::rail::themed_top_height(
-                    self.themes.package_layout(&self.theme.id),
-                ));
-            column![top, main]
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-        } else {
-            main
-        };
-        let base: Element<'_, Message> = match theme_topbar(self) {
+        let base: Element<'_, Message> =
+            if rail_side == Some(dislarp_core::themes::layout::RailSide::Top) {
+                let top = crate::theme_art::surface(
+                    crate::rail::top_view(&self.rail, self.ctx()),
+                    self.ctx(),
+                    dislarp_core::themes::package::art::ArtSurface::Rail,
+                );
+                let top = crate::theme_art::outlined(
+                    top,
+                    self.ctx(),
+                    dislarp_core::themes::layout::BorderPlace::Panes,
+                    "rail",
+                    0.0,
+                    1.0,
+                    self.theme.outline,
+                );
+                let top = container(top)
+                    .width(Length::Fill)
+                    .height(crate::rail::themed_top_height(package_layout));
+                column![top, main]
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            } else {
+                main
+            };
+        let base: Element<'_, Message> = match theme_topbar(self, chrome) {
             Some(bar) => column![bar, base]
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -637,6 +627,16 @@ impl App {
         {
             layers = layers
                 .push(outside(Message::Menu(crate::menus::Event::Close), false))
+                .push(menu);
+        }
+        // The rail's read-all menu hangs over the window beside the rail:
+        // the rail's own column is too narrow to hold it.
+        if let Some(menu) = crate::rail::read_all_layer(&self.rail, self.ctx()) {
+            layers = layers
+                .push(outside(
+                    Message::Rail(crate::rail::Event::ReadAllClose),
+                    false,
+                ))
                 .push(menu);
         }
         if let Some(window) = crate::reactions::view(&self.reactions, self.ctx()) {
@@ -1110,10 +1110,13 @@ fn navigation_ground(
 /// A package's tiling-window-manager-style bar. It uses the existing rail
 /// navigation messages, so its numbered workspaces are fully usable even
 /// when the rest of Wired's layout remains stock.
-fn theme_topbar(app: &App) -> Option<Element<'_, Message>> {
+fn theme_topbar<'a>(
+    app: &'a App,
+    chrome: Option<&'a dislarp_core::themes::chrome::Chrome>,
+) -> Option<Element<'a, Message>> {
     use dislarp_core::{application::Navigation, themes::chrome};
 
-    let chrome = app.themes.chrome(&app.theme.id)?;
+    let chrome = chrome?;
     let bar = chrome.topbar.as_ref()?;
     let state = app.client.state();
     let current_server = match &state.navigation {

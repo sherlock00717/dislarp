@@ -5056,7 +5056,7 @@ impl Application {
             Event::Unreads { room, result } => self.unreads_came(room, result),
             Event::RecentMentions { query, result } => self.recent_mentions_came(query, result),
             Event::RecentMentionDeleted { message_id, result } => {
-                self.recent_mention_deleted(message_id, result)
+                self.recent_mention_deleted(message_id, result);
             }
             Event::GifCategories(result) => self.gif_categories_came(result),
             Event::Gifs { query, result } => self.gifs_came(query, result),

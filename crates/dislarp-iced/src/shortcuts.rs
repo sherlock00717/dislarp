@@ -46,13 +46,13 @@ pub enum Shortcut {
 #[serde(deny_unknown_fields)]
 pub struct Keymap {
     pub bindings: Vec<Binding>,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "old layout metadata kept parsed")]
     pub help: (String, String),
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "old layout metadata kept parsed")]
     pub groups: Vec<Group>,
 }
 
-#[allow(dead_code)]
+#[allow(dead_code, reason = "old layout metadata kept parsed")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Group {

@@ -8,11 +8,7 @@ const PICKER_CODE: &str = crate::settings::appearance::COLOUR_CODE;
 /// Encodes the two hex fields as 3y3, or says why they can't be copied.
 /// Blank and invalid text is refused instead of silently becoming black.
 pub(super) fn encode_fields(primary: &str, accent: &str) -> Result<String, &'static str> {
-    let parse = |text: &str| {
-        dislarp_core::application::parse_colour(text)
-            .ok()
-            .flatten()
-    };
+    let parse = |text: &str| dislarp_core::application::parse_colour(text).ok().flatten();
     let (Some(top), Some(bottom)) = (parse(primary), parse(accent)) else {
         return Err("Enter a valid hex color for Primary and Accent before copying 3y3.");
     };
@@ -94,8 +90,7 @@ impl<'a> Page<'a> {
 
         // Upstream renders Discord's profile modal as a live preview; show
         // the same gradient from the chosen primary to accent colour.
-        let mut linear =
-            iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2));
+        let mut linear = iced::gradient::Linear::new(iced::Radians(std::f32::consts::FRAC_PI_2));
         linear = linear
             .add_stop(0.0, crate::style::hex(primary))
             .add_stop(1.0, crate::style::hex(accent));
@@ -106,7 +101,7 @@ impl<'a> Page<'a> {
                 .width(Length::Fill)
                 .height(72)
                 .style(move |_| iced::widget::container::Style {
-                    background: Some(gradient.clone()),
+                    background: Some(gradient),
                     border: iced::Border::default().rounded(8.0),
                     ..Default::default()
                 })
@@ -118,6 +113,10 @@ impl<'a> Page<'a> {
 
 /// One Fake Profile Themes color row with its swatch opening the ColourPad
 /// card that writes the chosen color back to that field.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one colour row's fields and state"
+)]
 fn colour_picker_row<'a>(
     theme: &'a crate::theme::Theme,
     name: &'a str,

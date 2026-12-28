@@ -232,6 +232,48 @@ fn decibels(samples: &[i16]) -> f32 {
 /// than the sensitivity, in RMS dBFS after processing, or on any block this
 /// many dB louder still, once [`OPEN_AFTER`] such blocks come in a row.
 const NOT_SPEECH: f32 = 18.0;
+
+/// How many 20 ms raw microphone pairs speech keeps the speaking light lit:
+/// 400 ms, as long as the processed gate holds.
+const RAW_HOLD: u32 = GATE_HOLD / 2;
+/// How far a raw microphone pair must rise above its room's noise floor, in
+/// dB, before it counts as speech for the speaking light.
+const RAW_RISE: f32 = 10.0;
+/// How fast that noise floor may climb, in dB a second, so a room that gets
+/// louder is learned without speech holding it up.
+const RAW_CLIMB: f32 = 1.0;
+
+/// Tells speech from the room on the raw microphone, whose audio Discord
+/// gets all the time and so can't say speaking from what the gate sends.
+#[derive(Default)]
+struct RawTalk {
+    /// The quietest level heard lately, in RMS dBFS.
+    floor: Option<f32>,
+    hold: u32,
+}
+
+impl RawTalk {
+    /// Takes the level of the next 20 ms pair and says whether it's speech or
+    /// held from speech just before.
+    fn hear(&mut self, level: f32) -> bool {
+        if !level.is_finite() {
+            self.hold = self.hold.saturating_sub(1);
+            return self.hold > 0;
+        }
+        let floor = match self.floor {
+            Some(floor) if level < floor => level,
+            Some(floor) => (floor + RAW_CLIMB * 0.02).min(level),
+            None => level,
+        };
+        self.floor = Some(floor);
+        if level > floor + RAW_RISE {
+            self.hold = RAW_HOLD;
+        } else {
+            self.hold = self.hold.saturating_sub(1);
+        }
+        self.hold > 0
+    }
+}
 /// What's left of a click comes out of DeepFilterNet louder than the
 /// sensitivity, over two blocks since its frames overlap, and its speech
 /// estimate takes it for speech: one such block opened the gate on 7 of 33
@@ -1006,9 +1048,10 @@ fn measure_raw(
     Ok(())
 }
 
-/// Opens the microphone on `thread` and sends its processed audio while
-/// someone talks: the track plays while the gate is open and pauses
-/// otherwise, so Discord shows speaking only during speech.
+/// Opens the microphone on `thread` and sends its audio: with processing the
+/// track plays while the gate is open and pauses otherwise, so Discord shows
+/// speaking only during speech; a raw microphone sends all the time, and its
+/// speaking follows `RawTalk` instead.
 pub fn capture(
     thread: &MicrophoneThread,
     microphone: Option<&str>,
@@ -1066,6 +1109,7 @@ impl CaptureRequest {
         let mut pace = Pace::default();
         let mut lightly = false;
         let mut raw = Raw::default();
+        let mut raw_talk = RawTalk::default();
         let mut raw_pair = Vec::new();
         // The channels last asked for, opened or not, so a microphone that
         // won't open in stereo isn't asked again every block.
@@ -1091,7 +1135,7 @@ impl CaptureRequest {
             }
             let gain = modules.boost();
             // Processing hears one channel; a stereo microphone goes raw.
-            let open = if modules.processed() && channels == 1 {
+            let (open, voice) = if modules.processed() && channels == 1 {
                 if !processed {
                     // Back from raw, the gate starts as when the microphone
                     // opens: what it kept from before going raw, maybe
@@ -1124,7 +1168,7 @@ impl CaptureRequest {
                 let [(first_read, first), (second_read, second)] = times;
                 pace.note(first_read, second - first - second_read);
                 lightly = pace.note(second_read, second.elapsed());
-                open
+                (open, open)
             } else {
                 processed = false;
                 raw_pair.resize(PAIR * BLOCK * usize::from(channels), 0);
@@ -1136,29 +1180,37 @@ impl CaptureRequest {
                 while let Ok(played) = reverse.try_recv() {
                     recycle(played);
                 }
-                let sent = raw.take(&raw_pair, false);
-                let open = sent.is_some();
-                if open && !sending {
-                    self.out.clear();
-                }
-                match sent {
-                    Some(samples) if channels == 2 => self.out.push_stereo(samples),
-                    Some(samples) => self.out.push(samples),
-                    None => {}
-                }
-                open
+                let open = {
+                    let sent = raw.take(&raw_pair, false);
+                    let open = sent.is_some();
+                    if open && !sending {
+                        self.out.clear();
+                    }
+                    match sent {
+                        Some(samples) if channels == 2 => self.out.push_stereo(samples),
+                        Some(samples) => self.out.push(samples),
+                        None => {}
+                    }
+                    open
+                };
+                let voice = raw_talk.hear(raw.level) && open;
+                (open, voice)
             };
             if open != sending {
                 sending = open;
-                self.talking.store(open, Ordering::Relaxed);
                 let _ = if open {
                     self.track.play()
                 } else {
                     self.track.pause()
                 };
             }
+            if voice != self.talking.load(Ordering::Relaxed) {
+                self.talking.store(voice, Ordering::Relaxed);
+            }
+            self.track.speaking(voice);
         }
         self.talking.store(false, Ordering::Relaxed);
+        self.track.speaking(false);
         let _ = self.track.pause();
         Some(processing.denoiser)
     }
@@ -1399,6 +1451,34 @@ mod tests {
         assert!(raw.pair(&pair, false, 1.0).is_none());
         let loud = raw.pair(&[16_384, -32_768], true, 4.0).unwrap();
         assert_eq!(loud, [1.0, -1.0]);
+    }
+
+    #[test]
+    fn the_raw_speaking_light_follows_speech_not_the_room() {
+        let mut talk = RawTalk {
+            floor: Some(-50.0),
+            hold: 0,
+        };
+        // A room's own noise doesn't light it; speech over that does.
+        assert!(!talk.hear(-45.0));
+        assert!(talk.hear(-35.0));
+        // It holds for the gate's 400 ms after the last speech, then goes out.
+        for index in 1..RAW_HOLD {
+            assert!(talk.hear(-50.0), "held for {index}");
+        }
+        assert!(!talk.hear(-50.0));
+        // A room that gets louder for longer is learned, so its noise alone
+        // stops lighting it: a 12 dB rise takes about twelve seconds.
+        let mut room = RawTalk {
+            floor: Some(-50.0),
+            hold: 0,
+        };
+        let mut lit = 0;
+        for _ in 0..800 {
+            lit += usize::from(room.hear(-38.0));
+        }
+        assert!(lit > 0, "it was speech at first");
+        assert!(!room.hear(-38.0), "the louder room is the floor now");
     }
 
     #[test]

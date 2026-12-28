@@ -232,12 +232,14 @@ impl Call {
     /// Sends this input's audio from now on, replacing any before it.
     pub fn play(&mut self, input: Input) -> Track {
         let playing = Arc::new(AtomicBool::new(true));
+        let speaking = Arc::new(AtomicBool::new(true));
         *lock(&self.sending) = Some(Sending {
             buffer: input.buffer,
             playing: playing.clone(),
+            speaking: speaking.clone(),
             dropped: input.dropped,
         });
-        Track(playing)
+        Track { playing, speaking }
     }
 
     /// Films from now on: the camera's frames, `width` by `height` at
@@ -312,17 +314,26 @@ fn id(value: &str) -> Result<u64> {
 /// Stopping sends five silent frames and says this account stopped
 /// speaking, as Discord's clients do.
 #[derive(Clone)]
-pub struct Track(Arc<AtomicBool>);
+pub struct Track {
+    playing: Arc<AtomicBool>,
+    speaking: Arc<AtomicBool>,
+}
 
 impl Track {
     pub fn play(&self) -> Result<()> {
-        self.0.store(true, Ordering::Relaxed);
+        self.playing.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     pub fn pause(&self) -> Result<()> {
-        self.0.store(false, Ordering::Relaxed);
+        self.playing.store(false, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Says whether the microphone hears speech. A raw microphone sends all
+    /// the time, so Discord's speaking indicator follows this instead.
+    pub fn speaking(&self, speaking: bool) {
+        self.speaking.store(speaking, Ordering::Relaxed);
     }
 }
 

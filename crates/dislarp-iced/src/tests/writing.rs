@@ -83,7 +83,7 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     assert!(crate::composer::composer_look(app.ctx()).voice);
     let notice_before = app.client.state().notice.clone();
-    // Starting shows the recording bubble with Cancel and Send.
+    // Starting shows the flat recording row with Cancel and Send.
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
     assert!(app.composer.recorder.is_some());
@@ -92,7 +92,7 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     assert!(shows(&app, "Send"));
     // Cancel stops it without sending or showing an error.
     interact(&mut app, |ui| {
-        ui.click("Cancel").expect("the recording bubble's Cancel");
+        ui.click("Cancel").expect("the recording row's Cancel");
     });
     assert!(app.composer.recorder.is_none());
     assert!(app.composer.capture.is_none());
@@ -103,21 +103,21 @@ fn voice_message_button_records_cancels_and_sends_in_the_composer() {
     let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     interact(&mut app, |ui| {
-        ui.click("Send").expect("the recording bubble's Send");
+        ui.click("Send").expect("the recording row's Send");
     });
     assert!(app.composer.recorder.is_none());
     assert_eq!(
         app.client.state().notice.as_deref(),
         Some("Record at least 0.1 seconds of audio first.")
     );
-    // Sending after a real capture shows the waveform preview first with
+    // Sending after a real capture shows the flat preview row first with
     // Send and Cancel; only pressing Send there reaches the backend.
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
     std::thread::sleep(std::time::Duration::from_millis(150));
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     interact(&mut app, |ui| {
-        ui.click("Send").expect("the recording bubble's Send");
+        ui.click("Send").expect("the recording row's Send");
     });
     assert!(app.composer.recorder.is_none());
     assert!(app.composer.capture.is_none());
@@ -201,12 +201,12 @@ fn voice_message_reply_is_wired_and_preview_cancel_sends_nothing() {
     };
     assert_eq!(threaded, target);
     app.client.sent.clear();
-    // Send on the recording bubble reaches the preview, not the backend.
+    // Send on the recording row reaches the preview, not the backend.
     let _ = app.update(Message::Write(crate::composer::Event::RecordVoice));
     std::thread::sleep(std::time::Duration::from_millis(150));
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     interact(&mut app, |ui| {
-        ui.click("Send").expect("the recording bubble's Send");
+        ui.click("Send").expect("the recording row's Send");
     });
     assert!(app.composer.preview.is_some(), "preview comes first");
     interact(&mut app, |ui| {
@@ -225,7 +225,7 @@ fn voice_message_reply_is_wired_and_preview_cancel_sends_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(150));
     crate::plugins::voice_messages_from_plugins(&app.plugins);
     interact(&mut app, |ui| {
-        ui.click("Send").expect("the recording bubble's Send");
+        ui.click("Send").expect("the recording row's Send");
     });
     assert!(app.composer.preview.is_some());
     interact(&mut app, |ui| {

@@ -706,7 +706,13 @@ mod tests {
         let sharpened = Artwork::Default.window(48).unwrap();
         assert_eq!((sharpened.width, sharpened.height), (48, 48));
         let alpha = |image: &Rgba| -> Vec<u8> {
-            image.pixels.chunks_exact(4).map(|pixel| pixel[3]).collect()
+            image
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|pixel| pixel[3])
+                .collect()
         };
         assert_eq!(
             alpha(&sharpened),
