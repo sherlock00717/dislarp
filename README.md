@@ -5,7 +5,7 @@
 <h1 align="center">Dislarp</h1>
 
 <p align="center">
-  <a href="https://github.com/sherlock00717/dislarp/releases/latest"><img src="https://img.shields.io/github/v/release/sherlock00717/dislarp?label=beta&color=f0b232" alt="The latest release, a beta"></a>
+  <a href="https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre"><img src="https://img.shields.io/github/v/release/sherlock00717/dislarp?label=beta&color=f0b232&include_prereleases" alt="The latest release, a beta"></a>
   <a href="#get-started"><img src="https://img.shields.io/badge/Windows%20%7C%20Linux-0078D4" alt="Windows and Linux"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/sherlock00717/dislarp?color=blue" alt="License: GPL 3.0"></a>
   <a href="https://discord.gg/9sBGzAZxe"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Join the Dislarp Discord server"></a>
@@ -274,19 +274,23 @@ Don't want to take my word for it? Fair, the code's all right here.
 
 ## Get started
 
+The current release is [Dislarp 3.1.007 prebuild hotfix](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre),
+for Windows x64 and Linux x86_64.
+
 ### Windows 10 and 11
 
-1. Download `Dislarp-…-windows-x64-setup.exe` from the
-   [latest release](https://github.com/sherlock00717/dislarp/releases/latest).
+1. Download
+   [`Dislarp-3.1.0-pre-windows-x64-setup.exe`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64-setup.exe).
 2. Run it. It installs just for you, with no administrator prompt. The
    installer isn't signed yet, so SmartScreen may get nervous: choose **More
    info**, then **Run anyway**.
 3. Dislarp shows a QR code. On your phone, open Discord, go to **Settings →
    Scan QR Code**, and point the camera at it.
 
-Rather skip the installer? The release has a portable ZIP too: extract it and
-double-click `dislarp.exe`. On an ARM64 PC, such as a Snapdragon laptop, take
-`Dislarp-…-windows-arm64.zip`: the installer is for x64 PCs only.
+Rather skip the installer? Take the
+[`Dislarp-3.1.0-pre-windows-x64.zip`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-windows-x64.zip)
+instead: extract it and double-click `dislarp.exe`. This release is x64 only;
+ARM64 builds are in the nightly builds below.
 
 Dislarp starts with Windows and waits in the tray, so messages and calls still
 reach you. Untick that in the installer, or turn it off later in **Settings →
@@ -295,21 +299,23 @@ Advanced**.
 ### Linux
 
 It runs great on both X11 and Wayland, screen sharing too (Hyprland here).
-Every release has these packages, on the
-[latest release](https://github.com/sherlock00717/dislarp/releases/latest):
+The current release has these x86_64 packages, on the
+[3.1.007 prebuild hotfix](https://github.com/sherlock00717/dislarp/releases/tag/v3.1.0-pre):
 
-- **AppImage**, `Dislarp-…-x86_64.AppImage`, or `Dislarp-…-aarch64.AppImage`
-  on ARM64, for any distro with glibc 2.39 or newer, like Ubuntu 24.04,
-  Fedora 40 or Debian 13. Make it executable (`chmod +x`, or "Allow
-  executing" in its properties) and run it. It adds itself to your app menu,
-  and uses your own graphics driver, Mesa or NVIDIA.
-- **Arch package**, `dislarp-…-x86_64.pkg.tar.zst`. Install it with
-  `sudo pacman -U` and the file or its link. Rather build it yourself? The
-  [PKGBUILD](packaging/arch/PKGBUILD) builds the release's tag from source.
-- **Debian/Ubuntu package**, `dislarp_…_amd64.deb`. Install it with
-  `sudo apt install ./dislarp_*.deb`.
-- **Fedora/openSUSE package**, `dislarp-….x86_64.rpm`. Install it with
-  `sudo dnf install ./dislarp-*.rpm`.
+- **AppImage**, [`Dislarp-3.1.0-pre-x86_64.AppImage`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/Dislarp-3.1.0-pre-x86_64.AppImage),
+  for any distro with glibc 2.39 or newer, like Ubuntu 24.04, Fedora 40 or
+  Debian 13. Make it executable (`chmod +x`, or "Allow executing" in its
+  properties) and run it. It adds itself to your app menu, and uses your own
+  graphics driver, Mesa or NVIDIA. ARM64 builds are in the nightly builds
+  below.
+- **Arch package**, [`dislarp-3.1.0pre-1-x86_64.pkg.tar.zst`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0pre-1-x86_64.pkg.tar.zst).
+  Install it with `sudo pacman -U` and the file or its link. Rather build it
+  yourself? The [PKGBUILD](packaging/arch/PKGBUILD) builds the release's tag
+  from source.
+- **Debian/Ubuntu package**, [`dislarp_3.1.0.pre_amd64.deb`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp_3.1.0.pre_amd64.deb).
+  Install it with `sudo apt install ./dislarp_*.deb`.
+- **Fedora/openSUSE package**, [`dislarp-3.1.0.pre-1.x86_64.rpm`](https://github.com/sherlock00717/dislarp/releases/download/v3.1.0-pre/dislarp-3.1.0.pre-1.x86_64.rpm).
+  Install it with `sudo dnf install ./dislarp-*.rpm`.
 
 Then link your account with the QR code, as on Windows.
 
@@ -348,9 +354,9 @@ test it on.
 
 <br>
 
-Want what's on `main` right now, without waiting for a release or building it
-yourself? Every now and then I put out a nightly build of the Discord-only app.
-They're on the [releases page](https://github.com/sherlock00717/dislarp/releases),
+Want what's in development right now, without waiting for a release or building
+it yourself? Every now and then I put out a nightly build of the Discord-only
+app. They're on the [releases page](https://github.com/sherlock00717/dislarp/releases),
 marked **Pre-release**, newest first, each with a list of what changed:
 
 - **Windows:** the installer, or the portable ZIP for x64 or ARM64. Extract
@@ -360,7 +366,9 @@ marked **Pre-release**, newest first, each with a list of what changed:
   Fedora/openSUSE `.rpm`. Install them with `sudo pacman -U`, `sudo apt
   install ./dislarp_*.deb` or `sudo dnf install ./dislarp-*.rpm`.
 
-They're untested between releases, so expect the odd rough edge.
+Not every build ships every architecture; the release page lists what is in
+that one. The 3.1.007 pre-release above is x64/x86_64 only. These builds are
+untested between releases, so expect the odd rough edge.
 
 </details>
 
