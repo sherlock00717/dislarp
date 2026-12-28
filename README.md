@@ -9,7 +9,7 @@
 
 ## Overview
 
-Dislarp talks to Discord directly and draws its interface with [iced](https://iced.rs). There is no Electron shell, no Chromium and no web wrapper: the message list, voice engine, media pipeline and settings are native code.
+Dislarp talks to Discord directly and draws its interface with [slaint](https://iced.rs). There is no Electron shell, no Chromium and no web wrapper: the message list, voice engine, media pipeline and settings are native code.
 
 Sign-in uses a QR code scanned from Discord's mobile app, so your password never passes through Dislarp. Accounts are linked without a Dislarp account or service in the middle.
 
